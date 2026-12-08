@@ -19,6 +19,7 @@ class PhoneHomeScreen extends ConsumerStatefulWidget {
 class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  bool _internetOnly = false;
 
   @override
   void dispose() {
@@ -31,20 +32,23 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
     final satellites = ref.watch(enabledSatellitesProvider);
     final selectedSat = ref.watch(selectedSatelliteFilterProvider);
     final availableChannels = ref.watch(filteredChannelsProvider);
+    final allChannels = ref.watch(allChannelsProvider);
+    final internetCount = allChannels
+        .where((channel) => channel.transponderId == 'tp_iptv_internet')
+        .length;
+    final baseChannels = _internetOnly
+        ? availableChannels
+            .where((channel) => channel.transponderId == 'tp_iptv_internet')
+            .toList()
+        : availableChannels;
     final query = _query.trim().toLowerCase();
     final channels = query.isEmpty
-        ? availableChannels
-        : availableChannels
+        ? baseChannels
+        : baseChannels
             .where((channel) => channel.name.toLowerCase().contains(query))
             .toList();
-    final favorites = channels.where((channel) => channel.isFavorite).toList();
     final isPaired =
         ref.watch(pairingConnectionStateProvider).name == 'connected';
-
-    final byCategory = <ChannelCategory, List<Channel>>{};
-    for (final c in channels) {
-      byCategory.putIfAbsent(c.category, () => []).add(c);
-    }
 
     return SafeArea(
       bottom: false,
@@ -152,43 +156,171 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
               ),
             ),
           ),
-          if (favorites.isNotEmpty)
-            _CategoryRow(title: 'المفضلة', channels: favorites),
-          for (final entry in byCategory.entries)
-            _CategoryRow(title: entry.key.labelAr, channels: entry.value),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: Text('كل القنوات (${availableChannels.length})'),
+                    selected: !_internetOnly,
+                    onSelected: (selected) {
+                      if (selected) setState(() => _internetOnly = false);
+                    },
+                  ),
+                  ChoiceChip(
+                    label: Text('قنوات الإنترنت ($internetCount)'),
+                    selected: _internetOnly,
+                    onSelected: (selected) {
+                      if (selected) {
+                        ref.read(selectedSatelliteFilterProvider.notifier).state = null;
+                        setState(() => _internetOnly = true);
+                      } else {
+                        setState(() => _internetOnly = false);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'القنوات المتاحة',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${channels.length} قناة',
+                    style: const TextStyle(
+                      color: AppColors.accentPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           if (channels.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 42, 24, 24),
+                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
                 child: Column(
                   children: [
                     const Icon(
-                      Icons.search_off_rounded,
+                      Icons.live_tv_rounded,
                       color: AppColors.textMuted,
                       size: 42,
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      query.isEmpty
-                          ? 'لا توجد قنوات في هذا التصنيف.'
-                          : 'لم نعثر على قناة بهذا الاسم.',
+                      query.isNotEmpty
+                          ? 'لم نعثر على قناة بهذا الاسم.'
+                          : (_internetOnly
+                              ? 'لا توجد قنوات إنترنت ضمن هذا الفلتر. افتح صفحة الاستيراد لتحديث القائمة.'
+                              : 'لا توجد قنوات ضمن الفلتر الحالي.'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
-                    if (query.isEmpty) ...[
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const IptvImportScreen(),
-                          ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const IptvImportScreen(),
                         ),
-                        icon: const Icon(Icons.cloud_download_rounded),
-                        label: const Text('استيراد قنوات رياضية'),
                       ),
-                    ],
+                      icon: const Icon(Icons.cloud_download_rounded),
+                      label: const Text('جلب / تحديث قنوات الإنترنت'),
+                    ),
                   ],
                 ),
+              ),
+            )
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final channel = channels[index];
+                  final isInternet = channel.transponderId == 'tp_iptv_internet';
+                  final logoUrl = channel.logoUrl?.trim();
+                  final fallbackLogo = Container(
+                    color: AppColors.backgroundPanel,
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.live_tv_rounded,
+                      color: AppColors.accentPrimary,
+                      size: 25,
+                    ),
+                  );
+
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.backgroundElevated.withOpacity(0.52),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(9),
+                          child: SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: (logoUrl == null || logoUrl.isEmpty)
+                                ? fallbackLogo
+                                : Image.network(
+                                    logoUrl,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => fallbackLogo,
+                                  ),
+                          ),
+                        ),
+                        title: Text(
+                          channel.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Text(
+                          isInternet
+                              ? 'بث عبر الإنترنت · ${channel.category.labelAr}'
+                              : channel.category.labelAr,
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        trailing: const Icon(
+                          Icons.play_circle_outline_rounded,
+                          color: AppColors.accentPrimary,
+                          size: 28,
+                        ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => PhonePlayerScreen(initialChannelId: channel.id),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                childCount: channels.length,
               ),
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 110)),
@@ -228,60 +360,6 @@ class _CastButton extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _CategoryRow extends StatelessWidget {
-  const _CategoryRow({required this.title, required this.channels});
-  final String title;
-  final List<Channel> channels;
-
-  @override
-  Widget build(BuildContext context) {
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.only(top: 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 150,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: channels.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (context, i) {
-                  final c = channels[i];
-                  return ChannelCard(
-                    channel: c,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PhonePlayerScreen(initialChannelId: c.id),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

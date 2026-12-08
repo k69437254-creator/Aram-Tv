@@ -59,22 +59,17 @@ class AppDatabase {
       await transponderBox.put(tp.id, tp);
     }
 
-    if (settings.get('football_only_migration_v2') != true) {
-      // One-time migration: remove demo/general channels and obsolete sports entries.
-      await channelBox.clear();
-      await Hive.box<EpgProgram>(HiveBoxes.epg).clear();
-      for (final channel in seed.channels.where((c) => c.category == ChannelCategory.sports)) {
+    // Non-destructive migration: keep every channel and EPG record already on
+    // the device. Add only missing built-in sports examples; never clear user data.
+    for (final channel in seed.channels.where((c) => c.category == ChannelCategory.sports)) {
+      final sameStreamExists = channelBox.values.any(
+        (existing) => existing.streamUrl.trim() == channel.streamUrl.trim(),
+      );
+      if (!channelBox.containsKey(channel.id) && !sameStreamExists) {
         await channelBox.put(channel.id, channel);
       }
-      await settings.put('football_only_migration_v2', true);
-    } else {
-      // Enforce a sports-only catalogue without erasing user-added sports channels.
-      final nonSports = channelBox.values
-          .where((channel) => channel.category != ChannelCategory.sports)
-          .map((channel) => channel.id)
-          .toList();
-      if (nonSports.isNotEmpty) await channelBox.deleteAll(nonSports);
     }
+    await settings.put('football_only_migration_v2', true);
   }
 
   static Future<void> _seedIfEmpty() async {
