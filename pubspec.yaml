@@ -1,0 +1,54 @@
+name: aram_tv
+description: "Aram Tv — تطبيق بث القنوات المفتوحة (FTA) مع استوديو أقمار وترددات، ومزامنة مباشرة بين الهاتف والتلفاز."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # إدارة الحالة
+  flutter_riverpod: ^2.5.1
+
+  # التخزين المحلي الدائم (بدون الحاجة لـ build_runner — المحولات مكتوبة يدوياً)
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  path_provider: ^2.1.3
+
+  # تشغيل البث (HLS / DASH / MP4)
+  video_player: ^2.9.1
+  chewie: ^1.8.5
+
+  # الربط بين الهاتف والتلفاز عبر الشبكة المحلية
+  shelf: ^1.4.1
+  shelf_web_socket: ^2.0.0
+  web_socket_channel: ^3.0.1
+  multicast_dns: ^0.3.2+6
+  network_info_plus: ^5.0.3
+
+  # رمز QR للاقتران
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^5.2.3
+
+  # أدوات عامة
+  uuid: ^4.4.0
+  intl: ^0.19.0
+  wakelock_plus: ^1.2.8
+  connectivity_plus: ^6.0.5
+  file_picker: ^8.1.2
+  share_plus: ^10.0.2
+  permission_handler: ^11.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  # لا توجد أصول مجمّعة حالياً: شعارات القنوات تُحمَّل عبر الشبكة (logoUrl)،
+  # والبيانات التجريبية مكتوبة مباشرة في lib/data/local/seed_data.dart.
+  # إن أضفت لاحقاً خطوطاً أو صوراً ثابتة، أضف هنا مجلد assets/ المطابق.

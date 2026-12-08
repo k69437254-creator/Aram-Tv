@@ -1,0 +1,190 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../services/discovery/lan_discovery.dart';
+import '../../../services/pairing/pairing_models.dart';
+import '../../../state/pairing_providers.dart';
+
+class PhonePairingScreen extends ConsumerStatefulWidget {
+  const PhonePairingScreen({super.key});
+
+  @override
+  ConsumerState<PhonePairingScreen> createState() => _PhonePairingScreenState();
+}
+
+class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
+  bool _scanning = false;
+  bool _discovering = false;
+  List<DiscoveredTv> _discovered = [];
+  final _ipCtrl = TextEditingController();
+  final _codeCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    ref.read(phonePairingClientProvider).connectionState.listen((s) {
+      ref.read(pairingConnectionStateProvider.notifier).state = s;
+    });
+  }
+
+  Future<void> _runDiscovery() async {
+    setState(() => _discovering = true);
+    final results = await LanDiscoveryService().discoverTvs();
+    if (mounted) setState(() { _discovered = results; _discovering = false; });
+  }
+
+  Future<void> _connect(String ip, int port, String code) async {
+    await ref.read(phonePairingClientProvider).connect(ip: ip, port: port, code: code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(pairingConnectionStateProvider);
+    final connected = state == PairingConnectionState.connected;
+
+    return SafeArea(
+      bottom: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('الربط بالتلفاز',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+            const SizedBox(height: 14),
+            GlassPanel(
+              child: Row(
+                children: [
+                  Icon(
+                    connected ? Icons.check_circle : Icons.radio_button_unchecked,
+                    color: connected ? AppColors.success : AppColors.textMuted,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    connected ? 'متصل بالتلفاز بنجاح' : _statusLabel(state),
+                    style: const TextStyle(color: AppColors.textPrimary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_scanning)
+              AspectRatio(
+                aspectRatio: 1,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: MobileScanner(
+                    onDetect: (capture) {
+                      final barcode = capture.barcodes.firstOrNull;
+                      final raw = barcode?.rawValue;
+                      if (raw == null) return;
+                      final payload = PairingQrPayload.tryDecode(raw);
+                      if (payload != null) {
+                        setState(() => _scanning = false);
+                        _connect(payload.ip, payload.port, payload.code);
+                      }
+                    },
+                  ),
+                ),
+              )
+            else
+              FilledButton.icon(
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('مسح رمز QR من شاشة التلفاز'),
+                onPressed: () => setState(() => _scanning = true),
+              ),
+            const SizedBox(height: 18),
+            const Text('أو الاكتشاف التلقائي على الشبكة', style: TextStyle(color: AppColors.textSecondary)),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              icon: _discovering
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.wifi_find),
+              label: Text(_discovering ? 'جارِ البحث...' : 'بحث عن أجهزة تلفاز على شبكتي'),
+              onPressed: _discovering ? null : _runDiscovery,
+            ),
+            for (final tv in _discovered)
+              Card(
+                color: AppColors.backgroundElevated,
+                margin: const EdgeInsets.only(top: 8),
+                child: ListTile(
+                  leading: const Icon(Icons.tv, color: AppColors.accentPrimary),
+                  title: Text(tv.name, style: const TextStyle(color: AppColors.textPrimary)),
+                  subtitle: Text('${tv.ip}:${tv.port}', style: AppTypography.tabularNumbers(size: 12)),
+                  trailing: const Icon(Icons.chevron_left),
+                  onTap: () => _showCodeEntryFor(tv),
+                ),
+              ),
+            const SizedBox(height: 18),
+            const Text('أو إدخال يدوي', style: TextStyle(color: AppColors.textSecondary)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _ipCtrl,
+              decoration: const InputDecoration(labelText: 'عنوان IP الخاص بالتلفاز'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _codeCtrl,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: const InputDecoration(labelText: 'كود الاقتران (6 أرقام)'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final ip = _ipCtrl.text.trim();
+                final code = _codeCtrl.text.trim();
+                if (ip.isEmpty || code.length != 6) return;
+                _connect(ip, 41820, code);
+              },
+              child: const Text('اتصال'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showCodeEntryFor(DiscoveredTv tv) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.backgroundPanel,
+        title: Text('أدخل كود الاقتران المعروض على ${tv.name}'),
+        content: TextField(
+          controller: _codeCtrl,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          decoration: const InputDecoration(labelText: 'كود الاقتران'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _connect(tv.ip, tv.port, _codeCtrl.text.trim());
+            },
+            child: const Text('اتصال'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _statusLabel(PairingConnectionState s) {
+    switch (s) {
+      case PairingConnectionState.connecting:
+        return 'جارِ الاتصال...';
+      case PairingConnectionState.rejected:
+        return 'الكود غير صحيح — حاول مجدداً';
+      case PairingConnectionState.error:
+        return 'تعذّر الاتصال بالشبكة';
+      default:
+        return 'غير مرتبط بأي تلفاز حالياً';
+    }
+  }
+}
+
+extension on List<Barcode> {
+  Barcode? get firstOrNull => isEmpty ? null : first;
+}

@@ -1,0 +1,85 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../data/models/models.dart';
+import '../../../core/utils/constants.dart';
+import '../../../state/providers.dart';
+import '../../widgets/common_widgets.dart';
+import '../player/tv_player_screen.dart';
+
+class TvHomeScreen extends ConsumerWidget {
+  const TvHomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final channels = ref.watch(allChannelsProvider);
+    final byCategory = <ChannelCategory, List<Channel>>{};
+    for (final c in channels) {
+      byCategory.putIfAbsent(c.category, () => []).add(c);
+    }
+
+    return SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 28),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 36),
+            child: Text(AppConstants.appNameAr,
+                style: const TextStyle(
+                    fontSize: 34, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+          ),
+          const SizedBox(height: 20),
+          for (final entry in byCategory.entries)
+            _TvCategoryRow(title: entry.key.labelAr, channels: entry.value),
+        ],
+      ),
+    );
+  }
+}
+
+class _TvCategoryRow extends StatelessWidget {
+  const _TvCategoryRow({required this.title, required this.channels});
+  final String title;
+  final List<Channel> channels;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 36),
+            child: Text(title,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 190,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 36),
+              itemCount: channels.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 18),
+              itemBuilder: (context, i) {
+                final c = channels[i];
+                return ChannelCard(
+                  channel: c,
+                  width: 190,
+                  useTvFocus: true,
+                  autofocus: i == 0,
+                  onTap: () {
+                    Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => TvPlayerScreen(initialChannelId: c.id),
+                    ));
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

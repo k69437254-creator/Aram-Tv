@@ -1,0 +1,40 @@
+name: Build Aram Tv APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: سحب المستودع
+        uses: actions/checkout@v4
+
+      - name: تهيئة Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: تهيئة Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.0"
+          channel: "stable"
+
+      - name: تثبيت الاعتماديات
+        run: flutter pub get
+
+      - name: تحليل الكود (غير قاطع)
+        run: flutter analyze || true
+
+      - name: بناء APK (إصدار)
+        run: flutter build apk --release
+
+      - name: رفع APK كمخرجات
+        uses: actions/upload-artifact@v4
+        with:
+          name: aram-tv-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk

@@ -1,0 +1,317 @@
+import 'dart:async';
+import 'package:chewie/chewie.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:video_player/video_player.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../state/pairing_providers.dart';
+import '../../../state/providers.dart';
+import '../../widgets/common_widgets.dart';
+
+class PhonePlayerScreen extends ConsumerStatefulWidget {
+  const PhonePlayerScreen({super.key, required this.initialChannelId});
+  final String initialChannelId;
+
+  @override
+  ConsumerState<PhonePlayerScreen> createState() => _PhonePlayerScreenState();
+}
+
+class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
+  VideoPlayerController? _videoController;
+  ChewieController? _chewieController;
+  Timer? _sleepTicker;
+  bool _showZapping = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WakelockPlus.enable();
+    ref.read(playerControllerProvider.notifier).playChannel(widget.initialChannelId);
+    _loadChannel(widget.initialChannelId);
+  }
+
+  Future<void> _loadChannel(String channelId) async {
+    final channel = ref.read(channelRepoProvider).getById(channelId);
+    if (channel == null) return;
+
+    await _chewieController?.dispose();
+    await _videoController?.dispose();
+
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(channel.streamUrl),
+      httpHeaders: channel.userAgent != null ? {'User-Agent': channel.userAgent!} : const {},
+    );
+    _videoController = controller;
+    ref.read(playerControllerProvider.notifier).markBuffering(true);
+
+    await controller.initialize();
+    final size = controller.value.size;
+    ref.read(playerControllerProvider.notifier).updateTechInfo(
+          resolution: '${size.width.toInt()}×${size.height.toInt()}',
+          bitrate: 0,
+        );
+
+    _chewieController = ChewieController(
+      videoPlayerController: controller,
+      autoPlay: true,
+      looping: true,
+      showControls: false, // نستخدم تحكمات مخصصة فوق الفيديو
+      aspectRatio: controller.value.aspectRatio,
+    );
+
+    ref.read(playerControllerProvider.notifier).markBuffering(false);
+    ref.read(playerControllerProvider.notifier).playChannel(channelId);
+    if (mounted) setState(() {});
+
+    // إن كان الهاتف مرتبطاً بتلفاز، أعلم التلفاز بالقناة الحالية ليتزامن
+    // (في حال كان وضع "مرآة" مفعّلاً من المستخدم) — هنا نكتفي بإتاحة الزر
+    // اليدوي "بث إلى التلفاز" بدل المزامنة التلقائية الكاملة لكل تنقل.
+  }
+
+  @override
+  void dispose() {
+    WakelockPlus.disable();
+    _sleepTicker?.cancel();
+    _chewieController?.dispose();
+    _videoController?.dispose();
+    super.dispose();
+  }
+
+  void _castCurrentToTv() {
+    final playerState = ref.read(playerControllerProvider);
+    final channelId = playerState.currentChannelId;
+    if (channelId == null) return;
+    ref.read(phonePairingClientProvider).sendOpenChannel(channelId);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم إرسال القناة إلى التلفاز')),
+    );
+  }
+
+  void _openQuickSettings() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.backgroundPanel,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _QuickSettingsSheet(
+        onAspect: (mode) {
+          ref.read(playerControllerProvider.notifier).setAspect(mode);
+          Navigator.pop(ctx);
+        },
+        onSubtitles: () {
+          ref.read(playerControllerProvider.notifier).toggleSubtitles();
+        },
+        onSleepTimer: (d) {
+          ref.read(playerControllerProvider.notifier).setSleepTimer(d);
+          _armSleepTimer(d);
+          Navigator.pop(ctx);
+        },
+      ),
+    );
+  }
+
+  void _armSleepTimer(Duration d) {
+    _sleepTicker?.cancel();
+    _sleepTicker = Timer(d, () {
+      _videoController?.pause();
+      ref.read(playerControllerProvider.notifier).togglePlayPause();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playerState = ref.watch(playerControllerProvider);
+    final channel = ref.watch(channelRepoProvider).getById(playerState.currentChannelId ?? '');
+    final allChannels = ref.watch(allChannelsProvider);
+    final epgRepo = ref.watch(epgRepoProvider);
+    final now = epgRepo.currentFor(channel?.id ?? '');
+    final next = epgRepo.nextFor(channel?.id ?? '');
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_chewieController != null)
+                    FittedBox(
+                      fit: _fitFor(playerState.aspectMode),
+                      child: SizedBox(
+                        width: _videoController!.value.size.width,
+                        height: _videoController!.value.size.height,
+                        child: Chewie(controller: _chewieController!),
+                      ),
+                    )
+                  else
+                    const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
+                  if (playerState.isBuffering)
+                    const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
+                  PositionedDirectional(
+                    top: 8,
+                    start: 8,
+                    child: IconButton(
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                  PositionedDirectional(
+                    top: 8,
+                    end: 8,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.cast, color: Colors.white),
+                          onPressed: _castCurrentToTv,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.tune, color: Colors.white),
+                          onPressed: _openQuickSettings,
+                        ),
+                      ],
+                    ),
+                  ),
+                  PositionedDirectional(
+                    bottom: 8,
+                    start: 8,
+                    end: 8,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            playerState.isPlaying ? Icons.pause_circle : Icons.play_circle,
+                            color: Colors.white,
+                            size: 34,
+                          ),
+                          onPressed: () {
+                            ref.read(playerControllerProvider.notifier).togglePlayPause();
+                            playerState.isPlaying ? _videoController?.pause() : _videoController?.play();
+                          },
+                        ),
+                        const Spacer(),
+                        Text(playerState.resolutionLabel,
+                            style: AppTypography.tabularNumbers(size: 11, color: Colors.white70)),
+                        const SizedBox(width: 10),
+                        IconButton(
+                          icon: Icon(
+                            _showZapping ? Icons.live_tv : Icons.live_tv_outlined,
+                            color: Colors.white,
+                          ),
+                          onPressed: () => setState(() => _showZapping = !_showZapping),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: NowNextBar(
+                nowTitle: now?.title,
+                nextTitle: next?.title,
+                progress: now?.progressAt(DateTime.now()),
+              ),
+            ),
+            if (_showZapping) ...[
+              const SizedBox(height: 10),
+              Expanded(
+                child: ZappingBar(
+                  channels: allChannels,
+                  currentChannelId: channel?.id,
+                  onSelect: _loadChannel,
+                ),
+              ),
+            ] else
+              const Spacer(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  BoxFit _fitFor(AspectMode mode) {
+    switch (mode) {
+      case AspectMode.fill:
+        return BoxFit.fill;
+      case AspectMode.fit:
+        return BoxFit.contain;
+      case AspectMode.zoom:
+        return BoxFit.cover;
+      case AspectMode.ratio16x9:
+      case AspectMode.ratio4x3:
+        return BoxFit.contain;
+    }
+  }
+}
+
+class _QuickSettingsSheet extends StatelessWidget {
+  const _QuickSettingsSheet({
+    required this.onAspect,
+    required this.onSubtitles,
+    required this.onSleepTimer,
+  });
+
+  final ValueChanged<AspectMode> onAspect;
+  final VoidCallback onSubtitles;
+  final ValueChanged<Duration> onSleepTimer;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('أبعاد الشاشة', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+            Wrap(
+              spacing: 8,
+              children: [
+                _chip('ملء الشاشة', () => onAspect(AspectMode.fill)),
+                _chip('احتواء', () => onAspect(AspectMode.fit)),
+                _chip('16:9', () => onAspect(AspectMode.ratio16x9)),
+                _chip('4:3', () => onAspect(AspectMode.ratio4x3)),
+                _chip('تكبير', () => onAspect(AspectMode.zoom)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text('مؤقت النوم', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+            Wrap(
+              spacing: 8,
+              children: [
+                _chip('15 دقيقة', () => onSleepTimer(const Duration(minutes: 15))),
+                _chip('30 دقيقة', () => onSleepTimer(const Duration(minutes: 30))),
+                _chip('45 دقيقة', () => onSleepTimer(const Duration(minutes: 45))),
+                _chip('60 دقيقة', () => onSleepTimer(const Duration(minutes: 60))),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              activeColor: AppColors.accentPrimary,
+              title: const Text('الترجمة', style: TextStyle(color: AppColors.textPrimary)),
+              value: false,
+              onChanged: (_) => onSubtitles(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chip(String label, VoidCallback onTap) {
+    return ActionChip(
+      label: Text(label),
+      backgroundColor: AppColors.backgroundElevated,
+      labelStyle: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
+      onPressed: onTap,
+    );
+  }
+}

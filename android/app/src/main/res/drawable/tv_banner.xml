@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- بانر مبدئي بسيط (320x180dp) بخلفية متدرجة بألوان هوية التطبيق.
+     يُنصح باستبداله لاحقاً بصورة بانر احترافية تحوي شعار "Aram Tv". -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="45"
+                android:startColor="#06080D"
+                android:centerColor="#0D131F"
+                android:endColor="#151E2E" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <stroke android:width="2dp" android:color="#C9A24B" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+</layer-list>

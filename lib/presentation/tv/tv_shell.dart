@@ -1,0 +1,96 @@
+import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
+import 'screens/tv_epg_screen.dart';
+import 'screens/tv_home_screen.dart';
+import 'screens/tv_pairing_screen.dart';
+
+class TvShell extends StatefulWidget {
+  const TvShell({super.key});
+
+  @override
+  State<TvShell> createState() => _TvShellState();
+}
+
+class _TvShellState extends State<TvShell> {
+  int _index = 0;
+  bool _railExpanded = false;
+
+  static const _screens = [TvHomeScreen(), TvEpgScreen(), TvPairingScreen()];
+  static const _items = [
+    (icon: Icons.live_tv_rounded, label: 'القنوات'),
+    (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
+    (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundDeep,
+      body: FocusTraversalGroup(
+        policy: ReadingOrderTraversalPolicy(),
+        child: Row(
+          children: [
+            MouseRegion(
+              onEnter: (_) => setState(() => _railExpanded = true),
+              onExit: (_) => setState(() => _railExpanded = false),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: _railExpanded ? 220 : 84,
+                color: AppColors.backgroundPanel,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 28),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 20),
+                      child: Icon(Icons.satellite_alt, color: AppColors.accentPrimary, size: 30),
+                    ),
+                    const SizedBox(height: 30),
+                    for (var i = 0; i < _items.length; i++) _railItem(i),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: IndexedStack(index: _index, children: _screens),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _railItem(int i) {
+    final item = _items[i];
+    final active = i == _index;
+    return Focus(
+      onKeyEvent: (node, event) => KeyEventResult.ignored,
+      child: Builder(builder: (ctx) {
+        return InkWell(
+          onTap: () => setState(() => _index = i),
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+            decoration: BoxDecoration(
+              color: active ? AppColors.accentPrimary.withOpacity(0.16) : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+              border: active ? Border.all(color: AppColors.accentPrimary) : null,
+            ),
+            child: Row(
+              children: [
+                Icon(item.icon, color: active ? AppColors.accentPrimary : AppColors.textMuted),
+                if (_railExpanded) ...[
+                  const SizedBox(width: 12),
+                  Text(item.label,
+                      style: TextStyle(
+                          color: active ? AppColors.accentPrimary : AppColors.textMuted,
+                          fontSize: 15)),
+                ],
+              ],
+            ),
+          ),
+        );
+      }),
+    );
+  }
+}

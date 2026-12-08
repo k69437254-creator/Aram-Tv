@@ -1,0 +1,12 @@
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    prefer_const_constructors: true
+    prefer_single_quotes: true
+    avoid_print: true
+
+analyzer:
+  errors:
+    missing_required_param: error
+    missing_return: error
