@@ -7,16 +7,37 @@ import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
 import '../player/phone_player_screen.dart';
+import 'iptv_import_screen.dart';
 
-class PhoneHomeScreen extends ConsumerWidget {
+class PhoneHomeScreen extends ConsumerStatefulWidget {
   const PhoneHomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PhoneHomeScreen> createState() => _PhoneHomeScreenState();
+}
+
+class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final satellites = ref.watch(enabledSatellitesProvider);
     final selectedSat = ref.watch(selectedSatelliteFilterProvider);
-    final channels = ref.watch(filteredChannelsProvider);
-    final favorites = ref.watch(favoriteChannelsProvider);
+    final availableChannels = ref.watch(filteredChannelsProvider);
+    final query = _query.trim().toLowerCase();
+    final channels = query.isEmpty
+        ? availableChannels
+        : availableChannels
+            .where((channel) => channel.name.toLowerCase().contains(query))
+            .toList();
+    final favorites = channels.where((channel) => channel.isFavorite).toList();
     final isPaired =
         ref.watch(pairingConnectionStateProvider).name == 'connected';
 
@@ -31,17 +52,73 @@ class PhoneHomeScreen extends ConsumerWidget {
         slivers: [
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
               child: Row(
                 children: [
-                  Text(AppConstants.appNameAr,
+                  Expanded(
+                    child: Text(
+                      AppConstants.appNameAr,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary)),
-                  const Spacer(),
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'استيراد قنوات الإنترنت',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const IptvImportScreen(),
+                      ),
+                    ),
+                    icon: const Icon(
+                      Icons.cloud_download_rounded,
+                      color: AppColors.accentPrimary,
+                    ),
+                  ),
                   _CastButton(connected: isPaired),
                 ],
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: TextField(
+                controller: _searchController,
+                onChanged: (value) => setState(() => _query = value),
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'ابحث عن قناة رياضية…',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'مسح البحث',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _query = '');
+                          },
+                        ),
+                  filled: true,
+                  fillColor: AppColors.backgroundElevated.withOpacity(0.8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Colors.white12),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Colors.white12),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.accentPrimary),
+                  ),
+                ),
               ),
             ),
           ),
@@ -53,7 +130,11 @@ class PhoneHomeScreen extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 children: [
                   SatelliteTile(
-                    satellite: Satellite(id: '_all', name: 'الكل', orbitalPosition: 0),
+                    satellite: Satellite(
+                      id: '_all',
+                      name: 'الكل',
+                      orbitalPosition: 0,
+                    ),
                     selected: selectedSat == null,
                     onTap: () => ref
                         .read(selectedSatelliteFilterProvider.notifier)
@@ -75,6 +156,41 @@ class PhoneHomeScreen extends ConsumerWidget {
             _CategoryRow(title: 'المفضلة', channels: favorites),
           for (final entry in byCategory.entries)
             _CategoryRow(title: entry.key.labelAr, channels: entry.value),
+          if (channels.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 42, 24, 24),
+                child: Column(
+                  children: [
+                    const Icon(
+                      Icons.search_off_rounded,
+                      color: AppColors.textMuted,
+                      size: 42,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      query.isEmpty
+                          ? 'لا توجد قنوات في هذا التصنيف.'
+                          : 'لم نعثر على قناة بهذا الاسم.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
+                    if (query.isEmpty) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const IptvImportScreen(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.cloud_download_rounded),
+                        label: const Text('استيراد قنوات رياضية'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           const SliverToBoxAdapter(child: SizedBox(height: 110)),
         ],
       ),
@@ -98,15 +214,18 @@ class _CastButton extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.cast_connected_rounded,
-              size: 16,
-              color: connected ? AppColors.accentPrimary : AppColors.textMuted),
+          Icon(
+            Icons.cast_connected_rounded,
+            size: 16,
+            color: connected ? AppColors.accentPrimary : AppColors.textMuted,
+          ),
           const SizedBox(width: 6),
           Text(
             connected ? 'متصل بالتلفاز' : 'غير مرتبط',
             style: TextStyle(
-                fontSize: 11,
-                color: connected ? AppColors.accentPrimary : AppColors.textMuted),
+              fontSize: 11,
+              color: connected ? AppColors.accentPrimary : AppColors.textMuted,
+            ),
           ),
         ],
       ),
@@ -129,11 +248,14 @@ class _CategoryRow extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(title,
-                  style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary)),
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
             ),
             const SizedBox(height: 8),
             SizedBox(
@@ -148,9 +270,11 @@ class _CategoryRow extends StatelessWidget {
                   return ChannelCard(
                     channel: c,
                     onTap: () {
-                      Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PhonePlayerScreen(initialChannelId: c.id),
-                      ));
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PhonePlayerScreen(initialChannelId: c.id),
+                        ),
+                      );
                     },
                   );
                 },

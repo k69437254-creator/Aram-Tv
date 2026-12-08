@@ -78,6 +78,8 @@ class Satellite extends HiveObject {
   bool isBuiltIn;
 
   String get orbitalLabel {
+    // عنصر افتراضي لتجميع البث عبر الإنترنت، وليس قمراً صناعياً حقيقياً.
+    if (id == 'sat_iptv_internet') return 'عبر الإنترنت';
     final dir = orbitalPosition >= 0 ? 'E' : 'W';
     return '${orbitalPosition.abs().toStringAsFixed(1)}°$dir';
   }
@@ -105,8 +107,9 @@ class Transponder extends HiveObject {
   BroadcastStandard standard;
   String? label;
 
-  String get displayCode =>
-      '$frequencyMhz ${polarization.shortCode} / $symbolRateKs';
+  String get displayCode => id == 'tp_iptv_internet'
+      ? 'IPTV / الإنترنت'
+      : '$frequencyMhz ${polarization.shortCode} / $symbolRateKs';
 }
 
 /// قناة بث — مفتوحة (FTA) فقط. لا توجد حقول لمفاتيح فك تشفير أو وصول غير
