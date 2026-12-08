@@ -24,11 +24,40 @@ jobs:
           flutter-version: "3.24.0"
           channel: "stable"
 
+      - name: تهيئة مرآة Maven Central في Flutter SDK
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          settings = Path(os.environ["FLUTTER_ROOT"]) / "packages/flutter_tools/gradle/settings.gradle.kts"
+          content = settings.read_text(encoding="utf-8")
+          mirror = '        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+          if mirror not in content:
+              marker = "    repositories {\n"
+              if marker not in content:
+                  raise SystemExit(f"Could not find repositories block in {settings}")
+              content = content.replace(marker, marker + mirror + "\n", 1)
+              settings.write_text(content, encoding="utf-8")
+          print("Configured Google-hosted Maven Central mirror for Flutter's Gradle plugin build.")
+          PY
+
       - name: تثبيت الاعتماديات
         run: flutter pub get
 
-      - name: تحليل الكود (غير قاطع)
-        run: flutter analyze || true
+      - name: تحليل الكود (الأخطاء توقف البناء)
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub > /tmp/aram-tv-analyze.log 2>&1
+          analyze_status=$?
+          cat /tmp/aram-tv-analyze.log
+          if grep -Eq '(^|[[:space:]])error •' /tmp/aram-tv-analyze.log; then
+            echo "Flutter analyzer found code errors."
+            exit 1
+          fi
+          echo "Analyzer exit code: ${analyze_status}; existing warnings/infos are allowed."
 
       - name: بناء APK (إصدار)
         run: flutter build apk --release
