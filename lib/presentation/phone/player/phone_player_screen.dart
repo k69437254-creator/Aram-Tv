@@ -27,6 +27,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   Timer? _sleepTicker;
   bool _showZapping = false;
   bool _isFullscreen = false;
+  bool _fullscreenCover = true;
   String? _playerError;
   int _loadToken = 0;
 
@@ -202,7 +203,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
           )
         else if (controller != null && controller.value.isInitialized)
           FittedBox(
-            fit: _fitFor(playerState.aspectMode),
+            fit: _fullscreenCover ? BoxFit.cover : BoxFit.contain,
             child: SizedBox(
               width: controller.value.size.width,
               height: controller.value.size.height,
@@ -214,14 +215,34 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
         PositionedDirectional(
           top: 8,
           end: 8,
-          child: IconButton(
-            tooltip: 'إنهاء ملء الشاشة',
-            icon: const Icon(
-              Icons.close_fullscreen,
-              color: Colors.white,
-              size: 30,
-            ),
-            onPressed: () => _setFullscreen(false),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: _fullscreenCover
+                    ? 'احتواء الصورة كاملة'
+                    : 'ملء الشاشة وقص الحواف',
+                icon: Icon(
+                  _fullscreenCover ? Icons.fit_screen : Icons.zoom_out_map,
+                  color: Colors.white,
+                  size: 28,
+                ),
+                onPressed: () {
+                  setState(() {
+                    _fullscreenCover = !_fullscreenCover;
+                  });
+                },
+              ),
+              IconButton(
+                tooltip: 'إنهاء ملء الشاشة',
+                icon: const Icon(
+                  Icons.close_fullscreen,
+                  color: Colors.white,
+                  size: 30,
+                ),
+                onPressed: () => _setFullscreen(false),
+              ),
+            ],
           ),
         ),
       ],
