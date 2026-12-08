@@ -51,6 +51,7 @@ dev_dependencies:
 # عبر share_plus؛ تثبيت إصدار 8 يحافظ على توافق Gradle القديم للمشروع.
 dependency_overrides:
   package_info_plus: 8.3.0
+  wakelock_plus: 1.2.8
 
 flutter:
   uses-material-design: true
