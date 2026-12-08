@@ -12,6 +12,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/models.dart';
 import '../../../data/repositories/repositories.dart';
 import '../../../services/iptv/iptv_playlist_service.dart';
+import '../../../services/pairing/pairing_models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 
