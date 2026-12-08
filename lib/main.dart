@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,106 +8,198 @@ import 'app.dart';
 import 'core/platform/device_profile.dart';
 import 'data/local/app_database.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  var startupStage = 'تهيئة قاعدة البيانات المحلية';
+  FlutterError.onError = (details) {
+    debugPrint('ARAM_TV_FRAMEWORK_ERROR: ${details.exceptionAsString()}');
+    debugPrintStack(stackTrace: details.stack);
+    FlutterError.presentError(details);
+  };
 
-  try {
-    await AppDatabase.initialize();
-
-    startupStage = 'اكتشاف نوع الجهاز';
-    final deviceProfile = await DeviceProfile.detect();
-
-    runApp(ProviderScope(child: AramTvApp(deviceProfile: deviceProfile)));
-  } catch (error, stackTrace) {
-    debugPrint('ARAM_TV_STARTUP_FAILURE: $startupStage');
-    debugPrint('ARAM_TV_STARTUP_ERROR: $error');
+  ui.PlatformDispatcher.instance.onError = (error, stackTrace) {
+    debugPrint('ARAM_TV_ASYNC_ERROR: $error');
     debugPrintStack(stackTrace: stackTrace);
+    return true;
+  };
 
-    runApp(
-      _StartupFailureApp(
-        stage: startupStage,
-        error: error,
-        stackTrace: stackTrace,
-      ),
+  ErrorWidget.builder = (details) {
+    final message = details.exceptionAsString();
+    debugPrint('ARAM_TV_WIDGET_BUILD_ERROR: $message');
+    debugPrintStack(stackTrace: details.stack);
+    return _VisibleWidgetError(message: message);
+  };
+
+  runApp(const ProviderScope(child: _StartupGate()));
+}
+
+class _StartupGate extends StatefulWidget {
+  const _StartupGate();
+
+  @override
+  State<_StartupGate> createState() => _StartupGateState();
+}
+
+class _StartupGateState extends State<_StartupGate> {
+  String _stage = 'تهيئة قاعدة البيانات المحلية';
+  DeviceProfile? _deviceProfile;
+  Object? _startupError;
+  StackTrace? _startupStackTrace;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_initialize());
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await AppDatabase.initialize();
+
+      _stage = 'اكتشاف نوع الجهاز';
+      final deviceProfile = await DeviceProfile.detect();
+
+      if (!mounted) return;
+      setState(() => _deviceProfile = deviceProfile);
+    } catch (error, stackTrace) {
+      debugPrint('ARAM_TV_STARTUP_FAILURE: $_stage');
+      debugPrint('ARAM_TV_STARTUP_ERROR: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (!mounted) return;
+      setState(() {
+        _startupError = error;
+        _startupStackTrace = stackTrace;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = _deviceProfile;
+    if (profile != null) {
+      return AramTvApp(deviceProfile: profile);
+    }
+
+    final error = _startupError;
+    if (error != null) {
+      return _StartupStatusApp(
+        title: 'تعذر بدء Aram TV',
+        message: 'مرحلة الفشل: $_stage\n\n$error\n\n$_startupStackTrace',
+        isFailure: true,
+      );
+    }
+
+    return _StartupStatusApp(
+      title: 'جاري تشغيل Aram TV',
+      message: '$_stage…',
+      isFailure: false,
     );
   }
 }
 
-class _StartupFailureApp extends StatelessWidget {
-  const _StartupFailureApp({
-    required this.stage,
-    required this.error,
-    required this.stackTrace,
+class _StartupStatusApp extends StatelessWidget {
+  const _StartupStatusApp({
+    required this.title,
+    required this.message,
+    required this.isFailure,
   });
 
-  final String stage;
-  final Object error;
-  final StackTrace stackTrace;
+  final String title;
+  final String message;
+  final bool isFailure;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       home: Scaffold(
-        backgroundColor: const Color(0xFF10131A),
+        backgroundColor: const Color(0xFF06080D),
         body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.error_outline,
-                  color: Colors.orangeAccent,
-                  size: 42,
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'تعذر بدء Aram TV',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 23,
-                    fontWeight: FontWeight.bold,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isFailure ? Icons.error_outline : Icons.live_tv_rounded,
+                    color: isFailure
+                        ? Colors.orangeAccent
+                        : const Color(0xFF2FD3C7),
+                    size: 48,
                   ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'مرحلة الفشل: $stage',
-                  style: const TextStyle(
-                    color: Colors.orangeAccent,
-                    fontSize: 16,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'لم يتم حذف القنوات أو إعادة ضبط قاعدة البيانات. '
-                  'تفاصيل الخطأ أدناه لتحديد الإصلاح المطلوب:',
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1B202B),
-                      borderRadius: BorderRadius.circular(10),
+                  const SizedBox(height: 18),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
                     ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (!isFailure) ...[
+                    const CircularProgressIndicator(
+                      color: Color(0xFF2FD3C7),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  Flexible(
                     child: SingleChildScrollView(
                       child: SelectableText(
-                        '$error\n\n$stackTrace',
+                        message,
+                        textAlign: TextAlign.center,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          height: 1.4,
+                          color: Colors.white70,
+                          fontSize: 13,
+                          height: 1.5,
                         ),
                       ),
                     ),
                   ),
+                  if (isFailure) ...[
+                    const SizedBox(height: 16),
+                    const Text(
+                      'لم يتم حذف القنوات أو إعادة ضبط قاعدة البيانات.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VisibleWidgetError extends StatelessWidget {
+  const _VisibleWidgetError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: ColoredBox(
+        color: const Color(0xFF180B0B),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                'حدث خطأ أثناء بناء واجهة Aram TV:\n\n$message',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  height: 1.5,
                 ),
-              ],
+              ),
             ),
           ),
         ),
