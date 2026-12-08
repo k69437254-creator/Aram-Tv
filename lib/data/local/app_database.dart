@@ -62,43 +62,41 @@ class AppDatabase {
       await transponderBox.put(tp.id, tp);
     }
 
-    // One-time, non-destructive repair: restore the ten built-in channels and
-    // place them in the same Internet group used by the IPTV importer.
-    // Existing favorites, parental PINs and sort order are preserved.
-    const visibilityRepairKey = 'iptv_channel_visibility_repair_v2';
-    if (settings.get(visibilityRepairKey) != true) {
-      for (final channel in seed.channels.where(
-        (c) => c.category == ChannelCategory.sports,
-      )) {
-        final existing = channelBox.get(channel.id);
-        final restored = Channel(
-          id: channel.id,
-          name: existing?.name ?? channel.name,
-          transponderId: 'tp_iptv_internet',
-          category: ChannelCategory.sports,
-          streamUrl: (existing?.streamUrl.trim().isNotEmpty ?? false)
-              ? existing!.streamUrl
-              : channel.streamUrl,
-          logoUrl: (existing?.logoUrl?.trim().isNotEmpty ?? false)
-              ? existing!.logoUrl
-              : channel.logoUrl,
-          epgChannelId: existing?.epgChannelId ?? channel.epgChannelId,
-          isFavorite: existing?.isFavorite ?? channel.isFavorite,
-          parentalPin: existing?.parentalPin ?? channel.parentalPin,
-          userAgent: existing?.userAgent ?? channel.userAgent,
-          sortOrder: existing?.sortOrder ?? channel.sortOrder,
-        );
-        await channelBox.put(restored.id, restored);
-      }
-      await settings.put(visibilityRepairKey, true);
+    // Restore missing built-in sports channels on every startup.
+    // Preserve existing user settings and custom channels.
+    const visibilityRepairKey = 'iptv_channel_visibility_repair_v3';
+
+    for (final channel in seed.channels.where(
+      (c) => c.category == ChannelCategory.sports,
+    )) {
+      final existing = channelBox.get(channel.id);
+
+      final restored = Channel(
+        id: channel.id,
+        name: existing?.name ?? channel.name,
+        transponderId: 'tp_iptv_internet',
+        category: ChannelCategory.sports,
+        streamUrl: (existing?.streamUrl.trim().isNotEmpty ?? false)
+            ? existing!.streamUrl
+            : channel.streamUrl,
+        logoUrl: (existing?.logoUrl?.trim().isNotEmpty ?? false)
+            ? existing!.logoUrl
+            : channel.logoUrl,
+        epgChannelId: existing?.epgChannelId ?? channel.epgChannelId,
+        isFavorite: existing?.isFavorite ?? channel.isFavorite,
+        parentalPin: existing?.parentalPin ?? channel.parentalPin,
+        userAgent: existing?.userAgent ?? channel.userAgent,
+        sortOrder: existing?.sortOrder ?? channel.sortOrder,
+      );
+
+      await channelBox.put(restored.id, restored);
     }
+
+    await settings.put(visibilityRepairKey, true);
     await settings.put('football_only_migration_v2', true);
   }
 
   static Future<void> _seedIfEmpty() async {
-    final satBox = Hive.box<Satellite>(HiveBoxes.satellites);
-    if (satBox.isNotEmpty) return; // بيانات موجودة فعلاً — لا تكرار.
-
     final seed = SeedData.build();
 
     final satelliteBox = Hive.box<Satellite>(HiveBoxes.satellites);
@@ -106,17 +104,29 @@ class AppDatabase {
     final channelBox = Hive.box<Channel>(HiveBoxes.channels);
     final epgBox = Hive.box<EpgProgram>(HiveBoxes.epg);
 
-    for (final s in seed.satellites) {
-      await satelliteBox.put(s.id, s);
+    // Initialize each data box independently.
+    if (satelliteBox.isEmpty) {
+      for (final item in seed.satellites) {
+        await satelliteBox.put(item.id, item);
+      }
     }
-    for (final t in seed.transponders) {
-      await transponderBox.put(t.id, t);
+
+    if (transponderBox.isEmpty) {
+      for (final item in seed.transponders) {
+        await transponderBox.put(item.id, item);
+      }
     }
-    for (final c in seed.channels) {
-      await channelBox.put(c.id, c);
+
+    if (channelBox.isEmpty) {
+      for (final item in seed.channels) {
+        await channelBox.put(item.id, item);
+      }
     }
-    for (final e in seed.epg) {
-      await epgBox.put(e.id, e);
+
+    if (epgBox.isEmpty) {
+      for (final item in seed.epg) {
+        await epgBox.put(item.id, item);
+      }
     }
   }
 
