@@ -1,9 +1,11 @@
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/models.dart';
 import '../../../state/providers.dart';
@@ -23,11 +25,14 @@ class StudioHubScreen extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: Row(
                 children: [
-                  Text('الاستوديو',
-                      style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary)),
+                  Text(
+                    'الاستوديو',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -87,9 +92,17 @@ class _SatellitesTab extends ConsumerWidget {
             color: AppColors.backgroundElevated,
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
-              title: Text(s.name, style: const TextStyle(color: AppColors.textPrimary)),
-              subtitle: Text(s.orbitalLabel,
-                  style: AppTypography.tabularNumbers(size: 12, color: AppColors.textMuted)),
+              title: Text(
+                s.name,
+                style: const TextStyle(color: AppColors.textPrimary),
+              ),
+              subtitle: Text(
+                s.orbitalLabel,
+                style: AppTypography.tabularNumbers(
+                  size: 12,
+                  color: AppColors.textMuted,
+                ),
+              ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -102,12 +115,21 @@ class _SatellitesTab extends ConsumerWidget {
                     },
                   ),
                   IconButton(
-                    icon: const Icon(Icons.edit, size: 18, color: AppColors.textMuted),
-                    onPressed: () => _showSatelliteDialog(context, ref, satellite: s),
+                    icon: const Icon(
+                      Icons.edit,
+                      size: 18,
+                      color: AppColors.textMuted,
+                    ),
+                    onPressed: () =>
+                        _showSatelliteDialog(context, ref, satellite: s),
                   ),
                   if (!s.isBuiltIn)
                     IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: AppColors.danger,
+                      ),
                       onPressed: () async {
                         await ref.read(satelliteRepoProvider).delete(s.id);
                         ref.read(dataRevisionProvider.notifier).state++;
@@ -122,15 +144,22 @@ class _SatellitesTab extends ConsumerWidget {
     );
   }
 
-  void _showSatelliteDialog(BuildContext context, WidgetRef ref, {Satellite? satellite}) {
+  void _showSatelliteDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    Satellite? satellite,
+  }) {
     final nameCtrl = TextEditingController(text: satellite?.name ?? '');
-    final posCtrl =
-        TextEditingController(text: satellite?.orbitalPosition.toString() ?? '');
+    final posCtrl = TextEditingController(
+      text: satellite?.orbitalPosition.toString() ?? '',
+    );
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.backgroundPanel,
-        title: Text(satellite == null ? 'إضافة قمر صناعي' : 'تعديل القمر الصناعي'),
+        title: Text(
+          satellite == null ? 'إضافة قمر صناعي' : 'تعديل القمر الصناعي',
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -140,19 +169,28 @@ class _SatellitesTab extends ConsumerWidget {
             ),
             TextField(
               controller: posCtrl,
-              keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                signed: true,
+                decimal: true,
+              ),
               decoration: const InputDecoration(
-                  labelText: 'الموقع المداري (شرق موجب، غرب سالب)'),
+                labelText: 'الموقع المداري (شرق موجب، غرب سالب)',
+              ),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
             onPressed: () async {
               final pos = double.tryParse(posCtrl.text) ?? 0;
               if (nameCtrl.text.trim().isEmpty) return;
-              await ref.read(satelliteRepoProvider).upsert(
+              await ref
+                  .read(satelliteRepoProvider)
+                  .upsert(
                     id: satellite?.id,
                     name: nameCtrl.text.trim(),
                     orbitalPosition: pos,
@@ -186,10 +224,17 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
   Widget build(BuildContext context) {
     final satellites = ref.watch(satellitesProvider);
     if (satellites.isEmpty) {
-      return const Center(child: Text('أضف قمراً صناعياً أولاً', style: TextStyle(color: AppColors.textMuted)));
+      return const Center(
+        child: Text(
+          'أضف قمراً صناعياً أولاً',
+          style: TextStyle(color: AppColors.textMuted),
+        ),
+      );
     }
     _selectedSatId ??= satellites.first.id;
-    final transponders = ref.watch(transpondersForSatelliteProvider(_selectedSatId!));
+    final transponders = ref.watch(
+      transpondersForSatelliteProvider(_selectedSatId!),
+    );
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -209,7 +254,10 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
               decoration: const InputDecoration(labelText: 'القمر الصناعي'),
               items: [
                 for (final s in satellites)
-                  DropdownMenuItem(value: s.id, child: Text('${s.name} (${s.orbitalLabel})')),
+                  DropdownMenuItem(
+                    value: s.id,
+                    child: Text('${s.name} (${s.orbitalLabel})'),
+                  ),
               ],
               onChanged: (v) => setState(() => _selectedSatId = v),
             ),
@@ -224,21 +272,54 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                   color: AppColors.backgroundElevated,
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
-                    title: Text(t.displayCode,
-                        style: AppTypography.tabularNumbers(size: 14)),
-                    subtitle: Text('${t.label ?? ''}  •  FEC ${t.fec}  •  ${t.standard.name.toUpperCase()}',
-                        style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                    title: Text(
+                      t.displayCode,
+                      style: AppTypography.tabularNumbers(size: 14),
+                    ),
+                    subtitle: Text(
+                      '${t.label ?? ''}  •  FEC ${t.fec}  •  ${t.standard.name.toUpperCase()}',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11,
+                      ),
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.edit, size: 18, color: AppColors.textMuted),
-                          onPressed: () => _showTransponderDialog(context, ref, _selectedSatId!, transponder: t),
+                          icon: const Icon(
+                            Icons.edit,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                          onPressed: () => _showTransponderDialog(
+                            context,
+                            ref,
+                            _selectedSatId!,
+                            transponder: t,
+                          ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: AppColors.danger,
+                          ),
                           onPressed: () async {
-                            await ref.read(transponderRepoProvider).delete(t.id);
+                            final deleted = await ref
+                                .read(transponderRepoProvider)
+                                .delete(t.id);
+                            if (!context.mounted) return;
+                            if (!deleted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'لا يمكن حذف هذا التردد لأنه مرتبط بقنوات. لم تُحذف أي قناة.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
                             ref.read(dataRevisionProvider.notifier).state++;
                           },
                         ),
@@ -254,10 +335,18 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
     );
   }
 
-  void _showTransponderDialog(BuildContext context, WidgetRef ref, String satelliteId,
-      {Transponder? transponder}) {
-    final freqCtrl = TextEditingController(text: transponder?.frequencyMhz.toString() ?? '');
-    final srCtrl = TextEditingController(text: transponder?.symbolRateKs.toString() ?? '27500');
+  void _showTransponderDialog(
+    BuildContext context,
+    WidgetRef ref,
+    String satelliteId, {
+    Transponder? transponder,
+  }) {
+    final freqCtrl = TextEditingController(
+      text: transponder?.frequencyMhz.toString() ?? '',
+    );
+    final srCtrl = TextEditingController(
+      text: transponder?.symbolRateKs.toString() ?? '27500',
+    );
     final fecCtrl = TextEditingController(text: transponder?.fec ?? '3/4');
     final labelCtrl = TextEditingController(text: transponder?.label ?? '');
     var pol = transponder?.polarization ?? Polarization.horizontal;
@@ -283,14 +372,21 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                   dropdownColor: AppColors.backgroundPanel,
                   decoration: const InputDecoration(labelText: 'الاستقطاب'),
                   items: Polarization.values
-                      .map((p) => DropdownMenuItem(value: p, child: Text(p.shortCode)))
+                      .map(
+                        (p) => DropdownMenuItem(
+                          value: p,
+                          child: Text(p.shortCode),
+                        ),
+                      )
                       .toList(),
                   onChanged: (v) => setLocal(() => pol = v!),
                 ),
                 TextField(
                   controller: srCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'معدل الترميز (Symbol Rate)'),
+                  decoration: const InputDecoration(
+                    labelText: 'معدل الترميز (Symbol Rate)',
+                  ),
                 ),
                 TextField(
                   controller: fecCtrl,
@@ -301,26 +397,42 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                   dropdownColor: AppColors.backgroundPanel,
                   decoration: const InputDecoration(labelText: 'نوع البث'),
                   items: const [
-                    DropdownMenuItem(value: BroadcastStandard.dvbS, child: Text('DVB-S')),
-                    DropdownMenuItem(value: BroadcastStandard.dvbS2, child: Text('DVB-S2')),
-                    DropdownMenuItem(value: BroadcastStandard.dvbS2x, child: Text('DVB-S2X')),
+                    DropdownMenuItem(
+                      value: BroadcastStandard.dvbS,
+                      child: Text('DVB-S'),
+                    ),
+                    DropdownMenuItem(
+                      value: BroadcastStandard.dvbS2,
+                      child: Text('DVB-S2'),
+                    ),
+                    DropdownMenuItem(
+                      value: BroadcastStandard.dvbS2x,
+                      child: Text('DVB-S2X'),
+                    ),
                   ],
                   onChanged: (v) => setLocal(() => std = v!),
                 ),
                 TextField(
                   controller: labelCtrl,
-                  decoration: const InputDecoration(labelText: 'وصف الباقة (اختياري)'),
+                  decoration: const InputDecoration(
+                    labelText: 'وصف الباقة (اختياري)',
+                  ),
                 ),
               ],
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
               onPressed: () async {
                 final freq = int.tryParse(freqCtrl.text);
                 if (freq == null) return;
-                await ref.read(transponderRepoProvider).upsert(
+                await ref
+                    .read(transponderRepoProvider)
+                    .upsert(
                       id: transponder?.id,
                       satelliteId: satelliteId,
                       frequencyMhz: freq,
@@ -328,7 +440,9 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                       symbolRateKs: int.tryParse(srCtrl.text) ?? 27500,
                       fec: fecCtrl.text.trim(),
                       standard: std,
-                      label: labelCtrl.text.trim().isEmpty ? null : labelCtrl.text.trim(),
+                      label: labelCtrl.text.trim().isEmpty
+                          ? null
+                          : labelCtrl.text.trim(),
                     );
                 ref.read(dataRevisionProvider.notifier).state++;
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -368,33 +482,57 @@ class _ChannelsTab extends ConsumerWidget {
             color: AppColors.backgroundElevated,
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
-              title: Text(c.name, style: const TextStyle(color: AppColors.textPrimary)),
-              subtitle: Text(c.category.labelAr,
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+              title: Text(
+                c.name,
+                style: const TextStyle(color: AppColors.textPrimary),
+              ),
+              subtitle: Text(
+                c.category.labelAr,
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 11,
+                ),
+              ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    icon: Icon(c.isFavorite ? Icons.favorite : Icons.favorite_border,
-                        size: 18, color: AppColors.accentGold),
+                    icon: Icon(
+                      c.isFavorite ? Icons.favorite : Icons.favorite_border,
+                      size: 18,
+                      color: AppColors.accentGold,
+                    ),
                     onPressed: () async {
                       await ref.read(channelRepoProvider).toggleFavorite(c.id);
                       ref.read(dataRevisionProvider.notifier).state++;
                     },
                   ),
                   IconButton(
-                    icon: const Icon(Icons.copy_rounded, size: 18, color: AppColors.textMuted),
+                    icon: const Icon(
+                      Icons.copy_rounded,
+                      size: 18,
+                      color: AppColors.textMuted,
+                    ),
                     onPressed: () async {
                       await ref.read(channelRepoProvider).duplicate(c.id);
                       ref.read(dataRevisionProvider.notifier).state++;
                     },
                   ),
                   IconButton(
-                    icon: const Icon(Icons.edit, size: 18, color: AppColors.textMuted),
-                    onPressed: () => _showChannelDialog(context, ref, channel: c),
+                    icon: const Icon(
+                      Icons.edit,
+                      size: 18,
+                      color: AppColors.textMuted,
+                    ),
+                    onPressed: () =>
+                        _showChannelDialog(context, ref, channel: c),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: AppColors.danger,
+                    ),
                     onPressed: () async {
                       await ref.read(channelRepoProvider).delete(c.id);
                       ref.read(dataRevisionProvider.notifier).state++;
@@ -409,7 +547,11 @@ class _ChannelsTab extends ConsumerWidget {
     );
   }
 
-  void _showChannelDialog(BuildContext context, WidgetRef ref, {Channel? channel}) {
+  void _showChannelDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    Channel? channel,
+  }) {
     final nameCtrl = TextEditingController(text: channel?.name ?? '');
     final urlCtrl = TextEditingController(text: channel?.streamUrl ?? '');
     final logoCtrl = TextEditingController(text: channel?.logoUrl ?? '');
@@ -418,7 +560,8 @@ class _ChannelsTab extends ConsumerWidget {
 
     final satellites = ref.read(satellitesProvider);
     final allTransponders = [
-      for (final s in satellites) ...ref.read(transponderRepoProvider).getForSatellite(s.id),
+      for (final s in satellites)
+        ...ref.read(transponderRepoProvider).getForSatellite(s.id),
     ];
     if (allTransponders.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -438,15 +581,26 @@ class _ChannelsTab extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم القناة')),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'اسم القناة'),
+                ),
                 DropdownButtonFormField<String>(
                   value: selectedTpId,
                   isExpanded: true,
                   dropdownColor: AppColors.backgroundPanel,
-                  decoration: const InputDecoration(labelText: 'التردد / الترانسبوندر'),
+                  decoration: const InputDecoration(
+                    labelText: 'التردد / الترانسبوندر',
+                  ),
                   items: [
                     for (final t in allTransponders)
-                      DropdownMenuItem(value: t.id, child: Text(t.displayCode, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(
+                        value: t.id,
+                        child: Text(
+                          t.displayCode,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                   ],
                   onChanged: (v) => setLocal(() => selectedTpId = v!),
                 ),
@@ -462,22 +616,35 @@ class _ChannelsTab extends ConsumerWidget {
                 ),
                 TextField(
                   controller: urlCtrl,
-                  decoration: const InputDecoration(labelText: 'رابط البث (HLS/M3U8)'),
+                  decoration: const InputDecoration(
+                    labelText: 'رابط البث (HLS/M3U8)',
+                  ),
                 ),
-                TextField(controller: logoCtrl, decoration: const InputDecoration(labelText: 'رابط الشعار (اختياري)')),
+                TextField(
+                  controller: logoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'رابط الشعار (اختياري)',
+                  ),
+                ),
                 TextField(
                   controller: pinCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'رمز قفل أبوي (اختياري، 4 أرقام)'),
+                  decoration: const InputDecoration(
+                    labelText: 'رمز قفل أبوي (اختياري، 4 أرقام)',
+                  ),
                 ),
               ],
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
               onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || urlCtrl.text.trim().isEmpty) return;
+                if (nameCtrl.text.trim().isEmpty || urlCtrl.text.trim().isEmpty)
+                  return;
                 final uri = Uri.tryParse(urlCtrl.text.trim());
                 if (uri == null || !uri.hasScheme) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
@@ -485,14 +652,20 @@ class _ChannelsTab extends ConsumerWidget {
                   );
                   return;
                 }
-                await ref.read(channelRepoProvider).upsert(
+                await ref
+                    .read(channelRepoProvider)
+                    .upsert(
                       id: channel?.id,
                       name: nameCtrl.text.trim(),
                       transponderId: selectedTpId,
                       category: category,
                       streamUrl: urlCtrl.text.trim(),
-                      logoUrl: logoCtrl.text.trim().isEmpty ? null : logoCtrl.text.trim(),
-                      parentalPin: pinCtrl.text.trim().isEmpty ? null : pinCtrl.text.trim(),
+                      logoUrl: logoCtrl.text.trim().isEmpty
+                          ? null
+                          : logoCtrl.text.trim(),
+                      parentalPin: pinCtrl.text.trim().isEmpty
+                          ? null
+                          : pinCtrl.text.trim(),
                     );
                 ref.read(dataRevisionProvider.notifier).state++;
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -530,8 +703,10 @@ class _ImportExportTabState extends ConsumerState<_ImportExportTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('تصدير مكتبتك الحالية (أقمار + ترددات + قنوات) كملف JSON',
-                    style: TextStyle(color: AppColors.textSecondary)),
+                const Text(
+                  'تصدير مكتبتك الحالية (أقمار + ترددات + قنوات) كملف JSON',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
                 const SizedBox(height: 10),
                 FilledButton.icon(
                   icon: const Icon(Icons.ios_share),
@@ -539,7 +714,9 @@ class _ImportExportTabState extends ConsumerState<_ImportExportTab> {
                   onPressed: () async {
                     final dir = await getTemporaryDirectory();
                     final path = '${dir.path}/aramtv_export.json';
-                    final file = await ref.read(importExportProvider).exportToFile(path);
+                    final file = await ref
+                        .read(importExportProvider)
+                        .exportToFile(path);
                     await Share.shareXFiles([XFile(file.path)]);
                   },
                 ),
@@ -551,8 +728,10 @@ class _ImportExportTabState extends ConsumerState<_ImportExportTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('استيراد ملف JSON يحتوي على أقمار/ترددات/قنوات',
-                    style: TextStyle(color: AppColors.textSecondary)),
+                const Text(
+                  'استيراد ملف JSON يحتوي على أقمار/ترددات/قنوات',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
                 const SizedBox(height: 10),
                 FilledButton.icon(
                   icon: const Icon(Icons.file_open_outlined),
@@ -565,17 +744,26 @@ class _ImportExportTabState extends ConsumerState<_ImportExportTab> {
                     final path = picked?.files.single.path;
                     if (path == null) return;
                     final content = await File(path).readAsString();
-                    final result = await ref.read(importExportProvider).importFromJson(content);
+                    final result = await ref
+                        .read(importExportProvider)
+                        .importFromJson(content);
                     ref.read(dataRevisionProvider.notifier).state++;
                     setState(() {
-                      _resultMessage = 'تم استيراد ${result.importedChannels} قناة'
+                      _resultMessage =
+                          'تم استيراد ${result.importedChannels} قناة'
                           '${result.hasErrors ? '\nتحذيرات: ${result.errors.join('، ')}' : ''}';
                     });
                   },
                 ),
                 if (_resultMessage != null) ...[
                   const SizedBox(height: 10),
-                  Text(_resultMessage!, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  Text(
+                    _resultMessage!,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
                 ],
               ],
             ),

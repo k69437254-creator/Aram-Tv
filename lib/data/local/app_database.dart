@@ -59,7 +59,9 @@ class AppDatabase {
     for (final tp in seed.transponders.where(
       (t) => t.id.startsWith('tp_sport_') || t.id == 'tp_iptv_internet',
     )) {
-      await transponderBox.put(tp.id, tp);
+      if (!transponderBox.containsKey(tp.id)) {
+        await transponderBox.put(tp.id, tp);
+      }
     }
 
     // Restore missing built-in sports channels on every startup.
@@ -69,27 +71,9 @@ class AppDatabase {
     for (final channel in seed.channels.where(
       (c) => c.category == ChannelCategory.sports,
     )) {
-      final existing = channelBox.get(channel.id);
-
-      final restored = Channel(
-        id: channel.id,
-        name: existing?.name ?? channel.name,
-        transponderId: 'tp_iptv_internet',
-        category: ChannelCategory.sports,
-        streamUrl: (existing?.streamUrl.trim().isNotEmpty ?? false)
-            ? existing!.streamUrl
-            : channel.streamUrl,
-        logoUrl: (existing?.logoUrl?.trim().isNotEmpty ?? false)
-            ? existing!.logoUrl
-            : channel.logoUrl,
-        epgChannelId: existing?.epgChannelId ?? channel.epgChannelId,
-        isFavorite: existing?.isFavorite ?? channel.isFavorite,
-        parentalPin: existing?.parentalPin ?? channel.parentalPin,
-        userAgent: existing?.userAgent ?? channel.userAgent,
-        sortOrder: existing?.sortOrder ?? channel.sortOrder,
-      );
-
-      await channelBox.put(restored.id, restored);
+      if (!channelBox.containsKey(channel.id)) {
+        await channelBox.put(channel.id, channel);
+      }
     }
 
     await settings.put(visibilityRepairKey, true);

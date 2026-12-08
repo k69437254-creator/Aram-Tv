@@ -12,6 +12,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../data/models/models.dart';
 import '../../../data/repositories/repositories.dart';
 import '../../../services/iptv/iptv_playlist_service.dart';
+import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 
 /// Imports live sports channel playlists into the existing local channel DB.
@@ -37,7 +38,8 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
   bool _messageIsError = false;
   bool _autoRefreshStarted = false;
 
-  static const String _lastSportsRefreshKey = 'iptv_sports_last_refresh_ms_v1';
+  static const String _lastSportsRefreshKey = 'iptv_sports_last_success_ms_v2';
+  static const String _lastSportsAttemptKey = 'iptv_sports_last_attempt_ms_v2';
 
   @override
   void initState() {
@@ -52,13 +54,16 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
     _autoRefreshStarted = true;
     final settings = Hive.box<dynamic>('app_settings');
     final lastRefresh = settings.get(_lastSportsRefreshKey);
+    final lastAttempt = settings.get(_lastSportsAttemptKey);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final oneDayMs = const Duration(hours: 24).inMilliseconds;
+    final oneHourMs = const Duration(hours: 1).inMilliseconds;
     if (lastRefresh is int && nowMs - lastRefresh < oneDayMs) return;
+    if (lastAttempt is int && nowMs - lastAttempt < oneHourMs) return;
 
-    // Remember the attempt so a failed source won't repeatedly consume data
-    // every time the screen is opened. A manual refresh remains available.
-    await settings.put(_lastSportsRefreshKey, nowMs);
+    // Failed downloads are retried after one hour; _lastSportsRefreshKey is
+    // updated only after a successful import in _importRemote.
+    await settings.put(_lastSportsAttemptKey, nowMs);
     if (!mounted) return;
     await _importRemote(IptvPlaylistService.sources.first, automatic: true);
   }
@@ -318,6 +323,21 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
     );
   }
 
+  Future<void> _syncPairedTvIfConnected() async {
+    if (ref.read(pairingConnectionStateProvider) !=
+        PairingConnectionState.connected) {
+      return;
+    }
+    try {
+      ref
+          .read(phonePairingClientProvider)
+          .sendLibrarySync(ref.read(importExportProvider).exportAll());
+    } catch (_) {
+      // The local import has already succeeded; a disconnected TV must not
+      // turn a successful local import into an apparent import failure.
+    }
+  }
+
   Future<void> _importRemote(
     IptvPlaylistSource source, {
     bool automatic = false,
@@ -344,6 +364,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
       final summary = await _saveEntries(entries);
       ref.read(dataRevisionProvider.notifier).state++;
       ref.read(selectedSatelliteFilterProvider.notifier).state = null;
+      await _syncPairedTvIfConnected();
       if (source.id == IptvPlaylistService.sources.first.id) {
         await Hive.box<dynamic>('app_settings')
             .put(_lastSportsRefreshKey, DateTime.now().millisecondsSinceEpoch);
@@ -443,6 +464,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
       final summary = await _saveEntries(entries);
       ref.read(dataRevisionProvider.notifier).state++;
       ref.read(selectedSatelliteFilterProvider.notifier).state = null;
+      await _syncPairedTvIfConnected();
       if (!mounted) return;
       setState(() {
         _message = _formatSummary(sourceLabel, entries.length, summary);

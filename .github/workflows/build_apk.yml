@@ -59,6 +59,10 @@ jobs:
           fi
           echo "Analyzer exit code: ${analyze_status}; existing warnings/infos are allowed."
 
+      - name: تشغيل اختبارات Flutter
+        run: flutter test
+
+
       - name: بناء APK (إصدار)
         run: flutter build apk --release
 

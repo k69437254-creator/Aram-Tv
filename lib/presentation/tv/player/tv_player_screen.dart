@@ -1,9 +1,11 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../services/pairing/pairing_models.dart';
 import '../../../state/pairing_providers.dart';
@@ -23,6 +25,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   StreamSubscription? _remoteSub;
   bool _showOverlay = true;
   Timer? _overlayHideTimer;
+  String? _playerError;
+  String? _requestedChannelId;
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -37,10 +42,6 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     final server = ref.read(tvPairingServerProvider);
     _remoteSub = server.incomingCommands.listen((cmd) {
       switch (cmd.type) {
-        case RemoteCommandType.openChannel:
-          final id = cmd.payload['channelId'] as String?;
-          if (id != null) _loadChannel(id);
-          break;
         case RemoteCommandType.playPause:
           _togglePlayPause();
           break;
@@ -60,18 +61,64 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   }
 
   Future<void> _loadChannel(String channelId) async {
+    _requestedChannelId = channelId;
+    final token = ++_loadToken;
     final channel = ref.read(channelRepoProvider).getById(channelId);
-    if (channel == null) return;
+    if (channel == null) {
+      ref.read(playerControllerProvider.notifier).markBuffering(false);
+      if (mounted) {
+        setState(
+          () => _playerError = 'القناة غير موجودة في مكتبة التلفاز. أعد مزامنة القنوات من الهاتف.',
+        );
+      }
+      return;
+    }
 
-    await _controller?.dispose();
-    final controller = VideoPlayerController.networkUrl(Uri.parse(channel.streamUrl));
-    _controller = controller;
     ref.read(playerControllerProvider.notifier).markBuffering(true);
-    await controller.initialize();
-    await controller.play();
-    ref.read(playerControllerProvider.notifier).playChannel(channelId);
-    ref.read(playerControllerProvider.notifier).markBuffering(false);
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _playerError = null);
+    final previous = _controller;
+    _controller = null;
+    VideoPlayerController? controller;
+
+    try {
+      await previous?.dispose();
+      if (token != _loadToken || !mounted) return;
+      final uri = Uri.tryParse(channel.streamUrl.trim());
+      if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+        throw const FormatException('رابط بث غير صالح.');
+      }
+      controller = VideoPlayerController.networkUrl(
+        uri,
+        httpHeaders:
+            channel.userAgent != null && channel.userAgent!.trim().isNotEmpty
+            ? {'User-Agent': channel.userAgent!}
+            : const <String, String>{},
+      );
+      _controller = controller;
+      await controller.initialize().timeout(const Duration(seconds: 25));
+      if (token != _loadToken || !mounted) {
+        await controller.dispose();
+        return;
+      }
+      await controller.play();
+      ref.read(playerControllerProvider.notifier).playChannel(channelId);
+      ref.read(playerControllerProvider.notifier).markBuffering(false);
+      if (mounted) setState(() => _playerError = null);
+    } catch (error) {
+      if (token != _loadToken) {
+        await controller?.dispose();
+        return;
+      }
+      if (identical(_controller, controller)) _controller = null;
+      await controller?.dispose();
+      ref.read(playerControllerProvider.notifier).markBuffering(false);
+      if (mounted) {
+        setState(
+          () => _playerError =
+              'تعذّر تشغيل القناة. قد يكون الرابط متوقفاً أو يحتاج إلى ترويسة HTTP غير مدعومة.\n$error',
+        );
+      }
+    }
   }
 
   void _togglePlayPause() {
@@ -135,6 +182,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
 
   @override
   void dispose() {
+    _loadToken++;
     WakelockPlus.disable();
     _overlayHideTimer?.cancel();
     _remoteSub?.cancel();
@@ -145,7 +193,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final playerState = ref.watch(playerControllerProvider);
-    final channel = ref.watch(channelRepoProvider).getById(playerState.currentChannelId ?? '');
+    final channel = ref
+        .watch(channelRepoProvider)
+        .getById(playerState.currentChannelId ?? '');
     final epgRepo = ref.watch(epgRepoProvider);
     final now = epgRepo.currentFor(channel?.id ?? '');
     final next = epgRepo.nextFor(channel?.id ?? '');
@@ -162,7 +212,40 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            if (_controller != null && _controller!.value.isInitialized)
+            if (_playerError != null)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.cloud_off_rounded,
+                        color: Colors.white70,
+                        size: 42,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _playerError!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        onPressed: () => _loadChannel(
+                          _requestedChannelId ?? widget.initialChannelId,
+                        ),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (_controller != null && _controller!.value.isInitialized)
               FittedBox(
                 fit: BoxFit.contain,
                 child: SizedBox(
@@ -172,7 +255,11 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                 ),
               )
             else
-              const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
+              const Center(
+                child: CircularProgressIndicator(
+                  color: AppColors.accentPrimary,
+                ),
+              ),
             if (_showOverlay)
               PositionedDirectional(
                 bottom: 40,
@@ -182,9 +269,14 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (channel != null)
-                      Text(channel.name,
-                          style: const TextStyle(
-                              color: AppColors.textPrimary, fontSize: 26, fontWeight: FontWeight.w800)),
+                      Text(
+                        channel.name,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     const SizedBox(height: 10),
                     NowNextBar(
                       nowTitle: now?.title,
@@ -226,7 +318,9 @@ class _MosaicViewState extends ConsumerState<_MosaicView> {
       if (channel == null) continue;
       final c = VideoPlayerController.networkUrl(Uri.parse(channel.streamUrl));
       await c.initialize();
-      await c.setVolume(0); // كتم افتراضي لكل الشبكة باستثناء القناة المختارة يدوياً
+      await c.setVolume(
+        0,
+      ); // كتم افتراضي لكل الشبكة باستثناء القناة المختارة يدوياً
       await c.play();
       _controllers[id] = c;
       if (mounted) setState(() {});
@@ -260,7 +354,9 @@ class _MosaicViewState extends ConsumerState<_MosaicView> {
                 final id = widget.channelIds[i];
                 final c = _controllers[id];
                 return Container(
-                  decoration: BoxDecoration(border: Border.all(color: Colors.white24)),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white24),
+                  ),
                   child: c != null && c.value.isInitialized
                       ? FittedBox(
                           fit: BoxFit.cover,
@@ -271,7 +367,11 @@ class _MosaicViewState extends ConsumerState<_MosaicView> {
                             child: VideoPlayer(c),
                           ),
                         )
-                      : const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
+                      : const Center(
+                          child: CircularProgressIndicator(
+                            color: AppColors.accentPrimary,
+                          ),
+                        ),
                 );
               },
             ),
@@ -281,7 +381,8 @@ class _MosaicViewState extends ConsumerState<_MosaicView> {
             child: FilledButton.icon(
               icon: const Icon(Icons.close_fullscreen),
               label: const Text('إنهاء وضع العرض المتعدد'),
-              onPressed: () => ref.read(playerControllerProvider.notifier).exitMosaic(),
+              onPressed: () =>
+                  ref.read(playerControllerProvider.notifier).exitMosaic(),
             ),
           ),
         ],

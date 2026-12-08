@@ -20,7 +20,7 @@ class PhoneHomeScreen extends ConsumerStatefulWidget {
 class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
-  bool _internetOnly = true;
+  bool _internetOnly = false;
   bool _favoritesOnly = false;
 
   @override
@@ -34,7 +34,12 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
         .push(MaterialPageRoute(builder: (_) => const IptvImportScreen()));
     if (!mounted) return;
     ref.read(selectedSatelliteFilterProvider.notifier).state = null;
-    setState(() => _internetOnly = true);
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _internetOnly = false;
+      _favoritesOnly = false;
+    });
   }
 
   Future<void> _toggleFavorite(Channel channel) async {
@@ -145,13 +150,12 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                   if (value.trim().isNotEmpty) {
                     ref.read(selectedSatelliteFilterProvider.notifier).state =
                         null;
-                    setState(() {
-                      _query = value;
-                      _internetOnly = false;
-                    });
-                  } else {
-                    setState(() => _query = value);
                   }
+                  setState(() {
+                    _query = value;
+                    _internetOnly = false;
+                    _favoritesOnly = false;
+                  });
                 },
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
@@ -240,8 +244,11 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                 runSpacing: 6,
                 children: [
                   ChoiceChip(
-                    label: Text('كل القنوات (${availableChannels.length})'),
-                    selected: selectedSat == null && !_internetOnly && !_favoritesOnly,
+                    label: Text('كل القنوات (${allChannels.length})'),
+                    selected:
+                        selectedSat == null &&
+                        !_internetOnly &&
+                        !_favoritesOnly,
                     onSelected: (selected) {
                       if (selected) {
                         ref

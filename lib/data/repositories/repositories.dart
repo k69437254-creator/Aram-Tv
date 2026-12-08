@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:uuid/uuid.dart';
+
 import '../local/app_database.dart';
 import '../models/models.dart';
 
@@ -21,7 +23,8 @@ class SatelliteRepository {
   }) async {
     final box = AppDatabase.satellites;
     final existing = id != null ? box.get(id) : null;
-    final sat = existing ??
+    final sat =
+        existing ??
         Satellite(
           id: id ?? _uuid.v4(),
           name: name,
@@ -71,7 +74,8 @@ class TransponderRepository {
   }) async {
     final box = AppDatabase.transponders;
     final existing = id != null ? box.get(id) : null;
-    final tp = existing ??
+    final tp =
+        existing ??
         Transponder(
           id: id ?? _uuid.v4(),
           satelliteId: satelliteId,
@@ -92,14 +96,14 @@ class TransponderRepository {
     return tp;
   }
 
-  Future<void> delete(String id) async {
-    await AppDatabase.transponders.delete(id);
-    // حذف متسلسل: أي قناة مرتبطة بهذا التردد تُحذف أيضاً لتفادي بيانات يتيمة.
-    final orphanChannels = AppDatabase.channels.values
-        .where((c) => c.transponderId == id)
-        .map((c) => c.id)
+  Future<bool> delete(String id) async {
+    final linkedChannels = AppDatabase.channels.values
+        .where((channel) => channel.transponderId == id)
         .toList();
-    await AppDatabase.channels.deleteAll(orphanChannels);
+    // Never remove channels as a side effect of deleting their transponder.
+    if (linkedChannels.isNotEmpty) return false;
+    await AppDatabase.transponders.delete(id);
+    return true;
   }
 }
 
@@ -121,8 +125,7 @@ class ChannelRepository {
     return getAll().where((c) => tpIds.contains(c.transponderId)).toList();
   }
 
-  List<Channel> getFavorites() =>
-      getAll().where((c) => c.isFavorite).toList();
+  List<Channel> getFavorites() => getAll().where((c) => c.isFavorite).toList();
 
   Channel? getById(String id) => AppDatabase.channels.get(id);
 
@@ -136,10 +139,13 @@ class ChannelRepository {
     String? epgChannelId,
     String? parentalPin,
     String? userAgent,
+    bool? isFavorite,
+    int? sortOrder,
   }) async {
     final box = AppDatabase.channels;
     final existing = id != null ? box.get(id) : null;
-    final ch = existing ??
+    final ch =
+        existing ??
         Channel(
           id: id ?? _uuid.v4(),
           name: name,
@@ -156,7 +162,9 @@ class ChannelRepository {
       ..logoUrl = logoUrl
       ..epgChannelId = epgChannelId
       ..parentalPin = parentalPin
-      ..userAgent = userAgent;
+      ..userAgent = userAgent
+      ..isFavorite = isFavorite ?? ch.isFavorite
+      ..sortOrder = sortOrder ?? ch.sortOrder;
     await box.put(ch.id, ch);
     return ch;
   }
@@ -242,29 +250,48 @@ class ImportExportService {
     return {
       'version': 1,
       'exportedAt': DateTime.now().toIso8601String(),
-      'satellites': _satRepo.getAll().map((s) => {
-            'id': s.id,
-            'name': s.name,
-            'orbitalPosition': s.orbitalPosition,
-          }).toList(),
-      'transponders': AppDatabase.transponders.values.map((t) => {
-            'id': t.id,
-            'satelliteId': t.satelliteId,
-            'frequencyMhz': t.frequencyMhz,
-            'polarization': t.polarization.shortCode,
-            'symbolRateKs': t.symbolRateKs,
-            'fec': t.fec,
-            'standard': t.standard.name,
-            'label': t.label,
-          }).toList(),
-      'channels': _channelRepo.getAll().map((c) => {
-            'id': c.id,
-            'name': c.name,
-            'transponderId': c.transponderId,
-            'category': c.category.name,
-            'streamUrl': c.streamUrl,
-            'logoUrl': c.logoUrl,
-          }).toList(),
+      'satellites': _satRepo
+          .getAll()
+          .map(
+            (s) => {
+              'id': s.id,
+              'name': s.name,
+              'orbitalPosition': s.orbitalPosition,
+              'isEnabled': s.isEnabled,
+            },
+          )
+          .toList(),
+      'transponders': AppDatabase.transponders.values
+          .map(
+            (t) => {
+              'id': t.id,
+              'satelliteId': t.satelliteId,
+              'frequencyMhz': t.frequencyMhz,
+              'polarization': t.polarization.shortCode,
+              'symbolRateKs': t.symbolRateKs,
+              'fec': t.fec,
+              'standard': t.standard.name,
+              'label': t.label,
+            },
+          )
+          .toList(),
+      'channels': _channelRepo
+          .getAll()
+          .map(
+            (c) => {
+              'id': c.id,
+              'name': c.name,
+              'transponderId': c.transponderId,
+              'category': c.category.name,
+              'streamUrl': c.streamUrl,
+              'logoUrl': c.logoUrl,
+              'epgChannelId': c.epgChannelId,
+              'isFavorite': c.isFavorite,
+              'userAgent': c.userAgent,
+              'sortOrder': c.sortOrder,
+            },
+          )
+          .toList(),
     };
   }
 
@@ -288,18 +315,27 @@ class ImportExportService {
           id: s['id'] as String?,
           name: s['name'] as String,
           orbitalPosition: (s['orbitalPosition'] as num).toDouble(),
+          isEnabled: s['isEnabled'] as bool? ?? true,
         );
       }
 
       for (final t in (data['transponders'] as List? ?? [])) {
         final freq = (t['frequencyMhz'] as num).toInt();
-        if (freq < 3000 || freq > 14500) {
+        final transponderId = t['id'] as String?;
+        final satelliteId = t['satelliteId'] as String;
+        final isInternetTransponder =
+            transponderId == 'tp_iptv_internet' ||
+            satelliteId == 'sat_iptv_internet';
+        final invalidFrequency = isInternetTransponder
+            ? (freq < 0 || freq > 14500)
+            : (freq < 3000 || freq > 14500);
+        if (invalidFrequency) {
           errors.add('تردد غير منطقي تم تجاهله: $freq');
           continue;
         }
         await _tpRepo.upsert(
-          id: t['id'] as String?,
-          satelliteId: t['satelliteId'] as String,
+          id: transponderId,
+          satelliteId: satelliteId,
           frequencyMhz: freq,
           polarization: _parsePolarization(t['polarization'] as String? ?? 'H'),
           symbolRateKs: (t['symbolRateKs'] as num?)?.toInt() ?? 27500,
@@ -323,6 +359,10 @@ class ImportExportService {
           category: _parseCategory(c['category'] as String? ?? 'general'),
           streamUrl: url,
           logoUrl: c['logoUrl'] as String?,
+          epgChannelId: c['epgChannelId'] as String?,
+          userAgent: c['userAgent'] as String?,
+          isFavorite: c['isFavorite'] as bool?,
+          sortOrder: c['sortOrder'] as int?,
         );
         imported++;
       }

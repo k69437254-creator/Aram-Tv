@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../services/discovery/lan_discovery.dart';
 import '../../../services/pairing/pairing_models.dart';
 import '../../../state/pairing_providers.dart';
+import '../../../state/providers.dart';
 
 class PhonePairingScreen extends ConsumerStatefulWidget {
   const PhonePairingScreen({super.key});
@@ -19,23 +23,57 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
   List<DiscoveredTv> _discovered = [];
   final _ipCtrl = TextEditingController();
   final _codeCtrl = TextEditingController();
+  StreamSubscription<PairingConnectionState>? _connectionSubscription;
 
   @override
   void initState() {
     super.initState();
-    ref.read(phonePairingClientProvider).connectionState.listen((s) {
-      ref.read(pairingConnectionStateProvider.notifier).state = s;
-    });
+    _connectionSubscription = ref
+        .read(phonePairingClientProvider)
+        .connectionState
+        .listen((s) {
+          if (!mounted) return;
+          ref.read(pairingConnectionStateProvider.notifier).state = s;
+          if (s == PairingConnectionState.connected) {
+            _syncLibrary(showFeedback: false);
+          }
+        });
+  }
+
+  @override
+  void dispose() {
+    _connectionSubscription?.cancel();
+    _ipCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncLibrary({bool showFeedback = true}) {
+    final library = ref.read(importExportProvider).exportAll();
+    ref.read(phonePairingClientProvider).sendLibrarySync(library);
+    if (showFeedback && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('أُرسل طلب مزامنة مكتبة القنوات إلى التلفاز.'),
+        ),
+      );
+    }
   }
 
   Future<void> _runDiscovery() async {
     setState(() => _discovering = true);
     final results = await LanDiscoveryService().discoverTvs();
-    if (mounted) setState(() { _discovered = results; _discovering = false; });
+    if (mounted)
+      setState(() {
+        _discovered = results;
+        _discovering = false;
+      });
   }
 
   Future<void> _connect(String ip, int port, String code) async {
-    await ref.read(phonePairingClientProvider).connect(ip: ip, port: port, code: code);
+    await ref
+        .read(phonePairingClientProvider)
+        .connect(ip: ip, port: port, code: code);
   }
 
   @override
@@ -50,14 +88,22 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('الربط بالتلفاز',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+            const Text(
+              'الربط بالتلفاز',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
             const SizedBox(height: 14),
             GlassPanel(
               child: Row(
                 children: [
                   Icon(
-                    connected ? Icons.check_circle : Icons.radio_button_unchecked,
+                    connected
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
                     color: connected ? AppColors.success : AppColors.textMuted,
                   ),
                   const SizedBox(width: 10),
@@ -68,6 +114,14 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
                 ],
               ),
             ),
+            if (connected) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => _syncLibrary(),
+                icon: const Icon(Icons.sync_rounded),
+                label: const Text('مزامنة مكتبة القنوات مع التلفاز'),
+              ),
+            ],
             const SizedBox(height: 16),
             if (_scanning)
               AspectRatio(
@@ -95,13 +149,22 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
                 onPressed: () => setState(() => _scanning = true),
               ),
             const SizedBox(height: 18),
-            const Text('أو الاكتشاف التلقائي على الشبكة', style: TextStyle(color: AppColors.textSecondary)),
+            const Text(
+              'أو الاكتشاف التلقائي على الشبكة',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               icon: _discovering
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : const Icon(Icons.wifi_find),
-              label: Text(_discovering ? 'جارِ البحث...' : 'بحث عن أجهزة تلفاز على شبكتي'),
+              label: Text(
+                _discovering ? 'جارِ البحث...' : 'بحث عن أجهزة تلفاز على شبكتي',
+              ),
               onPressed: _discovering ? null : _runDiscovery,
             ),
             for (final tv in _discovered)
@@ -110,25 +173,38 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
                 margin: const EdgeInsets.only(top: 8),
                 child: ListTile(
                   leading: const Icon(Icons.tv, color: AppColors.accentPrimary),
-                  title: Text(tv.name, style: const TextStyle(color: AppColors.textPrimary)),
-                  subtitle: Text('${tv.ip}:${tv.port}', style: AppTypography.tabularNumbers(size: 12)),
+                  title: Text(
+                    tv.name,
+                    style: const TextStyle(color: AppColors.textPrimary),
+                  ),
+                  subtitle: Text(
+                    '${tv.ip}:${tv.port}',
+                    style: AppTypography.tabularNumbers(size: 12),
+                  ),
                   trailing: const Icon(Icons.chevron_left),
                   onTap: () => _showCodeEntryFor(tv),
                 ),
               ),
             const SizedBox(height: 18),
-            const Text('أو إدخال يدوي', style: TextStyle(color: AppColors.textSecondary)),
+            const Text(
+              'أو إدخال يدوي',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
             const SizedBox(height: 8),
             TextField(
               controller: _ipCtrl,
-              decoration: const InputDecoration(labelText: 'عنوان IP الخاص بالتلفاز'),
+              decoration: const InputDecoration(
+                labelText: 'عنوان IP الخاص بالتلفاز',
+              ),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: _codeCtrl,
               keyboardType: TextInputType.number,
               maxLength: 6,
-              decoration: const InputDecoration(labelText: 'كود الاقتران (6 أرقام)'),
+              decoration: const InputDecoration(
+                labelText: 'كود الاقتران (6 أرقام)',
+              ),
             ),
             FilledButton(
               onPressed: () {
@@ -158,7 +234,10 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
           decoration: const InputDecoration(labelText: 'كود الاقتران'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);

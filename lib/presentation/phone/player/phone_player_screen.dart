@@ -1,10 +1,12 @@
 import 'dart:async';
+
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/models.dart';
 import '../../../state/pairing_providers.dart';
@@ -32,7 +34,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   void initState() {
     super.initState();
     WakelockPlus.enable();
-    ref.read(playerControllerProvider.notifier).playChannel(widget.initialChannelId);
+    ref
+        .read(playerControllerProvider.notifier)
+        .playChannel(widget.initialChannelId);
     _loadChannel(widget.initialChannelId);
   }
 
@@ -49,7 +53,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
 
     final controller = VideoPlayerController.networkUrl(
       Uri.parse(channel.streamUrl),
-      httpHeaders: channel.userAgent != null ? {'User-Agent': channel.userAgent!} : const {},
+      httpHeaders: channel.userAgent != null
+          ? {'User-Agent': channel.userAgent!}
+          : const {},
     );
     _videoController = controller;
     ref.read(playerControllerProvider.notifier).markBuffering(true);
@@ -58,7 +64,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       await controller.initialize().timeout(const Duration(seconds: 20));
       if (token != _loadToken || !mounted) return;
       final size = controller.value.size;
-      ref.read(playerControllerProvider.notifier).updateTechInfo(
+      ref
+          .read(playerControllerProvider.notifier)
+          .updateTechInfo(
             resolution: '${size.width.toInt()}×${size.height.toInt()}',
             bitrate: 0,
           );
@@ -79,9 +87,11 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       await controller.dispose();
       if (token != _loadToken || !mounted) return;
       ref.read(playerControllerProvider.notifier).markBuffering(false);
-      setState(() => _playerError =
-          'تعذر تشغيل القناة. رابط البث غير متاح أو غير مدعوم.\n'
-          'أضف رابط HLS مرخّصًا من استوديو القنوات ثم أعد المحاولة.');
+      setState(
+        () => _playerError =
+            'تعذر تشغيل القناة. رابط البث غير متاح أو غير مدعوم.\n'
+            'أضف رابط HLS مرخّصًا من استوديو القنوات ثم أعد المحاولة.',
+      );
     }
 
     // إن كان الهاتف مرتبطاً بتلفاز، أعلم التلفاز بالقناة الحالية ليتزامن
@@ -92,7 +102,10 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]);
+    SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
     WakelockPlus.disable();
     _sleepTicker?.cancel();
     _chewieController?.dispose();
@@ -104,7 +117,25 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     final playerState = ref.read(playerControllerProvider);
     final channelId = playerState.currentChannelId;
     if (channelId == null) return;
-    ref.read(phonePairingClientProvider).sendOpenChannel(channelId);
+    final channel = ref.read(channelRepoProvider).getById(channelId);
+    if (channel == null) return;
+    ref
+        .read(phonePairingClientProvider)
+        .sendOpenChannel(
+          channelId,
+          channel: {
+            'id': channel.id,
+            'name': channel.name,
+            'transponderId': channel.transponderId,
+            'category': channel.category.name,
+            'streamUrl': channel.streamUrl,
+            'logoUrl': channel.logoUrl,
+            'epgChannelId': channel.epgChannelId,
+            'isFavorite': channel.isFavorite,
+            'userAgent': channel.userAgent,
+            'sortOrder': channel.sortOrder,
+          },
+        );
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('تم إرسال القناة إلى التلفاز')),
     );
@@ -185,7 +216,11 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
           end: 8,
           child: IconButton(
             tooltip: 'إنهاء ملء الشاشة',
-            icon: const Icon(Icons.close_fullscreen, color: Colors.white, size: 30),
+            icon: const Icon(
+              Icons.close_fullscreen,
+              color: Colors.white,
+              size: 30,
+            ),
             onPressed: () => _setFullscreen(false),
           ),
         ),
@@ -196,7 +231,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final playerState = ref.watch(playerControllerProvider);
-    final channel = ref.watch(channelRepoProvider).getById(playerState.currentChannelId ?? '');
+    final channel = ref
+        .watch(channelRepoProvider)
+        .getById(playerState.currentChannelId ?? '');
     final allChannels = ref.watch(allChannelsProvider);
     final epgRepo = ref.watch(epgRepoProvider);
     final now = epgRepo.currentFor(channel?.id ?? '');
@@ -222,7 +259,8 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                   if (_playerError != null)
                     _PlayerErrorPanel(
                       message: _playerError!,
-                      onRetry: () => _loadChannel(channel?.id ?? widget.initialChannelId),
+                      onRetry: () =>
+                          _loadChannel(channel?.id ?? widget.initialChannelId),
                     )
                   else if (_chewieController != null)
                     FittedBox(
@@ -253,7 +291,10 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                           onPressed: _castCurrentToTv,
                         ),
                         IconButton(
-                          icon: const Icon(Icons.fullscreen, color: Colors.white),
+                          icon: const Icon(
+                            Icons.fullscreen,
+                            color: Colors.white,
+                          ),
                           tooltip: 'ملء الشاشة بالعرض',
                           onPressed: () => _setFullscreen(true),
                         ),
@@ -272,25 +313,39 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                       children: [
                         IconButton(
                           icon: Icon(
-                            playerState.isPlaying ? Icons.pause_circle : Icons.play_circle,
+                            playerState.isPlaying
+                                ? Icons.pause_circle
+                                : Icons.play_circle,
                             color: Colors.white,
                             size: 34,
                           ),
                           onPressed: () {
-                            ref.read(playerControllerProvider.notifier).togglePlayPause();
-                            playerState.isPlaying ? _videoController?.pause() : _videoController?.play();
+                            ref
+                                .read(playerControllerProvider.notifier)
+                                .togglePlayPause();
+                            playerState.isPlaying
+                                ? _videoController?.pause()
+                                : _videoController?.play();
                           },
                         ),
                         const Spacer(),
-                        Text(playerState.resolutionLabel,
-                            style: AppTypography.tabularNumbers(size: 11, color: Colors.white70)),
+                        Text(
+                          playerState.resolutionLabel,
+                          style: AppTypography.tabularNumbers(
+                            size: 11,
+                            color: Colors.white70,
+                          ),
+                        ),
                         const SizedBox(width: 10),
                         IconButton(
                           icon: Icon(
-                            _showZapping ? Icons.live_tv : Icons.live_tv_outlined,
+                            _showZapping
+                                ? Icons.live_tv
+                                : Icons.live_tv_outlined,
                             color: Colors.white,
                           ),
-                          onPressed: () => setState(() => _showZapping = !_showZapping),
+                          onPressed: () =>
+                              setState(() => _showZapping = !_showZapping),
                         ),
                       ],
                     ),
@@ -352,10 +407,17 @@ class _PlayerErrorPanel extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_rounded, color: Colors.white70, size: 42),
+            const Icon(
+              Icons.cloud_off_rounded,
+              color: Colors.white70,
+              size: 42,
+            ),
             const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70, height: 1.5)),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, height: 1.5),
+            ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: onRetry,
@@ -389,7 +451,13 @@ class _QuickSettingsSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('أبعاد الشاشة', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+            const Text(
+              'أبعاد الشاشة',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             Wrap(
               spacing: 8,
               children: [
@@ -401,21 +469,42 @@ class _QuickSettingsSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            const Text('مؤقت النوم', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+            const Text(
+              'مؤقت النوم',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             Wrap(
               spacing: 8,
               children: [
-                _chip('15 دقيقة', () => onSleepTimer(const Duration(minutes: 15))),
-                _chip('30 دقيقة', () => onSleepTimer(const Duration(minutes: 30))),
-                _chip('45 دقيقة', () => onSleepTimer(const Duration(minutes: 45))),
-                _chip('60 دقيقة', () => onSleepTimer(const Duration(minutes: 60))),
+                _chip(
+                  '15 دقيقة',
+                  () => onSleepTimer(const Duration(minutes: 15)),
+                ),
+                _chip(
+                  '30 دقيقة',
+                  () => onSleepTimer(const Duration(minutes: 30)),
+                ),
+                _chip(
+                  '45 دقيقة',
+                  () => onSleepTimer(const Duration(minutes: 45)),
+                ),
+                _chip(
+                  '60 دقيقة',
+                  () => onSleepTimer(const Duration(minutes: 60)),
+                ),
               ],
             ),
             const SizedBox(height: 10),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               activeColor: AppColors.accentPrimary,
-              title: const Text('الترجمة', style: TextStyle(color: AppColors.textPrimary)),
+              title: const Text(
+                'الترجمة',
+                style: TextStyle(color: AppColors.textPrimary),
+              ),
               value: false,
               onChanged: (_) => onSubtitles(),
             ),
