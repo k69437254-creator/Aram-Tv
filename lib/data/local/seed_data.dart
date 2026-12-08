@@ -65,55 +65,19 @@ class SeedData {
     ];
 
     final channels = <Channel>[
-      // ---- رياضي: روابط HLS مفتوحة تم التحقق من استجابتها ----
-      Channel(id: 'ch_dash_sport', name: 'Al Iraqia Sport', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://imn-live.esite-lab.com/hls/iraqia-sports-1.m3u8', logoUrl: 'https://i.imgur.com/DrrlxTO.png', sortOrder: 100),
-      Channel(id: 'ch_kosmos_sport', name: 'Africa 24 Sport', transponderId: 'tp_sport_kosmos', category: ChannelCategory.sports, streamUrl: 'https://africa24.vedge.infomaniak.com/livecast/ik:africa24sport/manifest.m3u8', logoUrl: 'https://i0.wp.com/africa24tv.com/wp-content/uploads/2023/12/LOGO-AFRICASPORT-4-HD-sans-fond.png?fit=512%2C107&ssl=1', sortOrder: 101),
-      Channel(id: 'ch_tv_play', name: '30A Golf Kingdom', transponderId: 'tp_sport_tvplay', category: ChannelCategory.sports, streamUrl: 'https://30a-tv.com/feeds/vidaa/golf.m3u8', logoUrl: 'https://i.imgur.com/Lv53nh4.png', sortOrder: 102),
-      Channel(id: 'ch_fast_sport', name: 'ACCDN', transponderId: 'tp_sport_fastsport', category: ChannelCategory.sports, streamUrl: 'https://raycom-accdn-firetv.amagi.tv/playlist.m3u8', logoUrl: 'https://i.imgur.com/V6Kaqha.png', sortOrder: 103),
-      Channel(id: 'ch_syria_sport_two', name: 'ACI Sport TV', transponderId: 'tp_sport_syria2', category: ChannelCategory.sports, streamUrl: 'https://webstream.multistream.it/memfs/e2cb3629-c1a2-495b-b43a-9eb386f04ed8.m3u8', logoUrl: 'https://i.imgur.com/U8cHMOt.png', sortOrder: 104),
-      Channel(id: 'ch_alwan_sports', name: 'A Spor', transponderId: 'tp_sport_alwan', category: ChannelCategory.sports, streamUrl: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', logoUrl: 'https://i.imgur.com/ZhkZzLf.png', sortOrder: 105),
-
-      // ---- أخبار ----
-      Channel(id: 'ch_aljazeera', name: 'الجزيرة', transponderId: 'tp_nile_2', category: ChannelCategory.news, streamUrl: _demoStreamHd),
-      Channel(id: 'ch_france24ar', name: 'فرانس 24 عربي', transponderId: 'tp_hotbird_1', category: ChannelCategory.news, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_bbcarabic', name: 'بي بي سي عربي', transponderId: 'tp_hotbird_1', category: ChannelCategory.news, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_dwarabic', name: 'دويتشه فيله عربي', transponderId: 'tp_astra_1', category: ChannelCategory.news, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_nilenews', name: 'النيل للأخبار', transponderId: 'tp_nile_2', category: ChannelCategory.news, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_palestinetv', name: 'فلسطين اليوم', transponderId: 'tp_nile_2', category: ChannelCategory.news, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_trtworld', name: 'TRT وورلد', transponderId: 'tp_turksat_1', category: ChannelCategory.news, streamUrl: _demoStreamSd),
-
-      // ---- عامة / منوعات ----
-      Channel(id: 'ch_qatartv', name: 'قطر العامة', transponderId: 'tp_badr_1', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_dubaitv', name: 'دبي', transponderId: 'tp_badr_1', category: ChannelCategory.entertainment, streamUrl: _demoStreamHd),
-      Channel(id: 'ch_abudhabitv', name: 'أبوظبي', transponderId: 'tp_badr_2', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_sharjahtv', name: 'الشارقة', transponderId: 'tp_badr_2', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_jordantv', name: 'الأردنية', transponderId: 'tp_nile_1', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_wataniya1', name: 'الوطنية 1 (تونس)', transponderId: 'tp_eutel8wb_1', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_sbc1', name: 'القناة السعودية', transponderId: 'tp_badr_1', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_trtarabi', name: 'TRT عربي', transponderId: 'tp_turksat_1', category: ChannelCategory.general, streamUrl: _demoStreamSd),
-
-      // ---- أفلام ومسلسلات ----
-      Channel(id: 'ch_niledrama', name: 'النيل دراما', transponderId: 'tp_nile_1', category: ChannelCategory.movies, streamUrl: _demoStreamHd),
-      Channel(id: 'ch_syriadrama', name: 'سوريا دراما', transponderId: 'tp_nile_1', category: ChannelCategory.movies, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_cbc', name: 'CBC', transponderId: 'tp_nile_1', category: ChannelCategory.entertainment, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_one', name: 'ON E', transponderId: 'tp_nile_1', category: ChannelCategory.entertainment, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_dmc', name: 'DMC', transponderId: 'tp_nile_1', category: ChannelCategory.entertainment, streamUrl: _demoStreamSd),
-
-      // ---- وثائقيات ----
-      Channel(id: 'ch_nileculture', name: 'النيل للثقافة', transponderId: 'tp_nile_1', category: ChannelCategory.documentary, streamUrl: _demoStreamSd),
-
-      // ---- دينية ----
-      Channel(id: 'ch_quran', name: 'قناة القرآن الكريم', transponderId: 'tp_nile_3', category: ChannelCategory.religious, streamUrl: _demoStreamSd),
-      Channel(id: 'ch_iqraa', name: 'اقرأ', transponderId: 'tp_nile_3', category: ChannelCategory.religious, streamUrl: _demoStreamSd),
-
-      // ---- أطفال ----
-      Channel(id: 'ch_toyor', name: 'طيور الجنة', transponderId: 'tp_nile_3', category: ChannelCategory.kids, streamUrl: _demoStreamSd),
-
-      // ---- موسيقى ----
-      Channel(id: 'ch_mazzika', name: 'مزيكا', transponderId: 'tp_nile_1', category: ChannelCategory.music, streamUrl: _demoStreamSd),
-
-      // ---- عرض 4K توضيحي ----
-      Channel(id: 'ch_demo4k', name: 'عرض تجريبي 4K', transponderId: 'tp_nile_1', category: ChannelCategory.uhd4k, streamUrl: _demoStreamHd),
+      // Official/open HLS sources listed by the public iptv-org project.
+      // Availability may vary by country and broadcaster rights; these do not promise
+      // live Premier League, LaLiga or UEFA Champions League matches.
+      Channel(id: 'ch_real_madrid_tv', name: 'Real Madrid TV', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://rmtv.akamaized.net/hls/live/2043153/rmtv-es-web/master.m3u8', sortOrder: 100),
+      Channel(id: 'ch_real_madrid_tv_en', name: 'Real Madrid TV English', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/bitrate_3.m3u8', sortOrder: 101),
+      Channel(id: 'ch_sportitalia', name: 'Sportitalia', transponderId: 'tp_sport_tvplay', category: ChannelCategory.sports, streamUrl: 'https://edge-001.streamup.eu/sportitalia/sihd_abr/playlist.m3u8', sortOrder: 102),
+      Channel(id: 'ch_solocalcio', name: 'Sportitalia Solocalcio', transponderId: 'tp_sport_tvplay', category: ChannelCategory.sports, streamUrl: 'https://italiansport-solocalcio-samsung.amagi.tv/playlist.m3u8', sortOrder: 103),
+      Channel(id: 'ch_iraqia_sport', name: 'Al Iraqia Sport', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://imn-live.esite-lab.com/hls/iraqia-sports-1.m3u8', logoUrl: 'https://i.imgur.com/DrrlxTO.png', sortOrder: 104),
+      Channel(id: 'ch_africa24_sport', name: 'Africa 24 Sport', transponderId: 'tp_sport_kosmos', category: ChannelCategory.sports, streamUrl: 'https://africa24.vedge.infomaniak.com/livecast/ik:africa24sport/manifest.m3u8', logoUrl: 'https://i0.wp.com/africa24tv.com/wp-content/uploads/2023/12/LOGO-AFRICASPORT-4-HD-sans-fond.png?fit=512%2C107&ssl=1', sortOrder: 105),
+      Channel(id: 'ch_aspor_football', name: 'A Spor', transponderId: 'tp_sport_alwan', category: ChannelCategory.sports, streamUrl: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', logoUrl: 'https://i.imgur.com/ZhkZzLf.png', sortOrder: 106),
+      Channel(id: 'ch_htspor', name: 'HT Spor TV', transponderId: 'tp_sport_alwan', category: ChannelCategory.sports, streamUrl: 'https://ciner.daioncdn.net/ht-spor/ht-spor.m3u8?app=web', sortOrder: 107),
+      Channel(id: 'ch_bein_xtra', name: 'beIN SPORTS XTRA', transponderId: 'tp_sport_kosmos', category: ChannelCategory.sports, streamUrl: 'https://bein-xtra-bein.amagi.tv/playlist.m3u8', sortOrder: 108),
+      Channel(id: 'ch_nrt_sport', name: 'NRT Sport', transponderId: 'tp_sport_syria2', category: ChannelCategory.sports, streamUrl: 'https://andam.uk/ytlive/nrtsport/index.m3u8', sortOrder: 109),
     ];
 
     final now = DateTime.now();

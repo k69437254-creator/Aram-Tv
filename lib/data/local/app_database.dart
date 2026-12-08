@@ -25,6 +25,8 @@ class AppDatabase {
     await Hive.initFlutter();
     registerHiveAdapters();
 
+    await Hive.openBox<dynamic>('app_settings');
+
     await Future.wait([
       Hive.openBox<Satellite>(HiveBoxes.satellites),
       Hive.openBox<Transponder>(HiveBoxes.transponders),
@@ -38,37 +40,41 @@ class AppDatabase {
     _initialized = true;
   }
 
-  /// يضيف الوضع الرياضي إلى قواعد البيانات القديمة دون تكرار البيانات.
+  /// يرحّل النسخ السابقة إلى مكتبة قنوات كرة قدم/رياضة مجانية فقط.
+  /// روابط HLS هي بث عبر الإنترنت؛ بيانات الأقمار والترددات ليست بديلاً عن جهاز استقبال.
   static Future<void> _ensureSportsMode() async {
+    final settings = Hive.box<dynamic>('app_settings');
     final satelliteBox = Hive.box<Satellite>(HiveBoxes.satellites);
     final transponderBox = Hive.box<Transponder>(HiveBoxes.transponders);
     final channelBox = Hive.box<Channel>(HiveBoxes.channels);
+    final seed = SeedData.build();
 
-    final express = Satellite(
-      id: 'sat_express', name: 'إكسبريس سات', orbitalPosition: -11.0, isBuiltIn: true);
-    if (!satelliteBox.containsKey(express.id)) {
-      await satelliteBox.put(express.id, express);
+    // Keep the built-in satellite catalogue available for the existing UI.
+    for (final satellite in seed.satellites) {
+      if (!satelliteBox.containsKey(satellite.id)) {
+        await satelliteBox.put(satellite.id, satellite);
+      }
+    }
+    for (final tp in seed.transponders.where((t) => t.id.startsWith('tp_sport_'))) {
+      await transponderBox.put(tp.id, tp);
     }
 
-    final sports = <Transponder>[
-      Transponder(id: 'tp_sport_dash', satelliteId: 'sat_nilesat', frequencyMhz: 11512, polarization: Polarization.vertical, symbolRateKs: 27500, fec: 'Auto', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — Al Iraqia Sport'),
-      Transponder(id: 'tp_sport_kosmos', satelliteId: 'sat_hotbird', frequencyMhz: 12130, polarization: Polarization.horizontal, symbolRateKs: 30000, fec: 'Auto', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — Africa 24 Sport'),
-      Transponder(id: 'tp_sport_tvplay', satelliteId: 'sat_nilesat', frequencyMhz: 12645, polarization: Polarization.horizontal, symbolRateKs: 27500, fec: '5/6', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — 30A Golf Kingdom'),
-      Transponder(id: 'tp_sport_fastsport', satelliteId: 'sat_nilesat', frequencyMhz: 11636, polarization: Polarization.vertical, symbolRateKs: 27500, fec: '5/6', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — ACCDN'),
-      Transponder(id: 'tp_sport_syria2', satelliteId: 'sat_express', frequencyMhz: 10983, polarization: Polarization.horizontal, symbolRateKs: 12110, fec: 'Auto', standard: BroadcastStandard.dvbS, label: 'مصدر HLS مفتوح — ACI Sport TV'),
-      Transponder(id: 'tp_sport_alwan', satelliteId: 'sat_nilesat', frequencyMhz: 11095, polarization: Polarization.horizontal, symbolRateKs: 27500, fec: 'Auto', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — A Spor'),
-    ];
-    for (final t in sports) await transponderBox.put(t.id, t);
-
-    final channels = <Channel>[
-      Channel(id: 'ch_dash_sport', name: 'Al Iraqia Sport', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://imn-live.esite-lab.com/hls/iraqia-sports-1.m3u8', logoUrl: 'https://i.imgur.com/DrrlxTO.png', sortOrder: 100),
-      Channel(id: 'ch_kosmos_sport', name: 'Africa 24 Sport', transponderId: 'tp_sport_kosmos', category: ChannelCategory.sports, streamUrl: 'https://africa24.vedge.infomaniak.com/livecast/ik:africa24sport/manifest.m3u8', logoUrl: 'https://i0.wp.com/africa24tv.com/wp-content/uploads/2023/12/LOGO-AFRICASPORT-4-HD-sans-fond.png?fit=512%2C107&ssl=1', sortOrder: 101),
-      Channel(id: 'ch_tv_play', name: '30A Golf Kingdom', transponderId: 'tp_sport_tvplay', category: ChannelCategory.sports, streamUrl: 'https://30a-tv.com/feeds/vidaa/golf.m3u8', logoUrl: 'https://i.imgur.com/Lv53nh4.png', sortOrder: 102),
-      Channel(id: 'ch_fast_sport', name: 'ACCDN', transponderId: 'tp_sport_fastsport', category: ChannelCategory.sports, streamUrl: 'https://raycom-accdn-firetv.amagi.tv/playlist.m3u8', logoUrl: 'https://i.imgur.com/V6Kaqha.png', sortOrder: 103),
-      Channel(id: 'ch_syria_sport_two', name: 'ACI Sport TV', transponderId: 'tp_sport_syria2', category: ChannelCategory.sports, streamUrl: 'https://webstream.multistream.it/memfs/e2cb3629-c1a2-495b-b43a-9eb386f04ed8.m3u8', logoUrl: 'https://i.imgur.com/U8cHMOt.png', sortOrder: 104),
-      Channel(id: 'ch_alwan_sports', name: 'A Spor', transponderId: 'tp_sport_alwan', category: ChannelCategory.sports, streamUrl: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', logoUrl: 'https://i.imgur.com/ZhkZzLf.png', sortOrder: 105),
-    ];
-    for (final c in channels) await channelBox.put(c.id, c);
+    if (settings.get('football_only_migration_v2') != true) {
+      // One-time migration: remove demo/general channels and obsolete sports entries.
+      await channelBox.clear();
+      await Hive.box<EpgProgram>(HiveBoxes.epg).clear();
+      for (final channel in seed.channels.where((c) => c.category == ChannelCategory.sports)) {
+        await channelBox.put(channel.id, channel);
+      }
+      await settings.put('football_only_migration_v2', true);
+    } else {
+      // Enforce a sports-only catalogue without erasing user-added sports channels.
+      final nonSports = channelBox.values
+          .where((channel) => channel.category != ChannelCategory.sports)
+          .map((channel) => channel.id)
+          .toList();
+      if (nonSports.isNotEmpty) await channelBox.deleteAll(nonSports);
+    }
   }
 
   static Future<void> _seedIfEmpty() async {

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
@@ -22,6 +24,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   ChewieController? _chewieController;
   Timer? _sleepTicker;
   bool _showZapping = false;
+  bool _isFullscreen = false;
   String? _playerError;
   int _loadToken = 0;
 
@@ -88,6 +91,8 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
 
   @override
   void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]);
     WakelockPlus.disable();
     _sleepTicker?.cancel();
     _chewieController?.dispose();
@@ -137,6 +142,57 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     });
   }
 
+  Future<void> _setFullscreen(bool enabled) async {
+    if (enabled) {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    }
+    if (mounted) setState(() => _isFullscreen = enabled);
+  }
+
+  Widget _buildFullscreenPlayer(PlayerState playerState, Channel? channel) {
+    final controller = _videoController;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_playerError != null)
+          _PlayerErrorPanel(
+            message: _playerError!,
+            onRetry: () => _loadChannel(channel?.id ?? widget.initialChannelId),
+          )
+        else if (controller != null && controller.value.isInitialized)
+          FittedBox(
+            fit: _fitFor(playerState.aspectMode),
+            child: SizedBox(
+              width: controller.value.size.width,
+              height: controller.value.size.height,
+              child: VideoPlayer(controller),
+            ),
+          )
+        else
+          const ColoredBox(color: Colors.black),
+        PositionedDirectional(
+          top: 8,
+          end: 8,
+          child: IconButton(
+            tooltip: 'إنهاء ملء الشاشة',
+            icon: const Icon(Icons.close_fullscreen, color: Colors.white, size: 30),
+            onPressed: () => _setFullscreen(false),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final playerState = ref.watch(playerControllerProvider);
@@ -145,6 +201,13 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     final epgRepo = ref.watch(epgRepoProvider);
     final now = epgRepo.currentFor(channel?.id ?? '');
     final next = epgRepo.nextFor(channel?.id ?? '');
+
+    if (_isFullscreen) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: _buildFullscreenPlayer(playerState, channel),
+      );
+    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -171,9 +234,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                       ),
                     )
                   else
-                    const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
-                  if (playerState.isBuffering)
-                    const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
+                    const ColoredBox(color: Colors.black),
                   PositionedDirectional(
                     top: 8,
                     start: 8,
@@ -190,6 +251,11 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                         IconButton(
                           icon: const Icon(Icons.cast, color: Colors.white),
                           onPressed: _castCurrentToTv,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.fullscreen, color: Colors.white),
+                          tooltip: 'ملء الشاشة بالعرض',
+                          onPressed: () => _setFullscreen(true),
                         ),
                         IconButton(
                           icon: const Icon(Icons.tune, color: Colors.white),
