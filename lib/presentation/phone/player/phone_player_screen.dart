@@ -22,6 +22,8 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   ChewieController? _chewieController;
   Timer? _sleepTicker;
   bool _showZapping = false;
+  String? _playerError;
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -34,9 +36,13 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   Future<void> _loadChannel(String channelId) async {
     final channel = ref.read(channelRepoProvider).getById(channelId);
     if (channel == null) return;
+    final token = ++_loadToken;
 
     _chewieController?.dispose();
     await _videoController?.dispose();
+    _chewieController = null;
+    _videoController = null;
+    if (mounted) setState(() => _playerError = null);
 
     final controller = VideoPlayerController.networkUrl(
       Uri.parse(channel.streamUrl),
@@ -45,24 +51,35 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     _videoController = controller;
     ref.read(playerControllerProvider.notifier).markBuffering(true);
 
-    await controller.initialize();
-    final size = controller.value.size;
-    ref.read(playerControllerProvider.notifier).updateTechInfo(
-          resolution: '${size.width.toInt()}×${size.height.toInt()}',
-          bitrate: 0,
-        );
+    try {
+      await controller.initialize().timeout(const Duration(seconds: 20));
+      if (token != _loadToken || !mounted) return;
+      final size = controller.value.size;
+      ref.read(playerControllerProvider.notifier).updateTechInfo(
+            resolution: '${size.width.toInt()}×${size.height.toInt()}',
+            bitrate: 0,
+          );
 
-    _chewieController = ChewieController(
-      videoPlayerController: controller,
-      autoPlay: true,
-      looping: true,
-      showControls: false, // نستخدم تحكمات مخصصة فوق الفيديو
-      aspectRatio: controller.value.aspectRatio,
-    );
+      _chewieController = ChewieController(
+        videoPlayerController: controller,
+        autoPlay: true,
+        looping: true,
+        showControls: false, // نستخدم تحكمات مخصصة فوق الفيديو
+        aspectRatio: controller.value.aspectRatio,
+      );
+      await controller.play();
 
-    ref.read(playerControllerProvider.notifier).markBuffering(false);
-    ref.read(playerControllerProvider.notifier).playChannel(channelId);
-    if (mounted) setState(() {});
+      ref.read(playerControllerProvider.notifier).markBuffering(false);
+      ref.read(playerControllerProvider.notifier).playChannel(channelId);
+      if (mounted) setState(() {});
+    } catch (_) {
+      await controller.dispose();
+      if (token != _loadToken || !mounted) return;
+      ref.read(playerControllerProvider.notifier).markBuffering(false);
+      setState(() => _playerError =
+          'تعذر تشغيل القناة. رابط البث غير متاح أو غير مدعوم.\n'
+          'أضف رابط HLS مرخّصًا من استوديو القنوات ثم أعد المحاولة.');
+    }
 
     // إن كان الهاتف مرتبطاً بتلفاز، أعلم التلفاز بالقناة الحالية ليتزامن
     // (في حال كان وضع "مرآة" مفعّلاً من المستخدم) — هنا نكتفي بإتاحة الزر
@@ -139,7 +156,12 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (_chewieController != null)
+                  if (_playerError != null)
+                    _PlayerErrorPanel(
+                      message: _playerError!,
+                      onRetry: () => _loadChannel(channel?.id ?? widget.initialChannelId),
+                    )
+                  else if (_chewieController != null)
                     FittedBox(
                       fit: _fitFor(playerState.aspectMode),
                       child: SizedBox(
@@ -247,6 +269,37 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       case AspectMode.ratio4x3:
         return BoxFit.contain;
     }
+  }
+}
+
+class _PlayerErrorPanel extends StatelessWidget {
+  const _PlayerErrorPanel({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_rounded, color: Colors.white70, size: 42),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, height: 1.5)),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
