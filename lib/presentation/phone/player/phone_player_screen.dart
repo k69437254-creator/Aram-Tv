@@ -35,7 +35,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     final channel = ref.read(channelRepoProvider).getById(channelId);
     if (channel == null) return;
 
-    await _chewieController?.dispose();
+    _chewieController?.dispose();
     await _videoController?.dispose();
 
     final controller = VideoPlayerController.networkUrl(
