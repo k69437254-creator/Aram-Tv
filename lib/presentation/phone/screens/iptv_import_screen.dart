@@ -86,8 +86,11 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
               children: [
                 const Row(
                   children: [
-                    Icon(Icons.live_tv_rounded,
-                        color: AppColors.accentPrimary, size: 28),
+                    Icon(
+                      Icons.live_tv_rounded,
+                      color: AppColors.accentPrimary,
+                      size: 28,
+                    ),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -113,8 +116,11 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Icon(Icons.check_circle_outline,
-                        color: AppColors.success, size: 18),
+                    const Icon(
+                      Icons.check_circle_outline,
+                      color: AppColors.success,
+                      size: 18,
+                    ),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
@@ -150,8 +156,10 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
               children: [
                 const Row(
                   children: [
-                    Icon(Icons.file_download_outlined,
-                        color: AppColors.accentPrimary),
+                    Icon(
+                      Icons.file_download_outlined,
+                      color: AppColors.accentPrimary,
+                    ),
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -219,8 +227,9 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
                     .withOpacity(0.10),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: (_messageIsError ? AppColors.danger : AppColors.success)
-                      .withOpacity(0.45),
+                  color:
+                      (_messageIsError ? AppColors.danger : AppColors.success)
+                          .withOpacity(0.45),
                 ),
               ),
               child: Text(
@@ -336,15 +345,14 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
       ref.read(dataRevisionProvider.notifier).state++;
       ref.read(selectedSatelliteFilterProvider.notifier).state = null;
       if (source.id == IptvPlaylistService.sources.first.id) {
-        await Hive.box<dynamic>('app_settings').put(
-          _lastSportsRefreshKey,
-          DateTime.now().millisecondsSinceEpoch,
-        );
+        await Hive.box<dynamic>('app_settings')
+            .put(_lastSportsRefreshKey, DateTime.now().millisecondsSinceEpoch);
       }
       if (!mounted) return;
       setState(() {
         final prefix = automatic ? 'تم التحديث التلقائي اليومي.\n' : '';
-        _message = prefix + _formatSummary(source.title, entries.length, summary);
+        _message =
+            prefix + _formatSummary(source.title, entries.length, summary);
       });
     } catch (error) {
       if (!mounted) return;
@@ -397,7 +405,11 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
       if (content == null || content.trim().isEmpty) {
         throw const FormatException('الحافظة فارغة. انسخ محتوى ملف M3U أولاً.');
       }
-      await _importText(content, sourceLabel: 'قائمة M3U من الحافظة', sportsOnly: true);
+      await _importText(
+        content,
+        sourceLabel: 'قائمة M3U من الحافظة',
+        sportsOnly: true,
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -469,32 +481,35 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
       label: 'بث عبر الإنترنت — ليس تردداً فضائياً',
     );
 
-    final existingByUrl = <String, Channel>{};
+    // Only records already in the Internet group are updated in place.
+    // A matching URL under another group is kept intact, and a separate IPTV
+    // record is created so the imported channel is visible in the Internet list.
+    final existingInternetByUrl = <String, Channel>{};
     for (final channel in _channelRepo.getAll()) {
-      existingByUrl[_urlKey(channel.streamUrl)] = channel;
+      if (channel.transponderId == transponder.id) {
+        existingInternetByUrl[_urlKey(channel.streamUrl)] = channel;
+      }
     }
 
     var added = 0;
     var updated = 0;
-    var alreadyPresent = 0;
 
     for (final entry in entries) {
       final key = _urlKey(entry.streamUrl);
-      final existing = existingByUrl[key];
-      if (existing != null && existing.transponderId != transponder.id) {
-        // Preserve an existing manually configured channel instead of moving it
-        // from its current satellite/transponder grouping.
-        alreadyPresent++;
-        continue;
-      }
+      final existing = existingInternetByUrl[key];
+      var id =
+          existing?.id ?? IptvPlaylistService.stableChannelId(entry.streamUrl);
 
-      var id = existing?.id ?? IptvPlaylistService.stableChannelId(entry.streamUrl);
-      var conflict = _channelRepo.getById(id);
-      var suffix = 2;
-      while (conflict != null && conflict.streamUrl != entry.streamUrl) {
-        id = '${IptvPlaylistService.stableChannelId(entry.streamUrl)}_$suffix';
-        conflict = _channelRepo.getById(id);
-        suffix++;
+      if (existing == null) {
+        var conflict = _channelRepo.getById(id);
+        var suffix = 2;
+        // Never overwrite a channel attached to another group merely because its URL matches.
+        while (conflict != null) {
+          id =
+              '${IptvPlaylistService.stableChannelId(entry.streamUrl)}_$suffix';
+          conflict = _channelRepo.getById(id);
+          suffix++;
+        }
       }
 
       await _channelRepo.upsert(
@@ -505,6 +520,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
         streamUrl: entry.streamUrl,
         logoUrl: entry.logoUrl ?? existing?.logoUrl,
         epgChannelId: entry.tvgId ?? existing?.epgChannelId,
+        parentalPin: existing?.parentalPin,
         userAgent: entry.userAgent ?? existing?.userAgent,
       );
       if (existing == null) {
@@ -513,25 +529,22 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
         updated++;
       }
       final saved = _channelRepo.getById(id);
-      if (saved != null) existingByUrl[key] = saved;
+      if (saved != null) existingInternetByUrl[key] = saved;
     }
 
-    return _ImportSummary(
-      added: added,
-      updated: updated,
-      alreadyPresent: alreadyPresent,
-    );
+    return _ImportSummary(added: added, updated: updated);
   }
 
   String _formatSummary(String source, int parsed, _ImportSummary summary) {
     return 'اكتمل استيراد "$source".\n'
         'القنوات التي جرى تحليلها: $parsed\n'
-        'أُضيفت: ${summary.added}  •  حُدّثت: ${summary.updated}\n'
-        'موجودة مسبقاً وتُركت كما هي: ${summary.alreadyPresent}\n'
-        'افتح الرئيسية وابحث عن القناة بالاسم لتشغيلها.';
+        'أُضيفت إلى قائمة الإنترنت: ${summary.added}  •  حُدّثت: ${summary.updated}\n'
+        'القنوات الموجودة في أقسام أخرى بقيت دون نقل أو حذف، وأضيفت نسخة إلى قائمة الإنترنت عند الحاجة.\n'
+        'افتح الرئيسية؛ ستظهر قائمة الإنترنت تلقائياً.';
   }
 
-  String _urlKey(String url) => Uri.tryParse(url.trim())?.toString() ?? url.trim();
+  String _urlKey(String url) =>
+      Uri.tryParse(url.trim())?.toString() ?? url.trim();
 
   String _friendlyError(Object error) {
     if (error is TimeoutException) {
@@ -547,13 +560,8 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
 }
 
 class _ImportSummary {
-  const _ImportSummary({
-    required this.added,
-    required this.updated,
-    required this.alreadyPresent,
-  });
+  const _ImportSummary({required this.added, required this.updated});
 
   final int added;
   final int updated;
-  final int alreadyPresent;
 }

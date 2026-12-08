@@ -42,6 +42,7 @@ class SeedData {
       Satellite(id: 'sat_turksat', name: 'تركسات', orbitalPosition: 42.0, isBuiltIn: true),
       Satellite(id: 'sat_eutelsat8wb', name: 'يوتلسات 8 غرب B', orbitalPosition: -8.0, isBuiltIn: true),
       Satellite(id: 'sat_express', name: 'إكسبريس سات', orbitalPosition: -11.0, isBuiltIn: true),
+      Satellite(id: 'sat_iptv_internet', name: 'قنوات الإنترنت', orbitalPosition: 0, isBuiltIn: true),
     ];
 
     final transponders = <Transponder>[
@@ -62,22 +63,23 @@ class SeedData {
       Transponder(id: 'tp_sport_fastsport', satelliteId: 'sat_nilesat', frequencyMhz: 11636, polarization: Polarization.vertical, symbolRateKs: 27500, fec: '5/6', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — ACCDN'),
       Transponder(id: 'tp_sport_syria2', satelliteId: 'sat_express', frequencyMhz: 10983, polarization: Polarization.horizontal, symbolRateKs: 12110, fec: 'Auto', standard: BroadcastStandard.dvbS, label: 'مصدر HLS مفتوح — ACI Sport TV'),
       Transponder(id: 'tp_sport_alwan', satelliteId: 'sat_nilesat', frequencyMhz: 11095, polarization: Polarization.horizontal, symbolRateKs: 27500, fec: 'Auto', standard: BroadcastStandard.dvbS2, label: 'مصدر HLS مفتوح — A Spor'),
+      Transponder(id: 'tp_iptv_internet', satelliteId: 'sat_iptv_internet', frequencyMhz: 0, polarization: Polarization.horizontal, symbolRateKs: 0, fec: 'IPTV', standard: BroadcastStandard.dvbS2, label: 'بث عبر الإنترنت — ليس تردداً فضائياً'),
     ];
 
     final channels = <Channel>[
       // Official/open HLS sources listed by the public iptv-org project.
       // Availability may vary by country and broadcaster rights; these do not promise
       // live Premier League, LaLiga or UEFA Champions League matches.
-      Channel(id: 'ch_real_madrid_tv', name: 'Real Madrid TV', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://rmtv.akamaized.net/hls/live/2043153/rmtv-es-web/master.m3u8', sortOrder: 100),
-      Channel(id: 'ch_real_madrid_tv_en', name: 'Real Madrid TV English', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/bitrate_3.m3u8', sortOrder: 101),
-      Channel(id: 'ch_sportitalia', name: 'Sportitalia', transponderId: 'tp_sport_tvplay', category: ChannelCategory.sports, streamUrl: 'https://edge-001.streamup.eu/sportitalia/sihd_abr/playlist.m3u8', sortOrder: 102),
-      Channel(id: 'ch_solocalcio', name: 'Sportitalia Solocalcio', transponderId: 'tp_sport_tvplay', category: ChannelCategory.sports, streamUrl: 'https://italiansport-solocalcio-samsung.amagi.tv/playlist.m3u8', sortOrder: 103),
-      Channel(id: 'ch_iraqia_sport', name: 'Al Iraqia Sport', transponderId: 'tp_sport_dash', category: ChannelCategory.sports, streamUrl: 'https://imn-live.esite-lab.com/hls/iraqia-sports-1.m3u8', logoUrl: 'https://i.imgur.com/DrrlxTO.png', sortOrder: 104),
-      Channel(id: 'ch_africa24_sport', name: 'Africa 24 Sport', transponderId: 'tp_sport_kosmos', category: ChannelCategory.sports, streamUrl: 'https://africa24.vedge.infomaniak.com/livecast/ik:africa24sport/manifest.m3u8', logoUrl: 'https://i0.wp.com/africa24tv.com/wp-content/uploads/2023/12/LOGO-AFRICASPORT-4-HD-sans-fond.png?fit=512%2C107&ssl=1', sortOrder: 105),
-      Channel(id: 'ch_aspor_football', name: 'A Spor', transponderId: 'tp_sport_alwan', category: ChannelCategory.sports, streamUrl: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', logoUrl: 'https://i.imgur.com/ZhkZzLf.png', sortOrder: 106),
-      Channel(id: 'ch_htspor', name: 'HT Spor TV', transponderId: 'tp_sport_alwan', category: ChannelCategory.sports, streamUrl: 'https://ciner.daioncdn.net/ht-spor/ht-spor.m3u8?app=web', sortOrder: 107),
-      Channel(id: 'ch_bein_xtra', name: 'beIN SPORTS XTRA', transponderId: 'tp_sport_kosmos', category: ChannelCategory.sports, streamUrl: 'https://bein-xtra-bein.amagi.tv/playlist.m3u8', sortOrder: 108),
-      Channel(id: 'ch_nrt_sport', name: 'NRT Sport', transponderId: 'tp_sport_syria2', category: ChannelCategory.sports, streamUrl: 'https://andam.uk/ytlive/nrtsport/index.m3u8', sortOrder: 109),
+      Channel(id: 'ch_real_madrid_tv', name: 'Real Madrid TV', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://rmtv.akamaized.net/hls/live/2043153/rmtv-es-web/master.m3u8', sortOrder: 100),
+      Channel(id: 'ch_real_madrid_tv_en', name: 'Real Madrid TV English', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/bitrate_3.m3u8', sortOrder: 101),
+      Channel(id: 'ch_sportitalia', name: 'Sportitalia', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://edge-001.streamup.eu/sportitalia/sihd_abr/playlist.m3u8', sortOrder: 102),
+      Channel(id: 'ch_solocalcio', name: 'Sportitalia Solocalcio', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://italiansport-solocalcio-samsung.amagi.tv/playlist.m3u8', sortOrder: 103),
+      Channel(id: 'ch_iraqia_sport', name: 'Al Iraqia Sport', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://imn-live.esite-lab.com/hls/iraqia-sports-1.m3u8', logoUrl: 'https://i.imgur.com/DrrlxTO.png', sortOrder: 104),
+      Channel(id: 'ch_africa24_sport', name: 'Africa 24 Sport', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://africa24.vedge.infomaniak.com/livecast/ik:africa24sport/manifest.m3u8', logoUrl: 'https://i0.wp.com/africa24tv.com/wp-content/uploads/2023/12/LOGO-AFRICASPORT-4-HD-sans-fond.png?fit=512%2C107&ssl=1', sortOrder: 105),
+      Channel(id: 'ch_aspor_football', name: 'A Spor', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', logoUrl: 'https://i.imgur.com/ZhkZzLf.png', sortOrder: 106),
+      Channel(id: 'ch_htspor', name: 'HT Spor TV', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://ciner.daioncdn.net/ht-spor/ht-spor.m3u8?app=web', sortOrder: 107),
+      Channel(id: 'ch_bein_xtra', name: 'beIN SPORTS XTRA', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://bein-xtra-bein.amagi.tv/playlist.m3u8', sortOrder: 108),
+      Channel(id: 'ch_nrt_sport', name: 'NRT Sport', transponderId: 'tp_iptv_internet', category: ChannelCategory.sports, streamUrl: 'https://andam.uk/ytlive/nrtsport/index.m3u8', sortOrder: 109),
     ];
 
     final now = DateTime.now();

@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+
 import '../models/models.dart';
 import 'hive_adapters.dart';
 import 'seed_data.dart';
@@ -55,19 +56,41 @@ class AppDatabase {
         await satelliteBox.put(satellite.id, satellite);
       }
     }
-    for (final tp in seed.transponders.where((t) => t.id.startsWith('tp_sport_'))) {
+    for (final tp in seed.transponders.where(
+      (t) => t.id.startsWith('tp_sport_') || t.id == 'tp_iptv_internet',
+    )) {
       await transponderBox.put(tp.id, tp);
     }
 
-    // Non-destructive migration: keep every channel and EPG record already on
-    // the device. Add only missing built-in sports examples; never clear user data.
-    for (final channel in seed.channels.where((c) => c.category == ChannelCategory.sports)) {
-      final sameStreamExists = channelBox.values.any(
-        (existing) => existing.streamUrl.trim() == channel.streamUrl.trim(),
-      );
-      if (!channelBox.containsKey(channel.id) && !sameStreamExists) {
-        await channelBox.put(channel.id, channel);
+    // One-time, non-destructive repair: restore the ten built-in channels and
+    // place them in the same Internet group used by the IPTV importer.
+    // Existing favorites, parental PINs and sort order are preserved.
+    const visibilityRepairKey = 'iptv_channel_visibility_repair_v2';
+    if (settings.get(visibilityRepairKey) != true) {
+      for (final channel in seed.channels.where(
+        (c) => c.category == ChannelCategory.sports,
+      )) {
+        final existing = channelBox.get(channel.id);
+        final restored = Channel(
+          id: channel.id,
+          name: existing?.name ?? channel.name,
+          transponderId: 'tp_iptv_internet',
+          category: ChannelCategory.sports,
+          streamUrl: (existing?.streamUrl.trim().isNotEmpty ?? false)
+              ? existing!.streamUrl
+              : channel.streamUrl,
+          logoUrl: (existing?.logoUrl?.trim().isNotEmpty ?? false)
+              ? existing!.logoUrl
+              : channel.logoUrl,
+          epgChannelId: existing?.epgChannelId ?? channel.epgChannelId,
+          isFavorite: existing?.isFavorite ?? channel.isFavorite,
+          parentalPin: existing?.parentalPin ?? channel.parentalPin,
+          userAgent: existing?.userAgent ?? channel.userAgent,
+          sortOrder: existing?.sortOrder ?? channel.sortOrder,
+        );
+        await channelBox.put(restored.id, restored);
       }
+      await settings.put(visibilityRepairKey, true);
     }
     await settings.put('football_only_migration_v2', true);
   }
