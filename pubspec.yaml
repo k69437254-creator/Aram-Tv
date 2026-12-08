@@ -47,6 +47,11 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^4.0.0
 
+# Flutter 3.24 لا يتوافق مع package_info_plus 9.x الذي قد يحله القيد العائم
+# عبر share_plus؛ تثبيت إصدار 8 يحافظ على توافق Gradle القديم للمشروع.
+dependency_overrides:
+  package_info_plus: 8.3.0
+
 flutter:
   uses-material-design: true
   # لا توجد أصول مجمّعة حالياً: شعارات القنوات تُحمَّل عبر الشبكة (logoUrl)،
