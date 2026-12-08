@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:chewie/chewie.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../../../data/models/models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
+import '../../../services/commentary/anis_fm_service.dart';
 
 class PhonePlayerScreen extends ConsumerStatefulWidget {
   const PhonePlayerScreen({super.key, required this.initialChannelId});
@@ -31,6 +33,13 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   String? _playerError;
   int _loadToken = 0;
 
+  final AudioPlayer _commentaryPlayer = AudioPlayer();
+  List<AnisFmTrack> _commentaryTracks = AnisFmService.bundledTracks;
+  int? _selectedCommentaryTrack = 1;
+  bool _commentaryEnabled = false;
+  double? _previousVideoVolume;
+  int _commentaryOperation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -46,6 +55,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     if (channel == null) return;
     final token = ++_loadToken;
 
+    await _stopCommentary(restoreVideoVolume: true);
     _chewieController?.dispose();
     await _videoController?.dispose();
     _chewieController = null;
@@ -109,9 +119,195 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     ]);
     WakelockPlus.disable();
     _sleepTicker?.cancel();
+    unawaited(_commentaryPlayer.dispose());
     _chewieController?.dispose();
     _videoController?.dispose();
     super.dispose();
+  }
+
+  Future<void> _stopCommentary({bool restoreVideoVolume = true}) async {
+    ++_commentaryOperation;
+    _commentaryEnabled = false;
+
+    try {
+      await _commentaryPlayer.stop();
+    } catch (_) {}
+
+    final previousVolume = _previousVideoVolume;
+    _previousVideoVolume = null;
+
+    final video = _videoController;
+    if (restoreVideoVolume &&
+        previousVolume != null &&
+        video != null &&
+        video.value.isInitialized) {
+      try {
+        await video.setVolume(previousVolume);
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      setState(() => _commentaryEnabled = false);
+    }
+  }
+
+  Future<void> _handleCommentaryPlaybackFailure({
+    required int operation,
+    required VideoPlayerController video,
+    required double previousVolume,
+  }) async {
+    if (!mounted || operation != _commentaryOperation) return;
+
+    try {
+      await _commentaryPlayer.stop();
+    } catch (_) {}
+
+    if (!mounted || operation != _commentaryOperation) return;
+
+    if (video.value.isInitialized) {
+      try {
+        await video.setVolume(previousVolume);
+      } catch (_) {}
+    }
+
+    if (!mounted || operation != _commentaryOperation) return;
+
+    _previousVideoVolume = null;
+    _commentaryEnabled = false;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('تعذر تشغيل التعليق. عاد صوت القناة الأصلي.'),
+      ),
+    );
+  }
+
+  void _resumeCommentarySafely() {
+    final video = _videoController;
+    final previousVolume = _previousVideoVolume;
+
+    if (!_commentaryEnabled || video == null || previousVolume == null) {
+      return;
+    }
+
+    final operation = _commentaryOperation;
+    unawaited(
+      _commentaryPlayer.play().catchError(
+        (Object _) => _handleCommentaryPlaybackFailure(
+          operation: operation,
+          video: video,
+          previousVolume: previousVolume,
+        ),
+      ),
+    );
+  }
+
+  void _pauseCommentarySafely() {
+    if (!_commentaryEnabled) return;
+    unawaited(_commentaryPlayer.pause().catchError((Object _) {}));
+  }
+
+  Future<void> _setCommentaryTrack(int number) async {
+    final matches = _commentaryTracks.where((track) => track.number == number);
+    if (matches.isEmpty) return;
+
+    final video = _videoController;
+    if (video == null || !video.value.isInitialized) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('انتظر حتى يبدأ تشغيل المباراة.')),
+      );
+      return;
+    }
+
+    final operation = ++_commentaryOperation;
+    final wasEnabled = _commentaryEnabled;
+    final oldVolume = _previousVideoVolume ?? video.value.volume;
+
+    try {
+      if (wasEnabled) {
+        await _commentaryPlayer.stop();
+      }
+
+      _previousVideoVolume = oldVolume;
+      await video.setVolume(0);
+      await _commentaryPlayer.setUrl(matches.first.url);
+
+      if (!mounted || operation != _commentaryOperation) return;
+
+      _selectedCommentaryTrack = number;
+      _commentaryEnabled = true;
+      setState(() {});
+
+      unawaited(
+        _commentaryPlayer.play().catchError(
+          (Object _) => _handleCommentaryPlaybackFailure(
+            operation: operation,
+            video: video,
+            previousVolume: oldVolume,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted || operation != _commentaryOperation) return;
+      try {
+        await _commentaryPlayer.stop();
+      } catch (_) {}
+
+      if (video.value.isInitialized) {
+        try {
+          await video.setVolume(oldVolume);
+        } catch (_) {}
+      }
+
+      _previousVideoVolume = null;
+      _commentaryEnabled = false;
+
+      if (mounted && operation == _commentaryOperation) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'تعذر تشغيل مسار التعليق. تحقق من صلاحية القائمة والاتصال.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleCommentary(bool enabled) async {
+    if (!enabled) {
+      await _stopCommentary();
+      return;
+    }
+
+    final number =
+        _selectedCommentaryTrack ??
+        (_commentaryTracks.isNotEmpty ? _commentaryTracks.first.number : null);
+
+    if (number == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('مسارات التعليق المدمجة غير متاحة في هذا الإصدار.'),
+        ),
+      );
+      return;
+    }
+
+    await _setCommentaryTrack(number);
+  }
+
+  Future<void> _chooseCommentaryTrack(int number) async {
+    if (!_commentaryTracks.any((track) => track.number == number)) return;
+
+    if (_commentaryEnabled) {
+      await _setCommentaryTrack(number);
+      return;
+    }
+
+    if (mounted) {
+      setState(() => _selectedCommentaryTrack = number);
+    }
   }
 
   void _castCurrentToTv() {
@@ -149,19 +345,33 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => _QuickSettingsSheet(
-        onAspect: (mode) {
-          ref.read(playerControllerProvider.notifier).setAspect(mode);
-          Navigator.pop(ctx);
-        },
-        onSubtitles: () {
-          ref.read(playerControllerProvider.notifier).toggleSubtitles();
-        },
-        onSleepTimer: (d) {
-          ref.read(playerControllerProvider.notifier).setSleepTimer(d);
-          _armSleepTimer(d);
-          Navigator.pop(ctx);
-        },
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, sheetSetState) => _QuickSettingsSheet(
+          commentaryTracks: _commentaryTracks,
+          selectedCommentaryTrack: _selectedCommentaryTrack,
+          commentaryEnabled: _commentaryEnabled,
+          onCommentaryToggle: (enabled) async {
+            await _toggleCommentary(enabled);
+            if (ctx.mounted) sheetSetState(() {});
+          },
+          onCommentaryTrackSelected: (number) async {
+            await _chooseCommentaryTrack(number);
+            if (ctx.mounted) sheetSetState(() {});
+          },
+          onAspect: (mode) {
+            ref.read(playerControllerProvider.notifier).setAspect(mode);
+            Navigator.pop(ctx);
+          },
+          onSubtitles: () {
+            ref.read(playerControllerProvider.notifier).toggleSubtitles();
+          },
+          onSleepTimer: (d) {
+            ref.read(playerControllerProvider.notifier).setSleepTimer(d);
+            _armSleepTimer(d);
+            Navigator.pop(ctx);
+          },
+        ),
       ),
     );
   }
@@ -170,6 +380,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     _sleepTicker?.cancel();
     _sleepTicker = Timer(d, () {
       _videoController?.pause();
+      if (_commentaryEnabled) {
+        _pauseCommentarySafely();
+      }
       ref.read(playerControllerProvider.notifier).togglePlayPause();
     });
   }
@@ -344,9 +557,17 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                             ref
                                 .read(playerControllerProvider.notifier)
                                 .togglePlayPause();
-                            playerState.isPlaying
-                                ? _videoController?.pause()
-                                : _videoController?.play();
+                            if (playerState.isPlaying) {
+                              _videoController?.pause();
+                              if (_commentaryEnabled) {
+                                _pauseCommentarySafely();
+                              }
+                            } else {
+                              _videoController?.play();
+                              if (_commentaryEnabled) {
+                                _resumeCommentarySafely();
+                              }
+                            }
                           },
                         ),
                         const Spacer(),
@@ -457,79 +678,176 @@ class _QuickSettingsSheet extends StatelessWidget {
     required this.onAspect,
     required this.onSubtitles,
     required this.onSleepTimer,
+    required this.commentaryTracks,
+    required this.selectedCommentaryTrack,
+    required this.commentaryEnabled,
+    required this.onCommentaryToggle,
+    required this.onCommentaryTrackSelected,
   });
 
   final ValueChanged<AspectMode> onAspect;
   final VoidCallback onSubtitles;
   final ValueChanged<Duration> onSleepTimer;
+  final List<AnisFmTrack> commentaryTracks;
+  final int? selectedCommentaryTrack;
+  final bool commentaryEnabled;
+  final ValueChanged<bool> onCommentaryToggle;
+  final ValueChanged<int> onCommentaryTrackSelected;
 
   @override
   Widget build(BuildContext context) {
+    final hasTracks = commentaryTracks.length == AnisFmService.trackCount;
+
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'أبعاد الشاشة',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w700,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'أبعاد الشاشة',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                _chip('ملء الشاشة', () => onAspect(AspectMode.fill)),
-                _chip('احتواء', () => onAspect(AspectMode.fit)),
-                _chip('16:9', () => onAspect(AspectMode.ratio16x9)),
-                _chip('4:3', () => onAspect(AspectMode.ratio4x3)),
-                _chip('تكبير', () => onAspect(AspectMode.zoom)),
+              Wrap(
+                spacing: 8,
+                children: [
+                  _chip('ملء الشاشة', () => onAspect(AspectMode.fill)),
+                  _chip('احتواء', () => onAspect(AspectMode.fit)),
+                  _chip('16:9', () => onAspect(AspectMode.ratio16x9)),
+                  _chip('4:3', () => onAspect(AspectMode.ratio4x3)),
+                  _chip('تكبير', () => onAspect(AspectMode.zoom)),
+                ],
+              ),
+              const SizedBox(height: 20),
+              const Divider(color: AppColors.textMuted),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'التعليق العربي – Anis FM',
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.graphic_eq,
+                    color: commentaryEnabled
+                        ? AppColors.accentPrimary
+                        : AppColors.textMuted,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                hasTracks
+                    ? 'اختر مسار التعليق الخاص بالمباراة'
+                    : 'مسارات التعليق المدمجة غير متاحة في هذا الإصدار.',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (hasTracks) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: commentaryTracks.map((track) {
+                    final selected = selectedCommentaryTrack == track.number;
+                    return ChoiceChip(
+                      label: Text('مسار ${track.number}'),
+                      selected: selected,
+                      onSelected: (_) =>
+                          onCommentaryTrackSelected(track.number),
+                      selectedColor: AppColors.accentPrimary.withOpacity(0.22),
+                      backgroundColor: AppColors.backgroundElevated,
+                      labelStyle: TextStyle(
+                        color: selected
+                            ? AppColors.accentPrimary
+                            : AppColors.textPrimary,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: AppColors.accentPrimary,
+                  title: const Text(
+                    'تشغيل التعليق الخارجي',
+                    style: TextStyle(color: AppColors.textPrimary),
+                  ),
+                  subtitle: Text(
+                    commentaryEnabled
+                        ? 'التعليق يعمل وصوت القناة مكتوم'
+                        : 'صوت القناة الأصلي يعمل',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                    ),
+                  ),
+                  value: commentaryEnabled,
+                  onChanged: onCommentaryToggle,
+                ),
               ],
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'مؤقت النوم',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w700,
+              const SizedBox(height: 12),
+              const Divider(color: AppColors.textMuted),
+              const Text(
+                'مؤقت النوم',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                _chip(
-                  '15 دقيقة',
-                  () => onSleepTimer(const Duration(minutes: 15)),
-                ),
-                _chip(
-                  '30 دقيقة',
-                  () => onSleepTimer(const Duration(minutes: 30)),
-                ),
-                _chip(
-                  '45 دقيقة',
-                  () => onSleepTimer(const Duration(minutes: 45)),
-                ),
-                _chip(
-                  '60 دقيقة',
-                  () => onSleepTimer(const Duration(minutes: 60)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              activeColor: AppColors.accentPrimary,
-              title: const Text(
-                'الترجمة',
-                style: TextStyle(color: AppColors.textPrimary),
+              Wrap(
+                spacing: 8,
+                children: [
+                  _chip(
+                    '15 دقيقة',
+                    () => onSleepTimer(const Duration(minutes: 15)),
+                  ),
+                  _chip(
+                    '30 دقيقة',
+                    () => onSleepTimer(const Duration(minutes: 30)),
+                  ),
+                  _chip(
+                    '45 دقيقة',
+                    () => onSleepTimer(const Duration(minutes: 45)),
+                  ),
+                  _chip(
+                    '60 دقيقة',
+                    () => onSleepTimer(const Duration(minutes: 60)),
+                  ),
+                ],
               ),
-              value: false,
-              onChanged: (_) => onSubtitles(),
-            ),
-          ],
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: AppColors.accentPrimary,
+                title: const Text(
+                  'الترجمة',
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
+                value: false,
+                onChanged: (_) => onSubtitles(),
+              ),
+            ],
+          ),
         ),
       ),
     );

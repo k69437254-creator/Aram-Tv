@@ -21,6 +21,7 @@ dependencies:
   # تشغيل البث (HLS / DASH / MP4)
   video_player: ^2.9.1
   chewie: ^1.8.5
+  just_audio: 0.9.43
 
   # الربط بين الهاتف والتلفاز عبر الشبكة المحلية
   shelf: ^1.4.1

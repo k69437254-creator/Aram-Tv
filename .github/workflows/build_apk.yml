@@ -2,7 +2,7 @@ name: Build Aram Tv APK
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/anisfm-commentary]
   workflow_dispatch: {}
 
 jobs:
@@ -63,8 +63,51 @@ jobs:
         run: flutter test
 
 
-      - name: بناء APK (إصدار)
-        run: flutter build apk --release
+      - name: بناء APK (إصدار مع مسارات Anis FM المدمجة)
+        shell: bash
+        env:
+          ANIS_FM_TRACK_1: ${{ secrets.ANIS_FM_TRACK_1 }}
+          ANIS_FM_TRACK_2: ${{ secrets.ANIS_FM_TRACK_2 }}
+          ANIS_FM_TRACK_3: ${{ secrets.ANIS_FM_TRACK_3 }}
+          ANIS_FM_TRACK_4: ${{ secrets.ANIS_FM_TRACK_4 }}
+          ANIS_FM_TRACK_5: ${{ secrets.ANIS_FM_TRACK_5 }}
+        run: |
+          set -euo pipefail
+          DEFINES_FILE="$RUNNER_TEMP/anis_fm_build_defines.json"
+          export DEFINES_FILE
+          trap 'rm -f "$DEFINES_FILE"' EXIT
+
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import urlsplit, parse_qs
+
+          values = {}
+          for number in range(1, 6):
+              key = f"ANIS_FM_TRACK_{number}"
+              value = os.environ.get(key, "")
+              uri = urlsplit(value)
+              token = parse_qs(uri.query).get("token", [""])[0].strip()
+              if (
+                  uri.scheme not in ("http", "https")
+                  or uri.hostname != "radio.anisfm.vip"
+                  or uri.path != f"/live/pn/{number}"
+                  or not token
+              ):
+                  raise SystemExit(
+                      f"Invalid or missing build secret: {key}. "
+                      "The secret value was not displayed."
+                  )
+              values[key] = value
+
+          target = Path(os.environ["DEFINES_FILE"])
+          target.write_text(json.dumps(values), encoding="utf-8")
+          target.chmod(0o600)
+          print("Validated all five Anis FM build inputs.")
+          PYTHON
+
+          flutter build apk --release --dart-define-from-file="$DEFINES_FILE"
 
       - name: رفع APK كمخرجات
         uses: actions/upload-artifact@v4

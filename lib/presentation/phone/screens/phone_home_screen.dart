@@ -19,6 +19,8 @@ class PhoneHomeScreen extends ConsumerStatefulWidget {
 
 class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  bool _searchVisible = false;
   String _query = '';
   bool _internetOnly = false;
   bool _favoritesOnly = false;
@@ -26,6 +28,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -129,6 +132,36 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                     ),
                   ),
                   IconButton(
+                    tooltip: _searchVisible
+                        ? 'إغلاق البحث'
+                        : 'البحث عن القنوات',
+                    onPressed: () {
+                      if (_searchVisible) {
+                        _searchFocusNode.unfocus();
+                        _searchController.clear();
+                        setState(() {
+                          _searchVisible = false;
+                          _query = '';
+                          _internetOnly = false;
+                          _favoritesOnly = false;
+                        });
+                      } else {
+                        setState(() => _searchVisible = true);
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && _searchVisible) {
+                            _searchFocusNode.requestFocus();
+                          }
+                        });
+                      }
+                    },
+                    icon: Icon(
+                      _searchVisible
+                          ? Icons.close_rounded
+                          : Icons.search_rounded,
+                      color: AppColors.accentPrimary,
+                    ),
+                  ),
+                  IconButton(
                     tooltip: 'استيراد قنوات الإنترنت',
                     onPressed: _openIptvImport,
                     icon: const Icon(
@@ -141,56 +174,58 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
               ),
             ),
           ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: TextField(
-                controller: _searchController,
-                onChanged: (value) {
-                  if (value.trim().isNotEmpty) {
-                    ref.read(selectedSatelliteFilterProvider.notifier).state =
-                        null;
-                  }
-                  setState(() {
-                    _query = value;
-                    _internetOnly = false;
-                    _favoritesOnly = false;
-                  });
-                },
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: 'ابحث عن قناة رياضية…',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'مسح البحث',
-                          icon: const Icon(Icons.close_rounded),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                  filled: true,
-                  fillColor: AppColors.backgroundElevated.withOpacity(0.8),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: Colors.white12),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: Colors.white12),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(
-                      color: AppColors.accentPrimary,
+          if (_searchVisible)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: TextField(
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  onChanged: (value) {
+                    if (value.trim().isNotEmpty) {
+                      ref.read(selectedSatelliteFilterProvider.notifier).state =
+                          null;
+                    }
+                    setState(() {
+                      _query = value;
+                      _internetOnly = false;
+                      _favoritesOnly = false;
+                    });
+                  },
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'ابحث عن قناة رياضية…',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'مسح البحث',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                    filled: true,
+                    fillColor: AppColors.backgroundElevated.withOpacity(0.8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Colors.white12),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Colors.white12),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(
+                        color: AppColors.accentPrimary,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
           SliverToBoxAdapter(
             child: SizedBox(
               height: 52,
