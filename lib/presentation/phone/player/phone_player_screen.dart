@@ -114,6 +114,8 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
 
   @override
   void dispose() {
+    // Do not restore a stale TextField focus when exiting the channel player.
+    FocusManager.instance.primaryFocus?.unfocus();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,

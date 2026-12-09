@@ -41,13 +41,24 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
       useRootNavigator: true,
       delegate: _ChannelSearchDelegate(channels: channels),
     );
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!mounted || selected == null) return;
 
+    await _openChannelPlayer(selected.id);
+  }
+
+  Future<void> _openChannelPlayer(String channelId) async {
+    // Clear lingering focus from the search field or another hidden tab.
+    FocusManager.instance.primaryFocus?.unfocus();
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => PhonePlayerScreen(initialChannelId: selected.id),
+        builder: (_) => PhonePlayerScreen(initialChannelId: channelId),
       ),
     );
+    if (!mounted) return;
+
+    // Route pop can restore focus to an underlying TextField; dismiss it again.
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
 
@@ -417,12 +428,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                           size: 23,
                         ),
                       ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              PhonePlayerScreen(initialChannelId: channel.id),
-                        ),
-                      ),
+                      onTap: () => _openChannelPlayer(channel.id),
                     ),
                   ),
                 );

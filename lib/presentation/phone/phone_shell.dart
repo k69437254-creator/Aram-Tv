@@ -30,6 +30,12 @@ class _PhoneShellState extends State<PhoneShell> {
     (icon: Icons.settings_rounded, labelKey: 'settings'),
   ];
 
+  void _selectTab(int index) {
+    // Hidden TextFields in IndexedStack children must not retain the Android keyboard.
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _index = index);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -60,7 +66,7 @@ class _PhoneShellState extends State<PhoneShell> {
                   ),
                   child: IconButton(
                     tooltip: 'الرجوع إلى الرئيسية',
-                    onPressed: () => setState(() => _index = 0),
+                    onPressed: () => _selectTab(0),
                     icon: const Icon(Icons.arrow_back_rounded, size: 21),
                   ),
                 ),
@@ -106,7 +112,7 @@ class _PhoneShellState extends State<PhoneShell> {
                         color: Colors.transparent,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(18),
-                          onTap: () => setState(() => _index = i),
+                          onTap: () => _selectTab(i),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
