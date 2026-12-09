@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 
 /// يغلّف أي عنصر قابل للتركيز على شاشة التلفاز ليمنحه، عند التركيز:
@@ -64,7 +65,26 @@ class _FocusableScaleState extends State<FocusableScale> {
       focusNode: _node,
       autofocus: widget.autofocus,
       onKeyEvent: (node, event) {
-        return KeyEventResult.ignored;
+        // Android TV remotes commonly report the OK/center key as Select,
+        // Enter, or NumpadEnter depending on the device and firmware.
+        // Handle only the initial key-down so holding OK does not activate
+        // an item repeatedly. Leave directional navigation to Flutter's
+        // normal focus traversal system.
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+        switch (event.logicalKey) {
+          case LogicalKeyboardKey.select:
+          case LogicalKeyboardKey.enter:
+          case LogicalKeyboardKey.numpadEnter:
+          case LogicalKeyboardKey.gameButtonA:
+          case LogicalKeyboardKey.gameButtonSelect:
+          case LogicalKeyboardKey.space:
+            node.requestFocus();
+            widget.onSelect();
+            return KeyEventResult.handled;
+          default:
+            return KeyEventResult.ignored;
+        }
       },
       child: GestureDetector(
         onTap: () {

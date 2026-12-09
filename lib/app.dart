@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/platform/device_profile.dart';
 import 'core/theme/app_theme.dart';
@@ -12,9 +13,7 @@ class AramTvApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DeviceProfileScope(
-      profile: deviceProfile,
-      child: MaterialApp(
+    final app = MaterialApp(
         title: AppConstants.appNameAr,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark(),
@@ -31,6 +30,25 @@ class AramTvApp extends StatelessWidget {
         },
         home: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
       ),
+    );
+
+    // Some TV firmwares send the center/OK key as Select rather than Enter.
+    // Map it to Flutter's standard activation action for InkWell and buttons
+    // in the TV navigation rail, while leaving phone interaction unchanged.
+    final Widget inputAwareApp = deviceProfile.isTv
+        ? Shortcuts(
+            shortcuts: const <ShortcutActivator, Intent>{
+              SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+            },
+            child: app,
+          )
+        : app;
+
+    return DeviceProfileScope(
+      profile: deviceProfile,
+      child: inputAwareApp,
     );
   }
 }
