@@ -32,11 +32,12 @@ class AnisFmService {
 
     final token = uri.queryParameters['token']?.trim();
 
+    // Match the release workflow's accepted contract: HTTP(S), exact host/path,
+    // and a non-empty token. The previous extra user-info/fragment checks
+    // could reject build-validated secrets and turn all five tracks into [].
     return (uri.isScheme('http') || uri.isScheme('https')) &&
         uri.host.toLowerCase() == 'radio.anisfm.vip' &&
-        uri.userInfo.isEmpty &&
         uri.path == '/live/pn/$number' &&
-        !uri.hasFragment &&
         (token?.isNotEmpty ?? false);
   }
 

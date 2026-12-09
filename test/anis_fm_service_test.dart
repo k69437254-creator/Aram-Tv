@@ -61,6 +61,18 @@ void main() {
       );
     });
 
+    test('accepts URLs allowed by the release build validator', () {
+      final withFragment = makePlaylist().replaceAll(
+        '?token=TEST_ONLY',
+        '?token=TEST_ONLY#client-fragment',
+      );
+      expect(AnisFmService.parsePlaylist(withFragment), hasLength(5));
+
+      final withUserInfo =
+          makePlaylist(host: 'build-user:build-pass@radio.anisfm.vip');
+      expect(AnisFmService.parsePlaylist(withUserInfo), hasLength(5));
+    });
+
     test('does not expose stream URLs through track toString', () {
       final tracks = AnisFmService.parsePlaylist(makePlaylist());
 
