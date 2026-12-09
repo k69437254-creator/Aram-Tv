@@ -338,42 +338,62 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     );
   }
 
-  void _openQuickSettings() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.backgroundPanel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, sheetSetState) => _QuickSettingsSheet(
-          commentaryTracks: _commentaryTracks,
-          selectedCommentaryTrack: _selectedCommentaryTrack,
-          commentaryEnabled: _commentaryEnabled,
-          onCommentaryToggle: (enabled) async {
-            await _toggleCommentary(enabled);
-            if (ctx.mounted) sheetSetState(() {});
-          },
-          onCommentaryTrackSelected: (number) async {
-            await _chooseCommentaryTrack(number);
-            if (ctx.mounted) sheetSetState(() {});
-          },
-          onAspect: (mode) {
-            ref.read(playerControllerProvider.notifier).setAspect(mode);
-            Navigator.pop(ctx);
-          },
-          onSubtitles: () {
-            ref.read(playerControllerProvider.notifier).toggleSubtitles();
-          },
-          onSleepTimer: (d) {
-            ref.read(playerControllerProvider.notifier).setSleepTimer(d);
-            _armSleepTimer(d);
-            Navigator.pop(ctx);
-          },
+  Future<void> _openQuickSettings() async {
+    if (!mounted) return;
+
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        useSafeArea: true,
+        isScrollControlled: true,
+        isDismissible: true,
+        enableDrag: true,
+        barrierColor: Colors.black54,
+        backgroundColor: AppColors.backgroundPanel,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
-      ),
-    );
+        builder: (_) => StatefulBuilder(
+          builder: (sheetContext, sheetSetState) => _QuickSettingsSheet(
+            commentaryTracks: _commentaryTracks,
+            selectedCommentaryTrack: _selectedCommentaryTrack,
+            commentaryEnabled: _commentaryEnabled,
+            onCommentaryToggle: (enabled) async {
+              await _toggleCommentary(enabled);
+              if (sheetContext.mounted) sheetSetState(() {});
+            },
+            onCommentaryTrackSelected: (number) async {
+              await _chooseCommentaryTrack(number);
+              if (sheetContext.mounted) sheetSetState(() {});
+            },
+            onAspect: (mode) {
+              ref.read(playerControllerProvider.notifier).setAspect(mode);
+              Navigator.of(sheetContext, rootNavigator: true).pop();
+            },
+            onSubtitles: () {
+              ref.read(playerControllerProvider.notifier).toggleSubtitles();
+              sheetSetState(() {});
+            },
+            onSleepTimer: (d) {
+              ref.read(playerControllerProvider.notifier).setSleepTimer(d);
+              _armSleepTimer(d);
+              Navigator.of(sheetContext, rootNavigator: true).pop();
+            },
+          ),
+        ),
+      );
+    } catch (error, stackTrace) {
+      debugPrint('ARAM_TV_QUICK_SETTINGS_ERROR: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تعذر فتح إعدادات البث. أعد المحاولة.'),
+          ),
+        );
+      }
+    }
   }
 
   void _armSleepTimer(Duration d) {
@@ -533,8 +553,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
                           onPressed: () => _setFullscreen(true),
                         ),
                         IconButton(
+                          tooltip: 'إعدادات البث والتعليق العربي',
                           icon: const Icon(Icons.tune, color: Colors.white),
-                          onPressed: _openQuickSettings,
+                          onPressed: () => unawaited(_openQuickSettings()),
                         ),
                       ],
                     ),
@@ -709,25 +730,6 @@ class _QuickSettingsSheet extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'أبعاد الشاشة',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  _chip('ملء الشاشة', () => onAspect(AspectMode.fill)),
-                  _chip('احتواء', () => onAspect(AspectMode.fit)),
-                  _chip('16:9', () => onAspect(AspectMode.ratio16x9)),
-                  _chip('4:3', () => onAspect(AspectMode.ratio4x3)),
-                  _chip('تكبير', () => onAspect(AspectMode.zoom)),
-                ],
-              ),
-              const SizedBox(height: 20),
-              const Divider(color: AppColors.textMuted),
               Row(
                 children: [
                   const Expanded(
@@ -767,7 +769,7 @@ class _QuickSettingsSheet extends StatelessWidget {
                   children: commentaryTracks.map((track) {
                     final selected = selectedCommentaryTrack == track.number;
                     return ChoiceChip(
-                      label: Text('مسار ${track.number}'),
+                      label: Text('تعليق أنيس ${track.number}'),
                       selected: selected,
                       onSelected: (_) =>
                           onCommentaryTrackSelected(track.number),
@@ -805,6 +807,26 @@ class _QuickSettingsSheet extends StatelessWidget {
                   onChanged: onCommentaryToggle,
                 ),
               ],
+
+              const SizedBox(height: 20),
+              const Divider(color: AppColors.textMuted),
+              const Text(
+                'أبعاد الشاشة',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  _chip('ملء الشاشة', () => onAspect(AspectMode.fill)),
+                  _chip('احتواء', () => onAspect(AspectMode.fit)),
+                  _chip('16:9', () => onAspect(AspectMode.ratio16x9)),
+                  _chip('4:3', () => onAspect(AspectMode.ratio4x3)),
+                  _chip('تكبير', () => onAspect(AspectMode.zoom)),
+                ],
+              ),
               const SizedBox(height: 12),
               const Divider(color: AppColors.textMuted),
               const Text(

@@ -19,7 +19,6 @@ class PhoneHomeScreen extends ConsumerStatefulWidget {
 
 class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocusNode = FocusNode();
   bool _searchVisible = false;
   String _query = '';
   bool _internetOnly = false;
@@ -28,7 +27,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   @override
   void dispose() {
     _searchController.dispose();
-    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -137,7 +135,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                         : 'البحث عن القنوات',
                     onPressed: () {
                       if (_searchVisible) {
-                        _searchFocusNode.unfocus();
                         _searchController.clear();
                         setState(() {
                           _searchVisible = false;
@@ -147,11 +144,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                         });
                       } else {
                         setState(() => _searchVisible = true);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted && _searchVisible) {
-                            _searchFocusNode.requestFocus();
-                          }
-                        });
                       }
                     },
                     icon: Icon(
@@ -174,58 +166,61 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
               ),
             ),
           ),
-          if (_searchVisible)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: TextField(
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  onChanged: (value) {
-                    if (value.trim().isNotEmpty) {
-                      ref.read(selectedSatelliteFilterProvider.notifier).state =
-                          null;
-                    }
-                    setState(() {
-                      _query = value;
-                      _internetOnly = false;
-                      _favoritesOnly = false;
-                    });
-                  },
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: 'ابحث عن قناة رياضية…',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'مسح البحث',
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                            },
+          SliverToBoxAdapter(
+            key: const ValueKey<String>('phone-home-search'),
+            child: _searchVisible
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    child: TextField(
+                      controller: _searchController,
+                      autofocus: true,
+                      onChanged: (value) {
+                        if (value.trim().isNotEmpty) {
+                          ref.read(selectedSatelliteFilterProvider.notifier).state =
+                              null;
+                        }
+                        setState(() {
+                          _query = value;
+                          _internetOnly = false;
+                          _favoritesOnly = false;
+                        });
+                      },
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: 'ابحث عن قناة رياضية…',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'مسح البحث',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _query = '');
+                                },
+                              ),
+                        filled: true,
+                        fillColor:
+                            AppColors.backgroundElevated.withOpacity(0.8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(color: Colors.white12),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(color: Colors.white12),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: AppColors.accentPrimary,
                           ),
-                    filled: true,
-                    fillColor: AppColors.backgroundElevated.withOpacity(0.8),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Colors.white12),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Colors.white12),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(
-                        color: AppColors.accentPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ),
+                  )
+                : const SizedBox.shrink(),
+          ),
           SliverToBoxAdapter(
             child: SizedBox(
               height: 52,
