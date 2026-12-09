@@ -29,7 +29,6 @@ class AramTvApp extends StatelessWidget {
           return Directionality(textDirection: TextDirection.rtl, child: child!);
         },
         home: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
-      ),
     );
 
     // Some TV firmwares send the center/OK key as Select rather than Enter.
