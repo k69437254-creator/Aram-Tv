@@ -342,44 +342,52 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     if (!mounted) return;
 
     try {
-      await showModalBottomSheet<void>(
-        context: context,
-        useRootNavigator: true,
-        useSafeArea: true,
-        isScrollControlled: true,
-        isDismissible: true,
-        enableDrag: true,
-        barrierColor: Colors.black54,
-        backgroundColor: AppColors.backgroundPanel,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        builder: (_) => StatefulBuilder(
-          builder: (sheetContext, sheetSetState) => _QuickSettingsSheet(
-            commentaryTracks: _commentaryTracks,
-            selectedCommentaryTrack: _selectedCommentaryTrack,
-            commentaryEnabled: _commentaryEnabled,
-            onCommentaryToggle: (enabled) async {
-              await _toggleCommentary(enabled);
-              if (sheetContext.mounted) sheetSetState(() {});
-            },
-            onCommentaryTrackSelected: (number) async {
-              await _chooseCommentaryTrack(number);
-              if (sheetContext.mounted) sheetSetState(() {});
-            },
-            onAspect: (mode) {
-              ref.read(playerControllerProvider.notifier).setAspect(mode);
-              Navigator.of(sheetContext, rootNavigator: true).pop();
-            },
-            onSubtitles: () {
-              ref.read(playerControllerProvider.notifier).toggleSubtitles();
-              sheetSetState(() {});
-            },
-            onSleepTimer: (d) {
-              ref.read(playerControllerProvider.notifier).setSleepTimer(d);
-              _armSleepTimer(d);
-              Navigator.of(sheetContext, rootNavigator: true).pop();
-            },
+      // افتح الإعدادات كمسار مستقل بدلاً من ModalBottomSheet الذي فشل وقت التشغيل.
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (settingsRouteContext) => Scaffold(
+            backgroundColor: AppColors.backgroundPanel,
+            appBar: AppBar(
+              backgroundColor: AppColors.backgroundPanel,
+              title: const Text('إعدادات البث والتعليق العربي'),
+              leading: IconButton(
+                tooltip: 'رجوع',
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.of(settingsRouteContext).pop(),
+              ),
+            ),
+            body: SafeArea(
+              child: StatefulBuilder(
+                builder: (settingsContext, settingsSetState) =>
+                    _QuickSettingsSheet(
+                  commentaryTracks: _commentaryTracks,
+                  selectedCommentaryTrack: _selectedCommentaryTrack,
+                  commentaryEnabled: _commentaryEnabled,
+                  onCommentaryToggle: (enabled) async {
+                    await _toggleCommentary(enabled);
+                    if (settingsContext.mounted) settingsSetState(() {});
+                  },
+                  onCommentaryTrackSelected: (number) async {
+                    await _chooseCommentaryTrack(number);
+                    if (settingsContext.mounted) settingsSetState(() {});
+                  },
+                  onAspect: (mode) {
+                    ref.read(playerControllerProvider.notifier).setAspect(mode);
+                    Navigator.of(settingsContext).pop();
+                  },
+                  onSubtitles: () {
+                    ref.read(playerControllerProvider.notifier).toggleSubtitles();
+                    settingsSetState(() {});
+                  },
+                  onSleepTimer: (duration) {
+                    ref.read(playerControllerProvider.notifier).setSleepTimer(duration);
+                    _armSleepTimer(duration);
+                    Navigator.of(settingsContext).pop();
+                  },
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -388,13 +396,15 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       debugPrintStack(stackTrace: stackTrace);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تعذر فتح إعدادات البث. أعد المحاولة.'),
+          SnackBar(
+            content: Text('تعذر فتح إعدادات البث: $error'),
+            duration: const Duration(seconds: 6),
           ),
         );
       }
     }
   }
+
 
   void _armSleepTimer(Duration d) {
     _sleepTicker?.cancel();

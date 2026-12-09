@@ -27,7 +27,7 @@ void main() {
     final message = details.exceptionAsString();
     debugPrint('ARAM_TV_WIDGET_BUILD_ERROR: $message');
     debugPrintStack(stackTrace: details.stack);
-    return _VisibleWidgetError(message: message);
+    return _VisibleWidgetError(message: message, stackTrace: details.stack);
   };
 
   runApp(const ProviderScope(child: _StartupGate()));
@@ -178,12 +178,19 @@ class _StartupStatusApp extends StatelessWidget {
 }
 
 class _VisibleWidgetError extends StatelessWidget {
-  const _VisibleWidgetError({required this.message});
+  const _VisibleWidgetError({required this.message, required this.stackTrace});
 
   final String message;
+  final StackTrace? stackTrace;
 
   @override
   Widget build(BuildContext context) {
+    final diagnostic = stackTrace == null
+        ? ''
+        : stackTrace.toString().split('\n').take(12).join('\n');
+    final displayText = diagnostic.isEmpty
+        ? 'حدث خطأ أثناء بناء واجهة Aram TV:\n\n$message'
+        : 'حدث خطأ أثناء بناء واجهة Aram TV:\n\n$message\n\nتفاصيل تقنية:\n$diagnostic';
     return Directionality(
       textDirection: TextDirection.rtl,
       child: ColoredBox(
@@ -193,7 +200,7 @@ class _VisibleWidgetError extends StatelessWidget {
             padding: const EdgeInsets.all(20),
             child: SingleChildScrollView(
               child: SelectableText(
-                'حدث خطأ أثناء بناء واجهة Aram TV:\n\n$message',
+                displayText,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 14,

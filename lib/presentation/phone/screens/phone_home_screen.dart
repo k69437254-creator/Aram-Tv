@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,30 +20,36 @@ class PhoneHomeScreen extends ConsumerStatefulWidget {
 }
 
 class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
-  final TextEditingController _searchController = TextEditingController();
-  bool _searchVisible = false;
-  String _query = '';
   bool _internetOnly = false;
   bool _favoritesOnly = false;
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
 
   Future<void> _openIptvImport() async {
     await Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const IptvImportScreen()));
     if (!mounted) return;
     ref.read(selectedSatelliteFilterProvider.notifier).state = null;
-    _searchController.clear();
     setState(() {
-      _query = '';
       _internetOnly = false;
       _favoritesOnly = false;
     });
   }
+
+  Future<void> _openChannelSearch(List<Channel> channels) async {
+    final selected = await showSearch<Channel?>(
+      context: context,
+      useRootNavigator: true,
+      delegate: _ChannelSearchDelegate(channels: channels),
+    );
+    if (!mounted || selected == null) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PhonePlayerScreen(initialChannelId: selected.id),
+      ),
+    );
+  }
+
 
   Future<void> _toggleFavorite(Channel channel) async {
     final stored = ref.read(channelRepoProvider).getById(channel.id);
@@ -83,27 +91,18 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                 ? a.sortOrder.compareTo(b.sortOrder)
                 : b.sortOrder.compareTo(a.sortOrder);
           });
-    final query = _query.trim().toLowerCase();
     final favoriteChannels = allChannels
         .where((channel) => channel.isFavorite)
         .toList();
 
-    final List<Channel> baseChannels;
+    final List<Channel> channels;
     if (_favoritesOnly) {
-      baseChannels = favoriteChannels;
+      channels = favoriteChannels;
     } else if (_internetOnly) {
-      baseChannels = internetChannels;
-    } else if (query.isNotEmpty) {
-      baseChannels = allChannels;
+      channels = internetChannels;
     } else {
-      baseChannels = availableChannels;
+      channels = availableChannels;
     }
-
-    final channels = query.isEmpty
-        ? baseChannels
-        : baseChannels
-              .where((channel) => channel.name.toLowerCase().contains(query))
-              .toList();
 
     final isPaired =
         ref.watch(pairingConnectionStateProvider).name == 'connected';
@@ -130,26 +129,10 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: _searchVisible
-                        ? 'إغلاق البحث'
-                        : 'البحث عن القنوات',
-                    onPressed: () {
-                      if (_searchVisible) {
-                        _searchController.clear();
-                        setState(() {
-                          _searchVisible = false;
-                          _query = '';
-                          _internetOnly = false;
-                          _favoritesOnly = false;
-                        });
-                      } else {
-                        setState(() => _searchVisible = true);
-                      }
-                    },
-                    icon: Icon(
-                      _searchVisible
-                          ? Icons.close_rounded
-                          : Icons.search_rounded,
+                    tooltip: 'البحث عن القنوات',
+                    onPressed: () => unawaited(_openChannelSearch(allChannels)),
+                    icon: const Icon(
+                      Icons.search_rounded,
                       color: AppColors.accentPrimary,
                     ),
                   ),
@@ -165,61 +148,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                 ],
               ),
             ),
-          ),
-          SliverToBoxAdapter(
-            key: const ValueKey<String>('phone-home-search'),
-            child: _searchVisible
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: TextField(
-                      controller: _searchController,
-                      autofocus: true,
-                      onChanged: (value) {
-                        if (value.trim().isNotEmpty) {
-                          ref.read(selectedSatelliteFilterProvider.notifier).state =
-                              null;
-                        }
-                        setState(() {
-                          _query = value;
-                          _internetOnly = false;
-                          _favoritesOnly = false;
-                        });
-                      },
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        hintText: 'ابحث عن قناة رياضية…',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        suffixIcon: _query.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: 'مسح البحث',
-                                icon: const Icon(Icons.close_rounded),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  setState(() => _query = '');
-                                },
-                              ),
-                        filled: true,
-                        fillColor:
-                            AppColors.backgroundElevated.withOpacity(0.8),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(color: Colors.white12),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(color: Colors.white12),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: AppColors.accentPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
           ),
           SliverToBoxAdapter(
             child: SizedBox(
@@ -329,11 +257,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      _favoritesOnly
-                          ? 'قنوات المفضلة'
-                          : (query.isNotEmpty
-                                ? 'نتائج البحث'
-                                : 'القنوات المتاحة'),
+                      _favoritesOnly ? 'قنوات المفضلة' : 'القنوات المتاحة',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -365,13 +289,11 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      query.isNotEmpty
-                          ? 'لم نعثر على قناة تطابق البحث.'
-                          : (_favoritesOnly
-                                ? 'لم تضف أي قناة إلى المفضلة بعد.'
-                                : (_internetOnly
-                                      ? 'لا توجد قنوات إنترنت ضمن هذا الفلتر. افتح صفحة الاستيراد لتحديث القائمة.'
-                                      : 'لا توجد قنوات ضمن الفلتر الحالي.')),
+                      _favoritesOnly
+                          ? 'لم تضف أي قناة إلى المفضلة بعد.'
+                          : (_internetOnly
+                                ? 'لا توجد قنوات إنترنت ضمن هذا الفلتر. افتح صفحة الاستيراد لتحديث القائمة.'
+                                : 'لا توجد قنوات ضمن الفلتر الحالي.'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
@@ -513,6 +435,97 @@ class _CastButton extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// شاشة بحث مستقلة؛ تتجنب إدراج TextField مع autofocus داخل Sliver متغير.
+class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
+  _ChannelSearchDelegate({required this.channels});
+
+  final List<Channel> channels;
+
+  @override
+  String get searchFieldLabel => 'ابحث عن قناة رياضية…';
+
+  @override
+  List<Widget> buildActions(BuildContext context) {
+    if (query.isEmpty) return const <Widget>[];
+    return [
+      IconButton(
+        tooltip: 'مسح البحث',
+        onPressed: () => query = '',
+        icon: const Icon(Icons.clear_rounded),
+      ),
+    ];
+  }
+
+  @override
+  Widget buildLeading(BuildContext context) {
+    return IconButton(
+      tooltip: 'رجوع',
+      icon: const Icon(Icons.arrow_back_rounded),
+      onPressed: () => close(context, null),
+    );
+  }
+
+  @override
+  Widget buildSuggestions(BuildContext context) => _buildMatches(context);
+
+  @override
+  Widget buildResults(BuildContext context) => _buildMatches(context);
+
+  Widget _buildMatches(BuildContext context) {
+    final term = query.trim().toLowerCase();
+    if (term.isEmpty) {
+      return const Center(
+        child: Text(
+          'اكتب اسم القناة للبحث',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+      );
+    }
+
+    final matches = channels
+        .where((channel) => channel.name.toLowerCase().contains(term))
+        .toList();
+    if (matches.isEmpty) {
+      return const Center(
+        child: Text(
+          'لم نعثر على قناة تطابق البحث.',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: matches.length,
+      separatorBuilder: (_, __) =>
+          const Divider(height: 1, color: Colors.white12),
+      itemBuilder: (context, index) {
+        final channel = matches[index];
+        final isInternet = channel.transponderId == 'tp_iptv_internet';
+        return ListTile(
+          leading: const Icon(
+            Icons.live_tv_rounded,
+            color: AppColors.accentPrimary,
+          ),
+          title: Text(
+            channel.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: AppColors.textPrimary),
+          ),
+          subtitle: Text(
+            isInternet
+                ? 'بث عبر الإنترنت · ${channel.category.labelAr}'
+                : channel.category.labelAr,
+            style: const TextStyle(color: AppColors.textSecondary),
+          ),
+          onTap: () => close(context, channel),
+        );
+      },
     );
   }
 }
