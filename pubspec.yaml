@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  # خط عربي احترافي؛ يبقى للخط النظامي fallback عند تعذّر التنزيل.
+  google_fonts: ^6.2.1
 
   # إدارة الحالة
   flutter_riverpod: ^2.5.1

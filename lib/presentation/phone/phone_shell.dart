@@ -34,40 +34,126 @@ class _PhoneShellState extends State<PhoneShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBody: true,
-      body: IndexedStack(index: _index, children: _screens),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: IndexedStack(index: _index, children: _screens),
+          ),
+          if (_index != 0)
+            PositionedDirectional(
+              top: 8,
+              end: 12,
+              child: SafeArea(
+                bottom: false,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.backgroundPanel.withOpacity(0.96),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.goldHairline.withOpacity(0.40)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.24),
+                        blurRadius: 15,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: IconButton(
+                    tooltip: 'الرجوع إلى الرئيسية',
+                    onPressed: () => setState(() => _index = 0),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 21),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
+        top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: GlassPanel(
-            borderRadius: 24,
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            decoration: BoxDecoration(
+              color: AppColors.backgroundPanel.withOpacity(0.97),
+              borderRadius: BorderRadius.circular(25),
+              border: Border.all(color: AppColors.goldHairline.withOpacity(0.30)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.38),
+                  blurRadius: 25,
+                  offset: const Offset(0, 8),
+                ),
+                BoxShadow(
+                  color: AppColors.accentPrimary.withOpacity(0.035),
+                  blurRadius: 18,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: List.generate(_items.length, (i) {
                 final item = _items[i];
                 final active = i == _index;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => setState(() => _index = i),
+                return Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          item.icon,
-                          color: active ? AppColors.accentPrimary : AppColors.textMuted,
-                          size: 24,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          Strings.of(item.labelKey),
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: active ? AppColors.accentPrimary : AppColors.textMuted,
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Semantics(
+                      button: true,
+                      selected: active,
+                      label: Strings.of(item.labelKey),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => setState(() => _index = i),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? AppColors.accentPrimary.withOpacity(0.13)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: active
+                                    ? AppColors.accentPrimary.withOpacity(0.48)
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AnimatedScale(
+                                  scale: active ? 1.05 : 1.0,
+                                  duration: const Duration(milliseconds: 180),
+                                  child: Icon(
+                                    item.icon,
+                                    color: active
+                                        ? AppColors.accentPrimary
+                                        : AppColors.textMuted,
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  Strings.of(item.labelKey),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                    color: active
+                                        ? AppColors.accentGold
+                                        : AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 );

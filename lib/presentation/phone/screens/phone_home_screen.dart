@@ -113,19 +113,37 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
         slivers: [
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+              padding: const EdgeInsets.fromLTRB(16, 13, 16, 8),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      AppConstants.appNameAr,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          AppConstants.appNameAr,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.25,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        const Text(
+                          'مكتبة المشاهدة الذكية',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   IconButton(
@@ -330,9 +348,22 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                   ),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: AppColors.backgroundElevated.withOpacity(0.52),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.white12),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF172433), Color(0xFF0D1420)],
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AppColors.goldHairline.withOpacity(0.28),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.20),
+                          blurRadius: 17,
+                          offset: const Offset(0, 7),
+                        ),
+                      ],
                     ),
                     child: ListTile(
                       contentPadding: const EdgeInsets.symmetric(
@@ -340,10 +371,10 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                         vertical: 3,
                       ),
                       leading: ClipRRect(
-                        borderRadius: BorderRadius.circular(9),
+                        borderRadius: BorderRadius.circular(13),
                         child: SizedBox(
-                          width: 48,
-                          height: 48,
+                          width: 54,
+                          height: 54,
                           child: (logoUrl == null || logoUrl.isEmpty)
                               ? fallbackLogo
                               : Image.network(
@@ -381,9 +412,9 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                               ? Icons.favorite_rounded
                               : Icons.favorite_border_rounded,
                           color: channel.isFavorite
-                              ? Colors.redAccent
+                              ? AppColors.accentGold
                               : AppColors.textMuted,
-                          size: 24,
+                          size: 23,
                         ),
                       ),
                       onTap: () => Navigator.of(context).push(

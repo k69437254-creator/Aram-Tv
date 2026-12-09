@@ -3,8 +3,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/tv_focus.dart';
 import '../../data/models/models.dart';
 
-/// بطاقة قناة تُستخدم في شبكات التصفح على الهاتف والتلفاز، مع هالة إضاءة
-/// محيطية ديناميكية (Dynamic Ambient Glow) وشارة FTA واضحة.
+/// بطاقة قناة موحدة بلمعة ذهبية خفيفة؛ يحافظ النقر على سلوكه الأصلي.
 class ChannelCard extends StatelessWidget {
   const ChannelCard({
     super.key,
@@ -23,65 +22,89 @@ class ChannelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = AspectRatio(
-      aspectRatio: 1,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: AppColors.ambientGlow(AppColors.accentPrimary),
-              color: AppColors.backgroundElevated,
-            ),
-          ),
-          Center(
-            child: channel.logoUrl != null
-                ? Image.network(channel.logoUrl!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => _fallbackIcon())
-                : _fallbackIcon(),
-          ),
-          PositionedDirectional(
-            top: 6,
-            start: 6,
-            child: _FtaBadge(),
-          ),
-          if (channel.isFavorite)
-            const PositionedDirectional(
-              top: 6,
-              end: 6,
-              child: Icon(Icons.favorite, size: 16, color: AppColors.accentGold),
-            ),
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Colors.black87],
-                ),
-              ),
-              child: Text(
-                channel.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                ),
-              ),
-            ),
+    final card = Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(19),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1B2938), Color(0xFF0D1420)],
+        ),
+        border: Border.all(color: AppColors.goldHairline.withOpacity(0.28)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.20),
+            blurRadius: 16,
+            offset: const Offset(0, 7),
           ),
         ],
       ),
-    );
-
-    final card = ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: content,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: AppColors.ambientGlow(AppColors.accentPrimary),
+                ),
+              ),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 24, 12, 24),
+                  child: channel.logoUrl != null
+                      ? Image.network(
+                          channel.logoUrl!,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => _fallbackIcon(),
+                        )
+                      : _fallbackIcon(),
+                ),
+              ),
+              PositionedDirectional(
+                top: 9,
+                start: 9,
+                child: _FtaBadge(),
+              ),
+              if (channel.isFavorite)
+                const PositionedDirectional(
+                  top: 9,
+                  end: 9,
+                  child: Icon(Icons.favorite_rounded, size: 16, color: AppColors.accentGold),
+                ),
+              PositionedDirectional(
+                bottom: 0,
+                start: 0,
+                end: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xF5070A10)],
+                    ),
+                  ),
+                  child: Text(
+                    channel.name,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
 
     return SizedBox(
@@ -92,28 +115,38 @@ class ChannelCard extends StatelessWidget {
     );
   }
 
-  Widget _fallbackIcon() =>
-      const Icon(Icons.live_tv_rounded, color: AppColors.textSecondary, size: 36);
+  Widget _fallbackIcon() => const Icon(
+        Icons.live_tv_rounded,
+        color: AppColors.accentGold,
+        size: 36,
+      );
 }
 
 class _FtaBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.ftaBadge.withOpacity(0.85),
-        borderRadius: BorderRadius.circular(6),
+        color: AppColors.accentPrimary.withOpacity(0.94),
+        borderRadius: BorderRadius.circular(7),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.18), blurRadius: 7),
+        ],
       ),
       child: const Text(
         'مفتوحة',
-        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.black),
+        style: TextStyle(
+          fontSize: 9,
+          height: 1.1,
+          fontWeight: FontWeight.w800,
+          color: AppColors.backgroundDeep,
+        ),
       ),
     );
   }
 }
-
-/// بطاقة قمر صناعي (مستخدمة في استوديو الإدارة وفي فلتر التصفح).
+/// بطاقة اختيار القمر، مع مؤشر واضح للعنصر المحدد.
 class SatelliteTile extends StatelessWidget {
   const SatelliteTile({
     super.key,
@@ -128,35 +161,67 @@ class SatelliteTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppColors.accentPrimary.withOpacity(0.18)
-              : AppColors.backgroundElevated.withOpacity(0.5),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? AppColors.accentPrimary : Colors.white10,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(15),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 190),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? null : AppColors.backgroundElevated.withOpacity(0.68),
+            gradient: selected
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      AppColors.accentPrimary.withOpacity(0.20),
+                      AppColors.backgroundElevated.withOpacity(0.94),
+                    ],
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: selected
+                  ? AppColors.accentPrimary.withOpacity(0.88)
+                  : Colors.white.withOpacity(0.09),
+              width: selected ? 1.25 : 1,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: AppColors.accentPrimary.withOpacity(0.10),
+                      blurRadius: 12,
+                      offset: const Offset(0, 3),
+                    ),
+                  ]
+                : const [],
           ),
-        ),
-        child: Column(
-          children: [
-            Text(satellite.name,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                satellite.name,
                 style: TextStyle(
-                  color: selected ? AppColors.accentPrimary : AppColors.textPrimary,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                )),
-            Text(satellite.orbitalLabel,
+                  color: selected ? AppColors.accentGold : AppColors.textPrimary,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                satellite.orbitalLabel,
                 style: AppTypography.tabularNumbers(
-                  size: 11,
-                  color: AppColors.textMuted,
-                )),
-          ],
+                  size: 10,
+                  weight: FontWeight.w500,
+                  color: selected ? AppColors.accentPrimary : AppColors.textMuted,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
