@@ -14,6 +14,7 @@ import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
 import '../../../services/commentary/anis_fm_service.dart';
+import '../../../services/commentary/external_commentary_playback_options.dart';
 
 class PhonePlayerScreen extends ConsumerStatefulWidget {
   const PhonePlayerScreen({super.key, required this.initialChannelId});
@@ -67,6 +68,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       httpHeaders: channel.userAgent != null
           ? {'User-Agent': channel.userAgent!}
           : const {},
+      videoPlayerOptions: externalCommentaryVideoPlayerOptions,
     );
     _videoController = controller;
     ref.read(playerControllerProvider.notifier).markBuffering(true);
@@ -219,6 +221,7 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       return;
     }
 
+    final videoWasPlaying = video.value.isPlaying;
     final operation = ++_commentaryOperation;
     final wasEnabled = _commentaryEnabled;
     final oldVolume = _previousVideoVolume ?? video.value.volume;
@@ -247,6 +250,19 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
           ),
         ),
       );
+
+      // Defensive recovery: if the native player still reports an unexpected
+      // pause during audio startup, resume only when video was already playing
+      // and this same commentary operation is still active.
+      if (videoWasPlaying) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        if (mounted &&
+            operation == _commentaryOperation &&
+            video.value.isInitialized &&
+            !video.value.isPlaying) {
+          await video.play();
+        }
+      }
     } catch (_) {
       if (!mounted || operation != _commentaryOperation) return;
       try {
