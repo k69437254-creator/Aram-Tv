@@ -543,7 +543,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     final key = event.logicalKey;
     // When a visible on-screen control has focus, let Flutter's D-pad traversal
     // move between buttons instead of interpreting arrows as channel changes.
-    if (_controlsFocused && const {
+    if (_controlsFocused && {
       LogicalKeyboardKey.arrowUp,
       LogicalKeyboardKey.arrowDown,
       LogicalKeyboardKey.arrowLeft,
