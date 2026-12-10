@@ -14,6 +14,7 @@ import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
 import '../../../core/utils/tv_focus.dart';
 import '../../../services/commentary/anis_fm_service.dart';
+import '../../../services/commentary/fox_fm_service.dart';
 import '../../../services/commentary/external_commentary_playback_options.dart';
 
 class TvPlayerScreen extends ConsumerStatefulWidget {
@@ -36,7 +37,11 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   // The same five externally hosted Anis FM commentary streams used by the phone player.
   final AudioPlayer _commentaryPlayer = AudioPlayer();
   final List<AnisFmTrack> _commentaryTracks = AnisFmService.bundledTracks;
+  final List<FoxFmTrack> _foxFmTracks = FoxFmService.tracks;
   int? _selectedCommentaryTrack = 1;
+  String? _selectedFoxFmTrackId = FoxFmService.tracks.first.id;
+  String _selectedCommentarySource =
+      AnisFmService.bundledTracks.length == AnisFmService.trackCount ? 'anis' : 'fox';
   bool _commentaryEnabled = false;
   double? _previousVideoVolume;
   double _lastVideoVolume = 1.0;
@@ -293,6 +298,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
       if (!mounted || operation != _commentaryOperation) return;
 
       _selectedCommentaryTrack = number;
+      _selectedCommentarySource = 'anis';
       _commentaryEnabled = true;
       setState(() {});
       unawaited(
@@ -337,14 +343,91 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     }
   }
 
+  Future<void> _setFoxFmTrack(String id) async {
+    final matches = _foxFmTracks.where((track) => track.id == id);
+    if (matches.isEmpty) return;
+
+    final video = _controller;
+    if (video == null || !video.value.isInitialized) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('انتظر حتى يبدأ تشغيل القناة.')),
+      );
+      return;
+    }
+
+    final videoWasPlaying = video.value.isPlaying;
+    final operation = ++_commentaryOperation;
+    final wasEnabled = _commentaryEnabled;
+    final oldVolume = _previousVideoVolume ?? video.value.volume;
+
+    try {
+      if (wasEnabled) await _commentaryPlayer.stop();
+      _previousVideoVolume = oldVolume;
+      await video.setVolume(0);
+      await _commentaryPlayer.setUrl(matches.first.url);
+      await _commentaryPlayer.setVolume(_lastCommentaryVolume);
+      if (!mounted || operation != _commentaryOperation) return;
+
+      _selectedFoxFmTrackId = id;
+      _selectedCommentarySource = 'fox';
+      _commentaryEnabled = true;
+      setState(() {});
+      unawaited(
+        _commentaryPlayer.play().catchError(
+          (Object _) => _handleCommentaryPlaybackFailure(
+            operation: operation,
+            video: video,
+            previousVolume: oldVolume,
+          ),
+        ),
+      );
+
+      if (videoWasPlaying) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        if (mounted &&
+            operation == _commentaryOperation &&
+            video.value.isInitialized &&
+            !video.value.isPlaying) {
+          await video.play();
+        }
+      }
+    } catch (_) {
+      if (!mounted || operation != _commentaryOperation) return;
+      try {
+        await _commentaryPlayer.stop();
+      } catch (_) {}
+      if (video.value.isInitialized) {
+        try {
+          await video.setVolume(oldVolume);
+          if (oldVolume > 0) _lastVideoVolume = oldVolume;
+        } catch (_) {}
+      }
+      _previousVideoVolume = null;
+      _commentaryEnabled = false;
+      if (mounted && operation == _commentaryOperation) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تشغيل صوتية FoX FM. عاد صوت القناة الأصلي.')),
+        );
+      }
+    }
+  }
+
   Future<void> _toggleCommentary(bool enabled) async {
     if (!enabled) {
       await _stopCommentary();
       return;
     }
+
+    if (_selectedCommentarySource == 'fox') {
+      await _setFoxFmTrack(_selectedFoxFmTrackId ?? FoxFmService.tracks.first.id);
+      return;
+    }
+
     final number = _selectedCommentaryTrack ??
         (_commentaryTracks.isNotEmpty ? _commentaryTracks.first.number : null);
-    if (number == null) {
+    if (number == null ||
+        !_commentaryTracks.any((track) => track.number == number)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('مسارات التعليق المدمجة غير متاحة في هذا الإصدار.')),
       );
@@ -355,11 +438,26 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
 
   Future<void> _chooseCommentaryTrack(int number) async {
     if (!_commentaryTracks.any((track) => track.number == number)) return;
-    if (_commentaryEnabled) {
-      await _setCommentaryTrack(number);
-    } else if (mounted) {
-      setState(() => _selectedCommentaryTrack = number);
+
+    if (mounted) {
+      setState(() {
+        _selectedCommentaryTrack = number;
+        _selectedCommentarySource = 'anis';
+      });
     }
+    if (_commentaryEnabled) await _setCommentaryTrack(number);
+  }
+
+  Future<void> _chooseFoxFmTrack(String id) async {
+    if (!_foxFmTracks.any((track) => track.id == id)) return;
+
+    if (mounted) {
+      setState(() {
+        _selectedFoxFmTrackId = id;
+        _selectedCommentarySource = 'fox';
+      });
+    }
+    if (_commentaryEnabled) await _setFoxFmTrack(id);
   }
 
   Future<void> _openCommentarySettings() async {
@@ -404,9 +502,12 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                     else
                       for (final track in _commentaryTracks)
                         RadioListTile<int>(
-                          autofocus: track.number == (_selectedCommentaryTrack ?? 1),
+                          autofocus: _selectedCommentarySource == 'anis' &&
+                              track.number == (_selectedCommentaryTrack ?? 1),
                           value: track.number,
-                          groupValue: _selectedCommentaryTrack,
+                          groupValue: _selectedCommentarySource == 'anis'
+                              ? _selectedCommentaryTrack
+                              : null,
                           onChanged: (number) async {
                             if (number == null) return;
                             await _chooseCommentaryTrack(number);
@@ -419,27 +520,77 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                           activeColor: AppColors.accentPrimary,
                           dense: true,
                         ),
-                    if (_commentaryTracks.length == AnisFmService.trackCount)
-                      SwitchListTile(
-                        autofocus: false,
-                        contentPadding: EdgeInsets.zero,
-                        activeColor: AppColors.accentPrimary,
-                        title: const Text(
-                          'تشغيل التعليق العربي',
-                          style: TextStyle(color: AppColors.textPrimary),
-                        ),
-                        subtitle: Text(
-                          _commentaryEnabled
-                              ? 'التعليق يعمل وصوت القناة مكتوم'
-                              : 'صوت القناة الأصلي يعمل',
-                          style: const TextStyle(color: AppColors.textSecondary),
-                        ),
-                        value: _commentaryEnabled,
-                        onChanged: (enabled) async {
-                          await _toggleCommentary(enabled);
-                          if (dialogContext.mounted) refreshDialog(() {});
-                        },
+                    const SizedBox(height: 16),
+                    const Divider(color: AppColors.textMuted),
+                    const Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        'FoX FM — للإنترنت البطيء',
+                        style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800, fontSize: 15),
                       ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'ملاحظة: هذه الصوتيات مخصصة للإنترنت البطيء لتخفيف استهلاك البيانات. قد يختلف الاستقرار حسب مصدر البث.',
+                      style: TextStyle(color: Colors.orangeAccent, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    for (final group in FoxFmService.groups) ...[
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            group,
+                            style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _foxFmTracks.where((track) => track.group == group).map((track) {
+                          final selected = _selectedCommentarySource == 'fox' &&
+                              _selectedFoxFmTrackId == track.id;
+                          return ChoiceChip(
+                            autofocus: selected,
+                            label: Text(track.name),
+                            selected: selected,
+                            onSelected: (_) async {
+                              await _chooseFoxFmTrack(track.id);
+                              if (dialogContext.mounted) refreshDialog(() {});
+                            },
+                            selectedColor: AppColors.accentPrimary.withOpacity(0.22),
+                            backgroundColor: AppColors.backgroundElevated,
+                            labelStyle: TextStyle(
+                              color: selected ? AppColors.accentPrimary : AppColors.textPrimary,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    SwitchListTile(
+                      autofocus: false,
+                      contentPadding: EdgeInsets.zero,
+                      activeColor: AppColors.accentPrimary,
+                      title: const Text(
+                        'تشغيل التعليق الخارجي',
+                        style: TextStyle(color: AppColors.textPrimary),
+                      ),
+                      subtitle: Text(
+                        _commentaryEnabled
+                            ? 'التعليق يعمل وصوت القناة مكتوم'
+                            : 'صوت القناة الأصلي يعمل',
+                        style: const TextStyle(color: AppColors.textSecondary),
+                      ),
+                      value: _commentaryEnabled,
+                      onChanged: (enabled) async {
+                        await _toggleCommentary(enabled);
+                        if (dialogContext.mounted) refreshDialog(() {});
+                      },
+                    ),
                   ],
                 ),
               ),
