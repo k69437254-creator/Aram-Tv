@@ -101,14 +101,21 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       ref.read(playerControllerProvider.notifier).markBuffering(false);
       ref.read(playerControllerProvider.notifier).playChannel(channelId);
       if (mounted) setState(() {});
-    } catch (_) {
+    } catch (error, stackTrace) {
+      final nativeError = controller.value.errorDescription;
+      final diagnostic = nativeError != null && nativeError.trim().isNotEmpty
+          ? nativeError
+          : error.toString();
+      debugPrint('AramTv player error for ${channel.name}: $diagnostic');
+      debugPrintStack(stackTrace: stackTrace);
       await controller.dispose();
       if (token != _loadToken || !mounted) return;
       ref.read(playerControllerProvider.notifier).markBuffering(false);
       setState(
         () => _playerError =
-            'تعذر تشغيل القناة. رابط البث غير متاح أو غير مدعوم.\n'
-            'أضف رابط HLS مرخّصًا من استوديو القنوات ثم أعد المحاولة.',
+            'تعذر تشغيل القناة.\n'
+            'التفاصيل التقنية: $diagnostic\n'
+            'أرسل هذه الرسالة للدعم.',
       );
     }
 
