@@ -17,6 +17,7 @@ class TvHomeScreen extends ConsumerWidget {
     for (final c in channels) {
       byCategory.putIfAbsent(c.category, () => []).add(c);
     }
+    final categoryEntries = byCategory.entries.toList();
 
     return SafeArea(
       child: ListView(
@@ -29,8 +30,12 @@ class TvHomeScreen extends ConsumerWidget {
                     fontSize: 34, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
           ),
           const SizedBox(height: 20),
-          for (final entry in byCategory.entries)
-            _TvCategoryRow(title: entry.key.labelAr, channels: entry.value),
+          for (var categoryIndex = 0; categoryIndex < categoryEntries.length; categoryIndex++)
+            _TvCategoryRow(
+              title: categoryEntries[categoryIndex].key.labelAr,
+              channels: categoryEntries[categoryIndex].value,
+              autofocusFirst: categoryIndex == 0,
+            ),
         ],
       ),
     );
@@ -38,9 +43,10 @@ class TvHomeScreen extends ConsumerWidget {
 }
 
 class _TvCategoryRow extends StatelessWidget {
-  const _TvCategoryRow({required this.title, required this.channels});
+  const _TvCategoryRow({required this.title, required this.channels, this.autofocusFirst = false});
   final String title;
   final List<Channel> channels;
+  final bool autofocusFirst;
 
   @override
   Widget build(BuildContext context) {
@@ -68,7 +74,7 @@ class _TvCategoryRow extends StatelessWidget {
                   channel: c,
                   width: 190,
                   useTvFocus: true,
-                  autofocus: i == 0,
+                  autofocus: autofocusFirst && i == 0,
                   onTap: () {
                     Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => TvPlayerScreen(initialChannelId: c.id),

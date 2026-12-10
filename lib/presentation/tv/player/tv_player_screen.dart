@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart' hide PlayerState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -11,6 +12,9 @@ import '../../../services/pairing/pairing_models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
+import '../../../core/utils/tv_focus.dart';
+import '../../../services/commentary/anis_fm_service.dart';
+import '../../../services/commentary/external_commentary_playback_options.dart';
 
 class TvPlayerScreen extends ConsumerStatefulWidget {
   const TvPlayerScreen({super.key, required this.initialChannelId});
@@ -28,6 +32,17 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   String? _playerError;
   String? _requestedChannelId;
   int _loadToken = 0;
+
+  // The same five externally hosted Anis FM commentary streams used by the phone player.
+  final AudioPlayer _commentaryPlayer = AudioPlayer();
+  final List<AnisFmTrack> _commentaryTracks = AnisFmService.bundledTracks;
+  int? _selectedCommentaryTrack = 1;
+  bool _commentaryEnabled = false;
+  double? _previousVideoVolume;
+  double _lastVideoVolume = 1.0;
+  double _lastCommentaryVolume = 1.0;
+  int _commentaryOperation = 0;
+  bool _controlsFocused = false;
 
   @override
   void initState() {
@@ -52,7 +67,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
           _adjustVolume(-0.1);
           break;
         case RemoteCommandType.mute:
-          _controller?.setVolume(0);
+          unawaited(_toggleMute());
           break;
         default:
           break;
@@ -76,6 +91,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
 
     ref.read(playerControllerProvider.notifier).markBuffering(true);
     if (mounted) setState(() => _playerError = null);
+    await _stopCommentary(restoreVideoVolume: true);
+    if (token != _loadToken || !mounted) return;
+
     final previous = _controller;
     _controller = null;
     VideoPlayerController? controller;
@@ -93,6 +111,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
             channel.userAgent != null && channel.userAgent!.trim().isNotEmpty
             ? {'User-Agent': channel.userAgent!}
             : const <String, String>{},
+        videoPlayerOptions: externalCommentaryVideoPlayerOptions,
       );
       _controller = controller;
       await controller.initialize().timeout(const Duration(seconds: 25));
@@ -122,25 +141,385 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   }
 
   void _togglePlayPause() {
-    if (_controller == null) return;
-    if (_controller!.value.isPlaying) {
-      _controller!.pause();
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    if (controller.value.isPlaying) {
+      unawaited(controller.pause());
+      _pauseCommentarySafely();
     } else {
-      _controller!.play();
+      unawaited(controller.play());
+      _resumeCommentarySafely();
     }
     ref.read(playerControllerProvider.notifier).togglePlayPause();
+    if (mounted) setState(() {});
   }
 
   void _adjustVolume(double delta) {
-    if (_controller == null) return;
-    final v = (_controller!.value.volume + delta).clamp(0.0, 1.0);
-    _controller!.setVolume(v);
+    if (_commentaryEnabled) {
+      final next = (_commentaryPlayer.volume + delta).clamp(0.0, 1.0).toDouble();
+      if (next > 0) _lastCommentaryVolume = next;
+      unawaited(_commentaryPlayer.setVolume(next));
+      if (mounted) setState(() {});
+      return;
+    }
+
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    final next = (controller.value.volume + delta).clamp(0.0, 1.0).toDouble();
+    if (next > 0) _lastVideoVolume = next;
+    unawaited(controller.setVolume(next));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleMute() async {
+    if (_commentaryEnabled) {
+      final current = _commentaryPlayer.volume;
+      if (current > 0) {
+        _lastCommentaryVolume = current;
+        await _commentaryPlayer.setVolume(0);
+      } else {
+        await _commentaryPlayer.setVolume(_lastCommentaryVolume);
+      }
+    } else {
+      final controller = _controller;
+      if (controller == null || !controller.value.isInitialized) return;
+      final current = controller.value.volume;
+      if (current > 0) {
+        _lastVideoVolume = current;
+        await controller.setVolume(0);
+      } else {
+        await controller.setVolume(_lastVideoVolume);
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _stopCommentary({bool restoreVideoVolume = true}) async {
+    ++_commentaryOperation;
+    final wasEnabled = _commentaryEnabled;
+    _commentaryEnabled = false;
+    try {
+      await _commentaryPlayer.stop();
+    } catch (_) {}
+
+    final previousVolume = _previousVideoVolume;
+    _previousVideoVolume = null;
+    final video = _controller;
+    if (restoreVideoVolume &&
+        previousVolume != null &&
+        video != null &&
+        video.value.isInitialized) {
+      try {
+        await video.setVolume(previousVolume);
+        if (previousVolume > 0) _lastVideoVolume = previousVolume;
+      } catch (_) {}
+    }
+
+    if (mounted && wasEnabled) setState(() => _commentaryEnabled = false);
+  }
+
+  Future<void> _handleCommentaryPlaybackFailure({
+    required int operation,
+    required VideoPlayerController video,
+    required double previousVolume,
+  }) async {
+    if (!mounted || operation != _commentaryOperation) return;
+    try {
+      await _commentaryPlayer.stop();
+    } catch (_) {}
+    if (!mounted || operation != _commentaryOperation) return;
+
+    if (video.value.isInitialized) {
+      try {
+        await video.setVolume(previousVolume);
+      } catch (_) {}
+    }
+    if (!mounted || operation != _commentaryOperation) return;
+
+    _previousVideoVolume = null;
+    _commentaryEnabled = false;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تعذر تشغيل التعليق. عاد صوت القناة الأصلي.')),
+    );
+  }
+
+  void _resumeCommentarySafely() {
+    final video = _controller;
+    final previousVolume = _previousVideoVolume;
+    if (!_commentaryEnabled || video == null || previousVolume == null) return;
+
+    final operation = _commentaryOperation;
+    unawaited(
+      _commentaryPlayer.play().catchError(
+        (Object _) => _handleCommentaryPlaybackFailure(
+          operation: operation,
+          video: video,
+          previousVolume: previousVolume,
+        ),
+      ),
+    );
+  }
+
+  void _pauseCommentarySafely() {
+    if (!_commentaryEnabled) return;
+    unawaited(_commentaryPlayer.pause().catchError((Object _) {}));
+  }
+
+  Future<void> _setCommentaryTrack(int number) async {
+    final matches = _commentaryTracks.where((track) => track.number == number);
+    if (matches.isEmpty) return;
+
+    final video = _controller;
+    if (video == null || !video.value.isInitialized) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('انتظر حتى يبدأ تشغيل القناة.')),
+      );
+      return;
+    }
+
+    final videoWasPlaying = video.value.isPlaying;
+    final operation = ++_commentaryOperation;
+    final wasEnabled = _commentaryEnabled;
+    final oldVolume = _previousVideoVolume ?? video.value.volume;
+
+    try {
+      if (wasEnabled) await _commentaryPlayer.stop();
+      _previousVideoVolume = oldVolume;
+      await video.setVolume(0);
+      await _commentaryPlayer.setUrl(matches.first.url);
+      await _commentaryPlayer.setVolume(_lastCommentaryVolume);
+      if (!mounted || operation != _commentaryOperation) return;
+
+      _selectedCommentaryTrack = number;
+      _commentaryEnabled = true;
+      setState(() {});
+      unawaited(
+        _commentaryPlayer.play().catchError(
+          (Object _) => _handleCommentaryPlaybackFailure(
+            operation: operation,
+            video: video,
+            previousVolume: oldVolume,
+          ),
+        ),
+      );
+
+      if (videoWasPlaying) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        if (mounted &&
+            operation == _commentaryOperation &&
+            video.value.isInitialized &&
+            !video.value.isPlaying) {
+          await video.play();
+        }
+      }
+    } catch (_) {
+      if (!mounted || operation != _commentaryOperation) return;
+      try {
+        await _commentaryPlayer.stop();
+      } catch (_) {}
+      if (video.value.isInitialized) {
+        try {
+          await video.setVolume(oldVolume);
+        } catch (_) {}
+      }
+      _previousVideoVolume = null;
+      _commentaryEnabled = false;
+      if (mounted && operation == _commentaryOperation) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تعذر تشغيل مسار التعليق. تحقق من الاتصال وإعدادات البث.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleCommentary(bool enabled) async {
+    if (!enabled) {
+      await _stopCommentary();
+      return;
+    }
+    final number = _selectedCommentaryTrack ??
+        (_commentaryTracks.isNotEmpty ? _commentaryTracks.first.number : null);
+    if (number == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('مسارات التعليق المدمجة غير متاحة في هذا الإصدار.')),
+      );
+      return;
+    }
+    await _setCommentaryTrack(number);
+  }
+
+  Future<void> _chooseCommentaryTrack(int number) async {
+    if (!_commentaryTracks.any((track) => track.number == number)) return;
+    if (_commentaryEnabled) {
+      await _setCommentaryTrack(number);
+    } else if (mounted) {
+      setState(() => _selectedCommentaryTrack = number);
+    }
+  }
+
+  Future<void> _openCommentarySettings() async {
+    if (!mounted) return;
+    _overlayHideTimer?.cancel();
+    setState(() => _showOverlay = true);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogRouteContext) => StatefulBuilder(
+        builder: (dialogContext, refreshDialog) => AlertDialog(
+          backgroundColor: AppColors.backgroundPanel,
+          title: const Text(
+            'إعدادات البث والتعليق العربي',
+            style: TextStyle(color: AppColors.textPrimary),
+          ),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: FocusTraversalGroup(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        'اختر المعلّق',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (_commentaryTracks.length != AnisFmService.trackCount)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'مسارات أنيس FM الخمسة غير متاحة في هذه النسخة. تحقق من إعدادات بناء APK.',
+                          style: TextStyle(color: Colors.orangeAccent),
+                        ),
+                      )
+                    else
+                      for (final track in _commentaryTracks)
+                        RadioListTile<int>(
+                          autofocus: track.number == (_selectedCommentaryTrack ?? 1),
+                          value: track.number,
+                          groupValue: _selectedCommentaryTrack,
+                          onChanged: (number) async {
+                            if (number == null) return;
+                            await _chooseCommentaryTrack(number);
+                            if (dialogContext.mounted) refreshDialog(() {});
+                          },
+                          title: Text(
+                            'تعليق أنيس ${track.number}',
+                            style: const TextStyle(color: AppColors.textPrimary),
+                          ),
+                          activeColor: AppColors.accentPrimary,
+                          dense: true,
+                        ),
+                    if (_commentaryTracks.length == AnisFmService.trackCount)
+                      SwitchListTile(
+                        autofocus: false,
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: AppColors.accentPrimary,
+                        title: const Text(
+                          'تشغيل التعليق العربي',
+                          style: TextStyle(color: AppColors.textPrimary),
+                        ),
+                        subtitle: Text(
+                          _commentaryEnabled
+                              ? 'التعليق يعمل وصوت القناة مكتوم'
+                              : 'صوت القناة الأصلي يعمل',
+                          style: const TextStyle(color: AppColors.textSecondary),
+                        ),
+                        value: _commentaryEnabled,
+                        onChanged: (enabled) async {
+                          await _toggleCommentary(enabled);
+                          if (dialogContext.mounted) refreshDialog(() {});
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              autofocus: _commentaryTracks.length != AnisFmService.trackCount,
+              onPressed: () => Navigator.of(dialogRouteContext).pop(),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    setState(() => _showOverlay = true);
+    _scheduleOverlayHide();
+  }
+
+  Widget _remoteButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onSelect,
+    bool autofocus = false,
+    bool selected = false,
+  }) {
+    return SizedBox(
+      width: 170,
+      child: FocusableScale(
+        autofocus: autofocus,
+        glowColor: selected ? AppColors.accentPrimary : Colors.white70,
+        onSelect: () {
+          if (mounted) setState(() => _showOverlay = true);
+          _scheduleOverlayHide();
+          onSelect();
+        },
+        child: Container(
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppColors.accentPrimary.withOpacity(0.20)
+                : AppColors.backgroundPanel.withOpacity(0.94),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: selected ? AppColors.accentPrimary : Colors.white, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: selected ? AppColors.accentPrimary : Colors.white,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _scheduleOverlayHide() {
     _overlayHideTimer?.cancel();
     _overlayHideTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted) setState(() => _showOverlay = false);
+      if (!mounted) return;
+      setState(() {
+        _showOverlay = false;
+        _controlsFocused = false;
+      });
     });
   }
 
@@ -158,21 +537,67 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    setState(() => _showOverlay = true);
+    if (mounted && !_showOverlay) setState(() => _showOverlay = true);
     _scheduleOverlayHide();
 
-    switch (event.logicalKey) {
+    final key = event.logicalKey;
+    // When a visible on-screen control has focus, let Flutter's D-pad traversal
+    // move between buttons instead of interpreting arrows as channel changes.
+    if (_controlsFocused && const {
+      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.select,
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.space,
+    }.contains(key)) {
+      return KeyEventResult.ignored;
+    }
+
+    switch (key) {
       case LogicalKeyboardKey.arrowUp:
+      case LogicalKeyboardKey.channelUp:
+      case LogicalKeyboardKey.pageUp:
         _zap(-1);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowDown:
+      case LogicalKeyboardKey.channelDown:
+      case LogicalKeyboardKey.pageDown:
         _zap(1);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.select:
       case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.space:
+      case LogicalKeyboardKey.mediaPlayPause:
         _togglePlayPause();
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.mediaPlay:
+        if (_controller != null && !_controller!.value.isPlaying) {
+          _togglePlayPause();
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.mediaPause:
+        if (_controller != null && _controller!.value.isPlaying) {
+          _togglePlayPause();
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.audioVolumeUp:
+        _adjustVolume(0.1);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.audioVolumeDown:
+        _adjustVolume(-0.1);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.audioVolumeMute:
+        unawaited(_toggleMute());
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.mediaAudioTrack:
+      case LogicalKeyboardKey.tvAudioDescription:
+        unawaited(_openCommentarySettings());
+        return KeyEventResult.handled;
       case LogicalKeyboardKey.escape:
+      case LogicalKeyboardKey.goBack:
+      case LogicalKeyboardKey.browserBack:
         Navigator.of(context).maybePop();
         return KeyEventResult.handled;
       default:
@@ -186,6 +611,8 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     WakelockPlus.disable();
     _overlayHideTimer?.cancel();
     _remoteSub?.cancel();
+    unawaited(_commentaryPlayer.stop());
+    unawaited(_commentaryPlayer.dispose());
     _controller?.dispose();
     super.dispose();
   }
@@ -282,6 +709,57 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                       nowTitle: now?.title,
                       nextTitle: next?.title,
                       progress: now?.progressAt(DateTime.now()),
+                    ),
+                    const SizedBox(height: 14),
+                    Focus(
+                      onFocusChange: (hasFocus) {
+                        if (mounted && _controlsFocused != hasFocus) {
+                          setState(() => _controlsFocused = hasFocus);
+                        }
+                      },
+                      child: FocusTraversalGroup(
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            _remoteButton(
+                              icon: Icons.graphic_eq_rounded,
+                              label: 'التعليق العربي',
+                              autofocus: true,
+                              selected: _commentaryEnabled,
+                              onSelect: () => unawaited(_openCommentarySettings()),
+                            ),
+                            _remoteButton(
+                              icon: playerState.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              label: playerState.isPlaying ? 'إيقاف مؤقت' : 'تشغيل',
+                              onSelect: _togglePlayPause,
+                            ),
+                            _remoteButton(
+                              icon: Icons.skip_previous_rounded,
+                              label: 'القناة السابقة',
+                              onSelect: () => _zap(-1),
+                            ),
+                            _remoteButton(
+                              icon: Icons.skip_next_rounded,
+                              label: 'القناة التالية',
+                              onSelect: () => _zap(1),
+                            ),
+                            _remoteButton(
+                              icon: (_commentaryEnabled ? _commentaryPlayer.volume : (_controller?.value.volume ?? 1.0)) <= 0
+                                  ? Icons.volume_off_rounded
+                                  : Icons.volume_up_rounded,
+                              label: 'كتم / صوت',
+                              onSelect: () => unawaited(_toggleMute()),
+                            ),
+                            _remoteButton(
+                              icon: Icons.arrow_back_rounded,
+                              label: 'رجوع للقنوات',
+                              onSelect: () => Navigator.of(context).maybePop(),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                 ),
