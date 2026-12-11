@@ -110,9 +110,7 @@ class AppUpdateService {
         builder: (dialogContext) => AlertDialog(
           title: const Text('تفعيل التحديث التلقائي'),
           content: const Text(
-            'يوجد تحديث جديد لـ Aram TV. يسمح Android للتطبيق بطلب تثبيته، '
-            'لكن يجب تفعيل «السماح بتثبيت التطبيقات من هذا المصدر» مرة واحدة '
-            'من إعدادات النظام. لن نتجاوز حماية Android.',
+            'المطور قام بتحديث التطبيق، لاستخدام أحدث اصدار يرجى السماح بأذونات التثبيت لغرض تثبيت التحديث',
           ),
           actions: [
             TextButton(
@@ -144,36 +142,24 @@ class AppUpdateService {
         : tag;
     _attemptedBuildCode = latestBuild;
 
-    var progressDialogShown = false;
     try {
-      unawaited(showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            title: const Text('تحديث Aram TV'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 18),
-                Text('يتم تنزيل التحديث $releaseName والتحقق من سلامته…'),
-              ],
-            ),
-          ),
-        ),
-      ));
-      progressDialogShown = true;
+      _showUpdateNotice(
+        context,
+        title: 'بدأ تحديث Aram TV',
+        message: 'يجري تنزيل التحديث في الخلفية. راقب شريط الإشعارات لمعرفة نسبة التقدم.',
+        isError: false,
+      );
+      await _notifyPlatform('startDownloadNotification', <String, Object?>{
+        'releaseName': releaseName,
+      });
 
       final apk = await _downloadAndVerify(apkUrl, checksumUrl, latestBuild);
+      await _notifyPlatform('finishDownloadNotification', <String, Object?>{
+        'state': 'ready',
+      });
       if (!context.mounted) return;
 
-      if (progressDialogShown) {
-        Navigator.of(context, rootNavigator: true).pop();
-        progressDialogShown = false;
-      }
-
+      final installResult = await _platform.invokeMethod<String>(
       final installResult = await _platform.invokeMethod<String>(
         'installApk',
         <String, Object>{'path': apk.path},
@@ -188,28 +174,102 @@ class AppUpdateService {
     } catch (error, stackTrace) {
       debugPrint('ARAM_TV_UPDATE_ERROR: $error');
       debugPrintStack(stackTrace: stackTrace);
-      if (progressDialogShown && context.mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-      }
+      await _notifyPlatform('finishDownloadNotification', <String, Object?>{
+        'state': 'failed',
+      });
       if (context.mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('تعذر تحديث Aram TV'),
-            content: const Text(
-              'لم يكتمل تنزيل التحديث أو التحقق منه. سيحاول التطبيق مرة أخرى '
-              'عند تشغيله لاحقاً. تحقق من اتصال الإنترنت ثم أعد المحاولة.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('حسناً'),
-              ),
-            ],
-          ),
+        _showUpdateNotice(
+          context,
+          title: 'تعذّر إكمال التحديث',
+          message: 'تحقق من اتصال الإنترنت، وسيحاول التطبيق اكتشاف التحديث مجدداً لاحقاً.',
+          isError: true,
         );
       }
     }
+  }
+
+  Future<void> _notifyPlatform(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    try {
+      await _platform.invokeMethod<void>(method, arguments);
+    } catch (error) {
+      // Notification permission/service failures must not cancel the verified updater.
+      debugPrint('ARAM_TV_UPDATE_NOTIFICATION_ERROR ($method): $error');
+    }
+  }
+
+  void _showUpdateNotice(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required bool isError,
+  }) {
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+        margin: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        backgroundColor: const Color(0xFF111722),
+        elevation: 12,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: (isError ? Colors.redAccent : const Color(0xFF2FD3C7))
+                .withOpacity(0.45),
+          ),
+        ),
+        content: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: (isError ? Colors.redAccent : const Color(0xFF2FD3C7))
+                    .withOpacity(0.13),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(
+                isError ? Icons.error_outline_rounded : Icons.downloading_rounded,
+                color: isError ? Colors.redAccent : const Color(0xFF2FD3C7),
+                size: 23,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<Map<String, dynamic>?> _fetchLatestRelease() async {
@@ -271,6 +331,12 @@ class AppUpdateService {
     if (await apk.exists()) await apk.delete();
 
     await _downloadToFile(apkUrl, apk);
+    await _notifyPlatform('updateDownloadNotification', <String, Object?>{
+      'percent': 100,
+      'receivedBytes': 0,
+      'totalBytes': 0,
+      'message': 'اكتمل التنزيل، يجري التحقق من سلامة الملف…',
+    });
     final checksumText = await _downloadText(checksumUrl);
     final match = RegExp(r'\b[a-fA-F0-9]{64}\b').firstMatch(checksumText);
     if (match == null) {
@@ -301,6 +367,8 @@ class AppUpdateService {
       }
 
       var received = 0;
+      var lastNotificationTick = -2;
+      final totalBytes = response.contentLength;
       final sink = destination.openWrite();
       try {
         await for (final chunk in response.timeout(_downloadTimeout)) {
@@ -309,6 +377,28 @@ class AppUpdateService {
             throw const FormatException('Update APK exceeds the allowed size.');
           }
           sink.add(chunk);
+
+          if (totalBytes > 0) {
+            final percent = ((received * 100) ~/ totalBytes).clamp(0, 100).toInt();
+            if (percent != lastNotificationTick) {
+              lastNotificationTick = percent;
+              await _notifyPlatform('updateDownloadNotification', <String, Object?>{
+                'percent': percent,
+                'receivedBytes': received,
+                'totalBytes': totalBytes,
+              });
+            }
+          } else {
+            final megabyteTick = received ~/ (1024 * 1024);
+            if (megabyteTick != lastNotificationTick) {
+              lastNotificationTick = megabyteTick;
+              await _notifyPlatform('updateDownloadNotification', <String, Object?>{
+                'percent': -1,
+                'receivedBytes': received,
+                'totalBytes': 0,
+              });
+            }
+          }
         }
         await sink.flush();
       } finally {

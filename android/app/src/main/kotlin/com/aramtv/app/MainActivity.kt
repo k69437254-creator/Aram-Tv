@@ -48,6 +48,24 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "canInstallApks" -> result.success(canInstallApks())
+                    "startDownloadNotification" -> {
+                        val releaseName = call.argument<String>("releaseName") ?: "التحديث الجديد"
+                        UpdateNotificationService.start(this, releaseName)
+                        result.success(true)
+                    }
+                    "updateDownloadNotification" -> {
+                        val percent = call.argument<Int>("percent") ?: -1
+                        val received = call.argument<Number>("receivedBytes")?.toLong() ?: 0L
+                        val total = call.argument<Number>("totalBytes")?.toLong() ?: 0L
+                        val message = call.argument<String>("message")
+                        UpdateNotificationService.update(this, percent, received, total, message)
+                        result.success(true)
+                    }
+                    "finishDownloadNotification" -> {
+                        val state = call.argument<String>("state") ?: "ready"
+                        UpdateNotificationService.finish(this, state)
+                        result.success(true)
+                    }
                     "openInstallSettings" -> {
                         openInstallSettings()
                         result.success(true)
