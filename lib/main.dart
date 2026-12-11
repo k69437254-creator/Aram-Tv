@@ -40,7 +40,7 @@ class _StartupGate extends ConsumerStatefulWidget {
   const _StartupGate();
 
   @override
-  State<_StartupGate> createState() => _StartupGateState();
+  ConsumerState<_StartupGate> createState() => _StartupGateState();
 }
 
 class _StartupGateState extends ConsumerState<_StartupGate> {
