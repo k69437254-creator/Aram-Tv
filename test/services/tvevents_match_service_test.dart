@@ -34,13 +34,74 @@ void main() {
       ]);
     });
 
-    test('does not fuzzy-match a different channel name', () {
+    test('normalizes broadcast quality and singular/plural sport aliases', () {
+      final library = [
+        _channel('iraqia', 'Al Iraqia Sport HD'),
+        _channel('nrt', 'NRT Sport'),
+      ];
+      final matches = TvEventsChannelMatcher.availableChannelsFor([
+        'Al Iraqia Sports (Irq)',
+        'NRT Sports HD (Irq)',
+      ], library);
+      expect(matches.map((channel) => channel.id).toSet(), {'iraqia', 'nrt'});
+    });
+
+    test('rejects web pages and malformed stream URLs', () {
+      final library = [
+        _channel('page', 'Channel Page')
+          ..streamUrl = 'https://stream.example.org/pages/player.html',
+        _channel('bad', 'Broken URL')..streamUrl = 'not-a-url',
+        _channel('good', 'Good Stream'),
+      ];
+      final matches = TvEventsChannelMatcher.availableChannelsFor([
+        'Channel Page',
+        'Broken URL',
+        'Good Stream',
+      ], library);
+      expect(matches.map((channel) => channel.id).toList(), ['good']);
+    });
+
+    test('does not fuzzy-match a different numbered channel', () {
       final library = [_channel('bein-xtra', 'beIN SPORTS XTRA')];
       final matches = TvEventsChannelMatcher.availableChannelsFor([
         'beIN Sports 1 (Hkg)',
       ], library);
       expect(matches, isEmpty);
     });
+  });
+
+  test('filters relevant competitions and displays team names in Arabic', () {
+    TvEventsMatch fixture(String league) => TvEventsMatch.fromJson({
+      'home_team': 'Real Madrid',
+      'away_team': 'Arsenal',
+      'league': league,
+      'kickoff_utc': '2026-12-11T19:45:00Z',
+      'tv_channels': <String>[],
+    });
+
+    expect(TvEventsCompetitionFilter.isRelevant(fixture('LaLiga')), isTrue);
+    expect(
+      TvEventsCompetitionFilter.isRelevant(fixture('Premier League')),
+      isTrue,
+    );
+    expect(
+      TvEventsCompetitionFilter.isRelevant(fixture('UEFA Champions League')),
+      isTrue,
+    );
+    expect(TvEventsCompetitionFilter.isRelevant(fixture('Serie A')), isFalse);
+    expect(TvEventsTeamNames.arabicName('Real Madrid'), 'ريال مدريد');
+    expect(TvEventsTeamNames.arabicName('Arsenal'), 'أرسنال');
+    expect(
+      RegExp(r'[A-Za-z]')
+          .hasMatch(TvEventsTeamNames.arabicName('Unknown FC Town')),
+      isFalse,
+    );
+    expect(
+      TvEventsTeamNames.normalizeSearch('ريال مدريد'),
+      TvEventsTeamNames.normalizeSearch(
+        TvEventsTeamNames.arabicName('Real Madrid'),
+      ),
+    );
   });
 
   test('parses the documented match fields', () {

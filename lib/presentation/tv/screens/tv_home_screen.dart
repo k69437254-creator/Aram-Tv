@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/models.dart';
 import '../../../core/utils/constants.dart';
@@ -13,13 +14,7 @@ class TvHomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final allChannels = ref.watch(allChannelsProvider);
-    final aramChannels = allChannels
-        .where((c) => c.transponderId == 'tp_aram_servers')
-        .toList()
-      ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
-    final channels = allChannels
-        .where((c) => c.transponderId != 'tp_aram_servers')
-        .toList();
+    final channels = allChannels;
     final byCategory = <ChannelCategory, List<Channel>>{};
     for (final c in channels) {
       byCategory.putIfAbsent(c.category, () => []).add(c);
@@ -32,22 +27,25 @@ class TvHomeScreen extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 36),
-            child: Text(AppConstants.appNameAr,
-                style: const TextStyle(
-                    fontSize: 34, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+            child: Text(
+              AppConstants.appNameAr,
+              style: const TextStyle(
+                fontSize: 34,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
           ),
           const SizedBox(height: 20),
-          if (aramChannels.isNotEmpty)
-            _TvCategoryRow(
-              title: 'قنوات آرام',
-              channels: aramChannels,
-              autofocusFirst: true,
-            ),
-          for (var categoryIndex = 0; categoryIndex < categoryEntries.length; categoryIndex++)
+          for (
+            var categoryIndex = 0;
+            categoryIndex < categoryEntries.length;
+            categoryIndex++
+          )
             _TvCategoryRow(
               title: categoryEntries[categoryIndex].key.labelAr,
               channels: categoryEntries[categoryIndex].value,
-              autofocusFirst: categoryIndex == 0 && aramChannels.isEmpty,
+              autofocusFirst: categoryIndex == 0,
             ),
         ],
       ),
@@ -56,7 +54,11 @@ class TvHomeScreen extends ConsumerWidget {
 }
 
 class _TvCategoryRow extends StatelessWidget {
-  const _TvCategoryRow({required this.title, required this.channels, this.autofocusFirst = false});
+  const _TvCategoryRow({
+    required this.title,
+    required this.channels,
+    this.autofocusFirst = false,
+  });
   final String title;
   final List<Channel> channels;
   final bool autofocusFirst;
@@ -70,8 +72,14 @@ class _TvCategoryRow extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 36),
-            child: Text(title,
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
           ),
           const SizedBox(height: 10),
           SizedBox(
@@ -89,9 +97,11 @@ class _TvCategoryRow extends StatelessWidget {
                   useTvFocus: true,
                   autofocus: autofocusFirst && i == 0,
                   onTap: () {
-                    Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => TvPlayerScreen(initialChannelId: c.id),
-                    ));
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => TvPlayerScreen(initialChannelId: c.id),
+                      ),
+                    );
                   },
                 );
               },

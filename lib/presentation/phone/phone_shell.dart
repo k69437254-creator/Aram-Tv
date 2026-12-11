@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
 import '../announcements/announcements_screen.dart';
 import 'screens/phone_home_screen.dart';
-import 'screens/aram_channels_screen.dart';
-import 'screens/phone_pairing_screen.dart';
+import '../matches/match_guide_screen.dart';
 import 'screens/phone_settings_screen.dart';
 import 'screens/studio_hub_screen.dart';
 
@@ -20,18 +20,16 @@ class _PhoneShellState extends State<PhoneShell> {
 
   static const _screens = [
     PhoneHomeScreen(),
-    AramChannelsScreen(),
+    MatchGuideScreen(),
     StudioHubScreen(),
-    PhonePairingScreen(),
     PhoneSettingsScreen(),
     AnnouncementsScreen(),
   ];
 
   static const _items = [
     (icon: Icons.live_tv_rounded, labelKey: 'home'),
-    (icon: Icons.video_library_rounded, labelKey: 'aram_channels'),
+    (icon: Icons.sports_soccer_rounded, labelKey: 'matches'),
     (icon: Icons.satellite_alt_rounded, labelKey: 'studio'),
-    (icon: Icons.cast_connected_rounded, labelKey: 'pairing'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
   ];
@@ -61,7 +59,9 @@ class _PhoneShellState extends State<PhoneShell> {
                   decoration: BoxDecoration(
                     color: AppColors.backgroundPanel.withOpacity(0.96),
                     shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.goldHairline.withOpacity(0.40)),
+                    border: Border.all(
+                      color: AppColors.goldHairline.withOpacity(0.40),
+                    ),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withOpacity(0.24),
@@ -89,7 +89,9 @@ class _PhoneShellState extends State<PhoneShell> {
             decoration: BoxDecoration(
               color: AppColors.backgroundPanel.withOpacity(0.97),
               borderRadius: BorderRadius.circular(25),
-              border: Border.all(color: AppColors.goldHairline.withOpacity(0.30)),
+              border: Border.all(
+                color: AppColors.goldHairline.withOpacity(0.30),
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withOpacity(0.38),
@@ -122,7 +124,10 @@ class _PhoneShellState extends State<PhoneShell> {
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
-                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 8,
+                              horizontal: 2,
+                            ),
                             decoration: BoxDecoration(
                               color: active
                                   ? AppColors.accentPrimary.withOpacity(0.13)
@@ -155,7 +160,9 @@ class _PhoneShellState extends State<PhoneShell> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 10,
-                                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                    fontWeight: active
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
                                     color: active
                                         ? AppColors.accentGold
                                         : AppColors.textMuted,

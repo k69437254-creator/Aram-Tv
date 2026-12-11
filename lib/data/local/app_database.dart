@@ -3,7 +3,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/models.dart';
 import 'hive_adapters.dart';
 import 'seed_data.dart';
-import 'aram_server_data.dart';
 
 class HiveBoxes {
   HiveBoxes._();
@@ -65,26 +64,15 @@ class AppDatabase {
       }
     }
 
-    // Keep Aram servers in their own transponder so they can be shown in a
-    // dedicated section instead of mixing them with the general IPTV list.
-    final aramTransponder = Transponder(
-      id: AramServerData.transponderId,
-      satelliteId: 'sat_iptv_internet',
-      frequencyMhz: 0,
-      polarization: Polarization.horizontal,
-      symbolRateKs: 0,
-      fec: 'IPTV',
-      standard: BroadcastStandard.dvbS2,
-      label: 'قنوات آرام — مصادر البث الخاصة',
-    );
-    if (!transponderBox.containsKey(aramTransponder.id)) {
-      await transponderBox.put(aramTransponder.id, aramTransponder);
-    }
-    for (final channel in AramServerData.channels) {
-      if (!channelBox.containsKey(channel.id)) {
-        await channelBox.put(channel.id, channel);
+    // Clean up the retired Aram-server records already present in old installations.
+    for (final key in channelBox.keys.toList()) {
+      final channel = channelBox.get(key);
+      if (key.toString().startsWith('aram_server_') ||
+          channel?.transponderId == 'tp_aram_servers') {
+        await channelBox.delete(key);
       }
     }
+    await transponderBox.delete('tp_aram_servers');
 
     // Restore missing built-in sports channels on every startup.
     // Preserve existing user settings and custom channels.

@@ -27,6 +27,8 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
   bool _loading = true;
   String? _error;
   String _statusFilter = 'all';
+  final Map<String, bool> _channelHealth = {};
+  final Set<String> _checkingChannelIds = {};
 
   @override
   void initState() {
@@ -71,6 +73,14 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
     final matches = feed == null
         ? <TvEventsMatch>[]
         : _filterMatches(feed, library);
+    final candidateChannels = feed == null
+        ? <Channel>[]
+        : _candidateChannels(feed, library);
+    if (candidateChannels.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_validateChannels(candidateChannels));
+      });
+    }
 
     return Scaffold(
       backgroundColor: AppColors.backgroundDeep,
@@ -128,7 +138,6 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
                   _statusChip('live', 'مباشرة'),
                   _statusChip('prematch', 'قادمة'),
                   _statusChip('finished', 'انتهت'),
-                  _statusChip('postponed', 'مؤجلة'),
                 ],
               ),
             ),
@@ -137,8 +146,8 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
                 child: _warningBanner(_error!),
               ),
+            _buildLibraryNote(),
             Expanded(child: _buildResults(feed, matches, library)),
-            _attribution(feed),
           ],
         ),
       ),
@@ -164,7 +173,7 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'تظهر القنوات الموجودة في مكتبة Aram TV فقط',
+                  'جدول منتقى للبطولات الأوروبية الأهم · توقيت مكة المكرمة',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 13),
                 ),
               ],
@@ -190,21 +199,67 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
     );
   }
 
+  List<Channel> _candidateChannels(TvEventsFeed feed, List<Channel> library) {
+    final candidates = <String, Channel>{};
+    for (final match in feed.matches.where(
+      TvEventsCompetitionFilter.isRelevant,
+    )) {
+      for (final channel in TvEventsChannelMatcher.availableChannelsFor(
+        match.tvChannels,
+        library,
+      )) {
+        candidates.putIfAbsent(channel.id, () => channel);
+      }
+    }
+    return candidates.values.toList();
+  }
+
+  Future<void> _validateChannels(List<Channel> candidates) async {
+    final pending = candidates
+        .where(
+          (channel) =>
+              !_channelHealth.containsKey(channel.id) &&
+              !_checkingChannelIds.contains(channel.id),
+        )
+        .toList();
+    if (pending.isEmpty || !mounted) return;
+    setState(
+      () => _checkingChannelIds.addAll(pending.map((channel) => channel.id)),
+    );
+
+    // Limit parallel stream checks to avoid opening too many connections at once.
+    for (var offset = 0; offset < pending.length; offset += 4) {
+      final batch = pending.skip(offset).take(4).toList();
+      final results = await Future.wait(
+        batch.map(TvEventsChannelMatcher.isStreamHealthy),
+      );
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < batch.length; i++) {
+          _channelHealth[batch[i].id] = results[i];
+          _checkingChannelIds.remove(batch[i].id);
+        }
+      });
+    }
+  }
+
   List<TvEventsMatch> _filterMatches(TvEventsFeed feed, List<Channel> library) {
-    final query = _searchController.text.trim().toLowerCase();
+    final query = TvEventsTeamNames.normalizeSearch(_searchController.text);
     return feed.matches.where((match) {
+      if (!TvEventsCompetitionFilter.isRelevant(match)) return false;
       if (_statusFilter != 'all' && match.status != _statusFilter) return false;
       if (query.isEmpty) return true;
       final available = TvEventsChannelMatcher.availableChannelsFor(
         match.tvChannels,
         library,
-      );
+      ).where((channel) => _channelHealth[channel.id] == true);
       final searchable = <String>[
-        match.homeTeam,
-        match.awayTeam,
+        ...TvEventsTeamNames.searchTerms(match.homeTeam),
+        ...TvEventsTeamNames.searchTerms(match.awayTeam),
         match.league,
+        TvEventsCompetitionFilter.arabicLabel(match.league),
         ...available.map((channel) => channel.name),
-      ].join(' ').toLowerCase();
+      ].map(TvEventsTeamNames.normalizeSearch).join(' ');
       return searchable.contains(query);
     }).toList();
   }
@@ -270,8 +325,8 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                feed.matches.isEmpty
-                    ? 'لا توجد مباريات في البيانات التي أعادها المصدر حالياً.'
+                feed.matches.where(TvEventsCompetitionFilter.isRelevant).isEmpty
+                    ? 'لا توجد مباريات ضمن البطولات المحددة حالياً.'
                     : 'لا توجد مباريات تطابق البحث أو حالة المباراة المختارة.',
                 textAlign: TextAlign.center,
               ),
@@ -292,7 +347,7 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
       (match) => TvEventsChannelMatcher.availableChannelsFor(
         match.tvChannels,
         library,
-      ).isNotEmpty,
+      ).any((channel) => _channelHealth[channel.id] == true),
     );
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(
@@ -316,18 +371,35 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
     List<Channel> library, {
     required bool autofocusFirstChannel,
   }) {
-    final availableChannels = TvEventsChannelMatcher.availableChannelsFor(
+    final matchingChannels = TvEventsChannelMatcher.availableChannelsFor(
       match.tvChannels,
       library,
     );
-    final kickoff = match.kickoffUtc.toLocal();
+    final availableChannels = matchingChannels
+        .where((channel) => _channelHealth[channel.id] == true)
+        .toList();
+    final checkingChannels = matchingChannels.any(
+      (channel) => !_channelHealth.containsKey(channel.id),
+    );
+    final kickoff = match.kickoffUtc.toUtc().add(const Duration(hours: 3));
 
     return Container(
       padding: EdgeInsets.all(widget.isTv ? 18 : 14),
       decoration: BoxDecoration(
-        color: AppColors.backgroundPanel,
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: AppColors.goldHairline.withOpacity(0.28)),
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [Color(0xFF192637), Color(0xFF101722), Color(0xFF0B1019)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.goldHairline.withOpacity(0.34)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -336,7 +408,7 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
             children: [
               Expanded(
                 child: Text(
-                  match.league.isEmpty ? 'مباراة كرة قدم' : match.league,
+                  TvEventsCompetitionFilter.arabicLabel(match.league),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -355,7 +427,7 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
             children: [
               Expanded(
                 child: Text(
-                  match.homeTeam,
+                  TvEventsTeamNames.arabicName(match.homeTeam),
                   textAlign: TextAlign.start,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -379,7 +451,7 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
               ),
               Expanded(
                 child: Text(
-                  match.awayTeam,
+                  TvEventsTeamNames.arabicName(match.awayTeam),
                   textAlign: TextAlign.end,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -402,7 +474,7 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
               ),
               const SizedBox(width: 6),
               Text(
-                'التوقيت المحلي: ${_twoDigits(kickoff.hour)}:${_twoDigits(kickoff.minute)}  •  ${_twoDigits(kickoff.day)}/${_twoDigits(kickoff.month)}',
+                'توقيت مكة: ${_twoDigits(kickoff.hour)}:${_twoDigits(kickoff.minute)}  •  ${_twoDigits(kickoff.day)}/${_twoDigits(kickoff.month)}',
                 style: const TextStyle(
                   color: AppColors.textSecondary,
                   fontSize: 12,
@@ -414,15 +486,52 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
           const Divider(height: 1, color: Colors.white12),
           const SizedBox(height: 11),
           if (availableChannels.isEmpty)
-            Text(
-              match.tvChannels.isEmpty
-                  ? 'لم يحدد المصدر قناة ناقلة لهذه المباراة.'
-                  : 'لا توجد قناة ناقلة لهذه المباراة ضمن مكتبة قنواتك الحالية.',
-              style: const TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 12,
-                height: 1.4,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(
+                      Icons.hourglass_top_rounded,
+                      color: AppColors.accentGold,
+                      size: 17,
+                    ),
+                    SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        'نعمل على توفير قناة',
+                        style: TextStyle(
+                          color: AppColors.accentGold,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (checkingChannels) ...[
+                  const SizedBox(height: 7),
+                  const Row(
+                    children: [
+                      SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 1.7),
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'جارٍ فحص روابط القنوات المطابقة...',
+                          style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             )
           else ...[
             const Text(
@@ -569,24 +678,42 @@ class _MatchGuideScreenState extends ConsumerState<MatchGuideScreen> {
     );
   }
 
-  Widget _attribution(TvEventsFeed? feed) {
-    final generatedAt = feed?.generatedAtUtc?.toLocal();
+  Widget _buildLibraryNote() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 7, 12, 9),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'مصدر جدول المباريات والقنوات: TVEvents.org • للاستخدام غير التجاري',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textMuted, fontSize: 10),
-          ),
-          if (generatedAt != null)
-            Text(
-              'آخر توليد للبيانات: ${_twoDigits(generatedAt.hour)}:${_twoDigits(generatedAt.minute)}',
-              style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
+      padding: EdgeInsets.fromLTRB(
+        widget.isTv ? 30 : 14,
+        8,
+        widget.isTv ? 30 : 14,
+        4,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.accentPrimary.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: AppColors.accentPrimary.withOpacity(0.22)),
+        ),
+        child: const Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.info_outline_rounded,
+              color: AppColors.accentPrimary,
+              size: 18,
             ),
-        ],
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'في حال لم تجد قناة ناقلة محددة للمباراة، استكشف مكتبة القنوات وافحصها بنفسك أثناء بث المباراة Live.',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                  height: 1.45,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
