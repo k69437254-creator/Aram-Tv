@@ -41,15 +41,20 @@ android {
 
     signingConfigs {
         release {
-            // بيئة GitHub Actions الافتراضية تُوقّع بمفتاح التصحيح (debug key)
-            // لتسهيل التجربة السريعة. لإصدار متجر حقيقي، استبدل هذا بمفتاح
-            // توقيع خاص بك وخزّنه كسر GitHub Secret بدلاً من كتابته هنا.
+            def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.debug
+            signingConfig = System.getenv("ANDROID_KEYSTORE_PATH") ?
+                signingConfigs.release : signingConfigs.debug
             minifyEnabled = false
             shrinkResources = false
         }

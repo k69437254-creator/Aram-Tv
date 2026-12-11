@@ -63,6 +63,23 @@ jobs:
         run: flutter test
 
 
+      - name: إعداد مفتاح توقيع الإصدار
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          KEYSTORE_PATH="$RUNNER_TEMP/aram-tv-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
       - name: بناء APK (إصدار مع مسارات Anis FM المدمجة)
         shell: bash
         env:
@@ -71,6 +88,9 @@ jobs:
           ANIS_FM_TRACK_3: ${{ secrets.ANIS_FM_TRACK_3 }}
           ANIS_FM_TRACK_4: ${{ secrets.ANIS_FM_TRACK_4 }}
           ANIS_FM_TRACK_5: ${{ secrets.ANIS_FM_TRACK_5 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           DEFINES_FILE="$RUNNER_TEMP/anis_fm_build_defines.json"
@@ -114,3 +134,8 @@ jobs:
         with:
           name: aram-tv-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: تنظيف مفتاح التوقيع
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/aram-tv-release.jks"
