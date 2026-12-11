@@ -1,5 +1,13 @@
 package com.aramtv.app
 
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
+import java.io.File
+import java.io.FileInputStream
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
@@ -15,6 +23,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configureUpdaterChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -30,5 +39,93 @@ class MainActivity : FlutterActivity() {
     private fun isRunningOnTv(): Boolean {
         val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+
+    /** Separate method channel for the self-updater; leaves existing handlers untouched. */
+    private fun configureUpdaterChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/updater")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "canInstallApks" -> result.success(canInstallApks())
+                    "openInstallSettings" -> {
+                        openInstallSettings()
+                        result.success(true)
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("BAD_ARGUMENT", "مسار ملف التحديث غير صالح", null)
+                        } else {
+                            try {
+                                result.success(installApk(path))
+                            } catch (error: Exception) {
+                                result.error("INSTALL_FAILED", error.message ?: "تعذر بدء التثبيت", null)
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun canInstallApks(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+    }
+
+    private fun openInstallSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallApks()) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            )
+            startActivity(settingsIntent)
+        }
+    }
+
+    private fun installApk(path: String): String {
+        if (!canInstallApks()) {
+            openInstallSettings()
+            return "permission_required"
+        }
+
+        val apkFile = File(path)
+        require(apkFile.isFile && apkFile.length() > 0L) { "ملف التحديث غير موجود أو فارغ" }
+
+        val installer = packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(packageName)
+        params.setSize(apkFile.length())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Android may still require confirmation; the receiver handles that status.
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                FileInputStream(apkFile).use { input ->
+                    session.openWrite("base.apk", 0L, apkFile.length()).use { output ->
+                        input.copyTo(output)
+                        session.fsync(output)
+                    }
+                }
+                val statusIntent = Intent(this, InstallResultReceiver::class.java)
+                    .setAction("$packageName.INSTALL_STATUS")
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or (
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                )
+                val statusPendingIntent = PendingIntent.getBroadcast(this, sessionId, statusIntent, pendingFlags)
+                session.commit(statusPendingIntent.intentSender)
+            }
+        } catch (error: Exception) {
+            try {
+                installer.abandonSession(sessionId)
+            } catch (_: Exception) {
+                // Preserve the original installation error.
+            }
+            throw error
+        }
+        return "submitted"
     }
 }

@@ -52,6 +52,7 @@ dependencies:
   file_picker: ^8.1.2
   share_plus: ^10.0.2
   permission_handler: ^11.3.1
+  crypto: ^3.0.3
 
 dev_dependencies:
   flutter_test:

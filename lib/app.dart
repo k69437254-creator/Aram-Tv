@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/platform/device_profile.dart';
 import 'core/theme/app_theme.dart';
+import 'services/update_service.dart';
 import 'core/utils/constants.dart';
 import 'presentation/phone/phone_shell.dart';
 import 'presentation/phone/notification_permission_gate.dart';
@@ -33,11 +34,11 @@ class AramTvApp extends StatelessWidget {
           // فرض اتجاه RTL للعربية بشكل صريح بغضّ النظر عن لغة النظام.
           return Directionality(textDirection: TextDirection.rtl, child: child!);
         },
-        home: LicenseGate(
+        home: UpdateBootstrap(child: LicenseGate(
           child: NotificationPermissionGate(
             child: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
           ),
-        ),
+        )),
     );
 
     // Some TV firmwares send the center/OK key as Select rather than Enter.

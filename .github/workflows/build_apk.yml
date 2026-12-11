@@ -1,4 +1,4 @@
-name: Build Aram Tv APK
+name: Build Aram TV test APK
 
 on:
   push:
@@ -132,7 +132,7 @@ jobs:
       - name: رفع APK كمخرجات
         uses: actions/upload-artifact@v4
         with:
-          name: aram-tv-release-apk
+          name: aram-tv-test-apk
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: تنظيف مفتاح التوقيع

@@ -23,3 +23,5 @@ ios/.symlinks/
 
 *.lock
 coverage/
+/android/key.properties
+/android/app/release-keystore.jks
