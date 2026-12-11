@@ -590,51 +590,6 @@ class TvEventsTeamNames {
     return value.replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
 
-  static String _transliterate(String raw) {
-    final value = raw.toLowerCase();
-    final out = StringBuffer();
-    var index = 0;
-    const digits = {
-      '0': '٠',
-      '1': '١',
-      '2': '٢',
-      '3': '٣',
-      '4': '٤',
-      '5': '٥',
-      '6': '٦',
-      '7': '٧',
-      '8': '٨',
-      '9': '٩',
-    };
-    while (index < value.length) {
-      final char = value[index];
-      if (RegExp(r'\s').hasMatch(char) ||
-          char == '-' ||
-          char == '\'' ||
-          char == '.') {
-        out.write(' ');
-        index++;
-        continue;
-      }
-      if (digits.containsKey(char)) {
-        out.write(digits[char]);
-        index++;
-        continue;
-      }
-      if (index + 1 < value.length) {
-        final pair = value.substring(index, index + 2);
-        final replacement = _pairs[pair];
-        if (replacement != null) {
-          out.write(replacement);
-          index += 2;
-          continue;
-        }
-      }
-      out.write(_letters[char] ?? '');
-      index++;
-    }
-    return out.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
-  }
 }
 
 /// Matches broadcaster labels to specific channels in the local library.
