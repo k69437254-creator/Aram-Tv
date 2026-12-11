@@ -79,9 +79,9 @@ class TvEventsFeed {
 }
 
 class TvEventsMatchService {
-  static const String _cachePayloadKey = 'tvevents_soccer_payload_v1';
-  static const String _cacheSavedAtKey = 'tvevents_soccer_saved_at_ms_v1';
-  static const String _lastRequestAtKey = 'tvevents_soccer_last_request_ms_v1';
+  static const String _cachePayloadKey = 'tvevents_epl_payload_v2';
+  static const String _cacheSavedAtKey = 'tvevents_epl_saved_at_ms_v2';
+  static const String _lastRequestAtKey = 'tvevents_epl_last_request_ms_v2';
   static const Duration _cacheLifetime = Duration(seconds: 60);
   static const int _maximumPayloadBytes = 5 * 1024 * 1024;
 
@@ -210,6 +210,7 @@ class TvEventsMatchService {
     try {
       final uri = Uri.https('tvevents.org', '/api/v1/matches', const {
         'sport': 'soccer',
+        'league': 'Premier League',
         'limit': '250',
       });
       final request = await client
@@ -272,48 +273,33 @@ class TvEventsMatchService {
   }
 }
 
-/// Restricts the guide to competitions that are especially relevant to Arabic-speaking fans.
+/// Strict filter: only the 2026/27 English Premier League first team is accepted.
 class TvEventsCompetitionFilter {
   TvEventsCompetitionFilter._();
 
+  static const Set<String> _allowedLeagueKeys = {
+    'premierleague',
+    'englishpremierleague',
+    'englandpremierleague',
+    'premierleagueengland',
+    'premierleagueeng',
+    'englishpremierleagueengland',
+    'epl',
+  };
+
   static bool isRelevant(TvEventsMatch match) {
-    final league = _latinKey(match.league);
-    if (RegExp(r'\b(women|womens|femenina|femenino|ladies)\b')
-        .hasMatch(match.league.toLowerCase())) {
-      return false;
-    }
-    return RegExp(
-      r'(laliga|primeradivision|spanishfirstdivision|premierleague|epl|uefachampionsleague|championsleague|copadelrey|spanishcup|kingcup|supercopa|spanishsupercup|supercupspain)',
-    ).hasMatch(league);
+    final leagueKey = _normalizeLeague(match.league);
+    if (!_allowedLeagueKeys.contains(leagueKey)) return false;
+
+    // Defend against mislabelled fixtures (for example, Iraqi league matches
+    // accidentally returned with a Premier League label).
+    return TvEventsTeamNames.isPremierLeagueClub(match.homeTeam) &&
+        TvEventsTeamNames.isPremierLeagueClub(match.awayTeam);
   }
 
-  static String arabicLabel(String rawLeague) {
-    final key = _latinKey(rawLeague);
-    if (key.contains('laliga') || key.contains('primera')) {
-      return 'الدوري الإسباني';
-    }
-    if (key.contains('premierleague') ||
-        key == 'epl' ||
-        key.contains('englishpremier')) {
-      return 'الدوري الإنجليزي الممتاز';
-    }
-    if (key.contains('championsleague')) {
-      return 'دوري أبطال أوروبا';
-    }
-    if (key.contains('copadelrey') ||
-        key.contains('spanishcup') ||
-        key.contains('kingcup')) {
-      return 'كأس الملك الإسباني';
-    }
-    if (key.contains('supercopa') ||
-        key.contains('spanishsupercup') ||
-        key.contains('supercupspain')) {
-      return 'كأس السوبر الإسباني';
-    }
-    return 'بطولة كرة قدم';
-  }
+  static String arabicLabel(String rawLeague) => 'الدوري الإنجليزي الممتاز';
 
-  static String _latinKey(String raw) {
+  static String _normalizeLeague(String raw) {
     return raw
         .toLowerCase()
         .replaceAll('á', 'a')
@@ -337,7 +323,6 @@ class TvEventsCompetitionFilter {
         .replaceAll('ü', 'u')
         .replaceAll('û', 'u')
         .replaceAll('ñ', 'n')
-        .replaceAll('ç', 'c')
         .replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
 }
@@ -400,6 +385,11 @@ class TvEventsTeamNames {
     'newcastleunited': 'نيوكاسل يونايتد',
     'astonvilla': 'أستون فيلا',
     'brighton': 'برايتون',
+    'brightonhovealbion': 'برايتون',
+    'coventry': 'كوفنتري سيتي',
+    'coventrycity': 'كوفنتري سيتي',
+    'hull': 'هال سيتي',
+    'hullcity': 'هال سيتي',
     'brightonandhovealbion': 'برايتون',
     'westham': 'وست هام',
     'westhamunited': 'وست هام يونايتد',
@@ -496,54 +486,49 @@ class TvEventsTeamNames {
     'alain': 'العين',
   };
 
-  static const Map<String, String> _letters = {
-    'a': 'ا',
-    'b': 'ب',
-    'c': 'ك',
-    'd': 'د',
-    'e': 'ي',
-    'f': 'ف',
-    'g': 'ج',
-    'h': 'ه',
-    'i': 'ي',
-    'j': 'ج',
-    'k': 'ك',
-    'l': 'ل',
-    'm': 'م',
-    'n': 'ن',
-    'o': 'و',
-    'p': 'ب',
-    'q': 'ك',
-    'r': 'ر',
-    's': 'س',
-    't': 'ت',
-    'u': 'و',
-    'v': 'ڤ',
-    'w': 'و',
-    'x': 'كس',
-    'y': 'ي',
-    'z': 'ز',
+  /// Normalized aliases of the 20 official first-team clubs for 2026/27.
+  /// This is deliberately an allow-list: lower divisions, U21/U18 and Iraqi
+  /// teams cannot slip into the guide even if the source league label is wrong.
+  static const Set<String> _premierLeagueClubKeys = {
+    'bournemouth',
+    'afcbournemouth',
+    'arsenal',
+    'astonvilla',
+    'brentford',
+    'brighton',
+    'brightonandhovealbion',
+    'brightonhovealbion',
+    'chelsea',
+    'coventry',
+    'coventrycity',
+    'crystalpalace',
+    'everton',
+    'fulham',
+    'hull',
+    'hullcity',
+    'ipswich',
+    'ipswichtown',
+    'leeds',
+    'leedsunited',
+    'liverpool',
+    'mancity',
+    'manchestercity',
+    'manutd',
+    'manunited',
+    'manchesterunited',
+    'newcastle',
+    'newcastleunited',
+    'forest',
+    'nottmforest',
+    'nottinghamforest',
+    'sunderland',
+    'spurs',
+    'tottenham',
+    'tottenhamhotspur',
   };
 
-  static const Map<String, String> _pairs = {
-    'sh': 'ش',
-    'ch': 'تش',
-    'th': 'ث',
-    'ph': 'ف',
-    'kh': 'خ',
-    'gh': 'غ',
-    'zh': 'ژ',
-    'oo': 'و',
-    'ou': 'و',
-    'ow': 'او',
-    'ee': 'ي',
-    'ea': 'ي',
-    'ai': 'اي',
-    'ay': 'اي',
-    'ck': 'ك',
-    'qu': 'ك',
-    'ng': 'نغ',
-  };
+  static bool isPremierLeagueClub(String raw) =>
+      _premierLeagueClubKeys.contains(_latinKey(raw));
 
   static String arabicName(String raw) {
     final trimmed = raw.trim();
@@ -551,7 +536,7 @@ class TvEventsTeamNames {
     if (RegExp(r'[\u0600-\u06FF]').hasMatch(trimmed)) return trimmed;
     final key = _latinKey(trimmed);
     final known = _knownNames[key];
-    return known ?? _transliterate(trimmed);
+    return known ?? trimmed;
   }
 
   static List<String> searchTerms(String raw) => <String>[raw, arabicName(raw)];
@@ -562,6 +547,7 @@ class TvEventsTeamNames {
         .replaceAll('أ', 'ا')
         .replaceAll('إ', 'ا')
         .replaceAll('آ', 'ا')
+        .replaceAll('&', 'and')
         .replaceAll('ى', 'ي')
         .replaceAll('ة', 'ه')
         .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
@@ -598,6 +584,7 @@ class TvEventsTeamNames {
         .replaceAll('ü', 'u')
         .replaceAll('û', 'u')
         .replaceAll('ñ', 'n')
+        .replaceAll('&', ' and ')
         .replaceAll('ç', 'c');
     value = value.replaceAll(RegExp(r'\b(?:football club|fc|cf|afc)\b'), ' ');
     return value.replaceAll(RegExp(r'[^a-z0-9]'), '');
@@ -779,24 +766,69 @@ class TvEventsChannelMatcher {
     String raw, {
     required bool stripRegion,
   }) {
-    var value = raw.trim().toLowerCase();
-    if (stripRegion)
+    var value = raw.trim().toLowerCase().replaceAll('&', ' and ');
+
+    // Regional tags occur in both TVEvents labels and playlist channel names.
+    // Remove only known market/location tags, never the channel number.
+    const regionPattern =
+        r'(?:gbr|gb|uk|usa|us|mena|irq|iraq|ksa|sau|uae|are|egy|egypt|hkg|chn|ind|pak|aus|can|fra|deu|ger|ita|esp|prt|bra|nld|ned|global|intl|international|emea|united kingdom|united states|saudi arabia|hong kong|australia|france|germany|italy|spain|portugal|arabia|arab world)';
+    value = value.replaceFirst(
+      RegExp(
+        r'\s*[\(\[]\s*' + regionPattern + r'\s*[\)\]]\s*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    value = value.replaceFirst(
+      RegExp(
+        r'\s+(?:uk|usa|us|gbr|gb|mena|irq|iraq|ksa|uae|egypt|global|intl|international)$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    if (stripRegion) {
+      // TVEvents also uses ISO-like suffixes not covered by the named list.
       value = value.replaceFirst(RegExp(r'\s+\([a-z]{2,4}\)$'), '');
+    }
+
     value = value
         .replaceAll('á', 'a')
+        .replaceAll('à', 'a')
+        .replaceAll('ä', 'a')
+        .replaceAll('â', 'a')
         .replaceAll('é', 'e')
+        .replaceAll('è', 'e')
+        .replaceAll('ë', 'e')
+        .replaceAll('ê', 'e')
         .replaceAll('í', 'i')
+        .replaceAll('ì', 'i')
+        .replaceAll('ï', 'i')
+        .replaceAll('î', 'i')
         .replaceAll('ó', 'o')
+        .replaceAll('ò', 'o')
+        .replaceAll('ö', 'o')
+        .replaceAll('ô', 'o')
         .replaceAll('ú', 'u')
+        .replaceAll('ù', 'u')
+        .replaceAll('ü', 'u')
+        .replaceAll('û', 'u')
         .replaceAll('ñ', 'n')
-        .replaceAll('&', 'and')
         .replaceAll(
-          RegExp(r'\b(?:4k|8k|uhd|fhd|hd|sd|1080p|720p|50fps|60fps)\b'),
+          RegExp(
+            r'\(\s*(?:1920x1080|1280x720|3840x2160|1080p|720p|576p|480p)\s*\)',
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:2160p|1080p|720p|576p|480p|4k|8k|uhd|fhd|hd|sd|hevc|h265|h264|x265|mpeg4|mpeg2|50fps|60fps)\b',
+          ),
           ' ',
         )
         .replaceAll(RegExp(r'\b(?:channel|football club|fc|cf|afc)\b'), ' ')
         .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
         .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]'), '');
+
     final variants = <String>{if (value.isNotEmpty) value};
     if (value.contains('sports'))
       variants.add(value.replaceAll('sports', 'sport'));
@@ -807,6 +839,13 @@ class TvEventsChannelMatcher {
     if (value.startsWith('aliraqia')) {
       variants.add(value.replaceAll('aliraqiasports', 'aliraqiasport'));
       variants.add(value.replaceAll('aliraqiasport', 'iraqiasport'));
+    }
+    // Common exact abbreviation used by broadcaster labels for this same channel.
+    if (value.contains('premierleague')) {
+      variants.add(value.replaceAll('premierleague', 'pl'));
+    }
+    if (value.endsWith('pl') && value.length > 2) {
+      variants.add(value.replaceFirst(RegExp(r'pl$'), 'premierleague'));
     }
     if (value == 'bein' || value == 'beinsport' || value == 'beinsports') {
       variants.add('beinsports');
