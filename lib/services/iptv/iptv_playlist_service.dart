@@ -44,9 +44,6 @@ class IptvChannelEntry {
 class IptvPlaylistService {
   static const int maxPlaylistBytes = 12 * 1024 * 1024;
 
-  static const String freeCodecsSportsPageUrl =
-      'https://www.free-codecs.com/app/iptv-finder/playlist/?cat=sports';
-
   static const List<IptvPlaylistSource> sources = [
     IptvPlaylistSource(
       id: 'iptv_org_sports',

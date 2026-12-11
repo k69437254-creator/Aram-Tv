@@ -8,6 +8,8 @@ import 'app.dart';
 import 'core/platform/device_profile.dart';
 import 'data/local/app_database.dart';
 import 'services/firebase_runtime.dart';
+import 'services/iptv/iptv_auto_import_service.dart';
+import 'state/providers.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,14 +36,14 @@ void main() {
   runApp(const ProviderScope(child: _StartupGate()));
 }
 
-class _StartupGate extends StatefulWidget {
+class _StartupGate extends ConsumerStatefulWidget {
   const _StartupGate();
 
   @override
   State<_StartupGate> createState() => _StartupGateState();
 }
 
-class _StartupGateState extends State<_StartupGate> {
+class _StartupGateState extends ConsumerState<_StartupGate> {
   String _stage = 'تهيئة قاعدة البيانات المحلية';
   DeviceProfile? _deviceProfile;
   Object? _startupError;
@@ -59,6 +61,10 @@ class _StartupGateState extends State<_StartupGate> {
       // Cloud services are best-effort and deliberately do not gate the
       // local-first startup path (Hive, phones, and Android TV).
       unawaited(FirebaseRuntime.initialize());
+      unawaited(IptvAutoImportService.refreshIfDue(onImportCompleted: () {
+        if (!mounted) return;
+        ref.read(dataRevisionProvider.notifier).state++;
+      }));
 
       _stage = 'اكتشاف نوع الجهاز';
       final deviceProfile = await DeviceProfile.detect();

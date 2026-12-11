@@ -5,6 +5,7 @@ import 'core/platform/device_profile.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/constants.dart';
 import 'presentation/phone/phone_shell.dart';
+import 'presentation/phone/notification_permission_gate.dart';
 import 'presentation/tv/tv_shell.dart';
 import 'services/firebase_runtime.dart';
 
@@ -31,7 +32,9 @@ class AramTvApp extends StatelessWidget {
           // فرض اتجاه RTL للعربية بشكل صريح بغضّ النظر عن لغة النظام.
           return Directionality(textDirection: TextDirection.rtl, child: child!);
         },
-        home: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
+        home: NotificationPermissionGate(
+          child: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
+        ),
     );
 
     // Some TV firmwares send the center/OK key as Select rather than Enter.

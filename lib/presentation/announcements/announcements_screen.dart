@@ -16,8 +16,6 @@ class AnnouncementsScreen extends StatefulWidget {
 }
 
 class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
-  bool? _matchAlertsEnabled;
-  bool _savingMatchPreference = false;
   Timer? _expiryRefreshTimer;
 
   @override
@@ -28,43 +26,12 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       if (mounted) setState(() {});
     });
 
-    FirebaseRuntime.matchAlertsEnabled().then((enabled) {
-      if (mounted) setState(() => _matchAlertsEnabled = enabled);
-    });
   }
 
   @override
   void dispose() {
     _expiryRefreshTimer?.cancel();
     super.dispose();
-  }
-
-  Future<void> _setMatchAlerts(bool enabled) async {
-    setState(() {
-      _savingMatchPreference = true;
-      _matchAlertsEnabled = enabled;
-    });
-    try {
-      await FirebaseRuntime.setMatchAlertsEnabled(enabled);
-      if (mounted && !FirebaseRuntime.isAvailable) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('سيُفعّل الاشتراك عند توفر خدمات Google والإنترنت.'),
-          ),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _matchAlertsEnabled = !enabled);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تعذر تغيير الاشتراك الآن. حاول مرة أخرى لاحقًا.'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _savingMatchPreference = false);
-    }
   }
 
   @override
@@ -173,15 +140,17 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: AppColors.goldHairline.withOpacity(0.25)),
       ),
-      child: SwitchListTile.adaptive(
-        value: _matchAlertsEnabled ?? false,
-        onChanged: _savingMatchPreference ? null : _setMatchAlerts,
-        title: const Text('تنبيهات القنوات الناقلة للمباريات'),
-        subtitle: const Text(
-          'استقبال التنبيهات عند اشتراك الجهاز في خدمات الإشعارات.',
-        ),
-        secondary: const Icon(
+      child: const ListTile(
+        leading: Icon(
           Icons.sports_soccer_rounded,
+          color: AppColors.accentPrimary,
+        ),
+        title: Text('تنبيهات القنوات الناقلة للمباريات'),
+        subtitle: Text(
+          'مفعّلة تلقائيًا. يجب السماح بإشعارات التطبيق من إعدادات أندرويد لاستلام التنبيهات.',
+        ),
+        trailing: Icon(
+          Icons.check_circle_rounded,
           color: AppColors.accentPrimary,
         ),
       ),

@@ -4,7 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
-import 'package:hive/hive.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -29,23 +28,24 @@ class FirebaseRuntime {
 
   static const String publicTopic = 'aram_tv_all';
   static const String matchAlertsTopic = 'aram_tv_match_channels';
-  static const String _matchPreferenceKey = 'firebase_match_alerts_enabled';
 
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
   static final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
       GlobalKey<ScaffoldMessengerState>();
 
-  static bool _started = false;
+  static Future<void>? _initialization;
   static bool _available = false;
+  static bool _messagingAvailable = false;
+  static bool _messageListenersAttached = false;
 
   static bool get isAvailable => _available;
+  static bool get isMessagingAvailable => _messagingAvailable;
 
-  /// Best-effort cloud initialization. Caller must not await this before
-  /// rendering the local-first application.
-  static Future<void> initialize() async {
-    if (_started) return;
-    _started = true;
+  /// Cloud setup is shared so the launch gate can await an in-progress init.
+  static Future<void> initialize() => _initialization ??= _initialize();
+
+  static Future<void> _initialize() async {
     try {
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp().timeout(const Duration(seconds: 8));
@@ -61,38 +61,129 @@ class FirebaseRuntime {
     }
   }
 
-  static Future<void> _configureMessaging() async {
-    final messaging = FirebaseMessaging.instance;
+  static bool _isNotificationAuthorized(NotificationSettings settings) {
+    return settings.authorizationStatus == AuthorizationStatus.authorized ||
+        settings.authorizationStatus == AuthorizationStatus.provisional;
+  }
+
+  /// Checks permission without opening the system dialog.
+  static Future<bool> notificationsAllowed() async {
+    await initialize();
+    if (!_available) return false;
     try {
-      final settings = await messaging
-          .requestPermission(alert: true, badge: true, sound: true)
+      final settings = await FirebaseMessaging.instance
+          .getNotificationSettings()
           .timeout(const Duration(seconds: 8));
-      final allowed = settings.authorizationStatus == AuthorizationStatus.authorized ||
-          settings.authorizationStatus == AuthorizationStatus.provisional;
-      if (!allowed) {
+      _messagingAvailable = true;
+      final allowed = _isNotificationAuthorized(settings);
+      if (allowed) {
+        try {
+          await _subscribeTopicsAndListen(FirebaseMessaging.instance);
+        } catch (error) {
+          debugPrint('ARAM_TV_TOPIC_SUBSCRIPTION_FAILED: $error');
+        }
+      }
+      return allowed;
+    } catch (error) {
+      _messagingAvailable = false;
+      debugPrint('ARAM_TV_NOTIFICATION_STATUS_FAILED: $error');
+      return false;
+    }
+  }
+
+  /// Called from the visible phone gate, not the startup splash.
+  static Future<bool> requestNotificationsPermission() async {
+    await initialize();
+    if (!_available) return false;
+    try {
+      final messaging = FirebaseMessaging.instance;
+      var settings = await messaging
+          .getNotificationSettings()
+          .timeout(const Duration(seconds: 8));
+      _messagingAvailable = true;
+      if (!_isNotificationAuthorized(settings)) {
+        settings = await messaging
+            .requestPermission(alert: true, badge: true, sound: true)
+            .timeout(const Duration(seconds: 8));
+      }
+      if (!_isNotificationAuthorized(settings)) {
         debugPrint('ARAM_TV_NOTIFICATIONS_NOT_AUTHORIZED');
-        return;
+        return false;
       }
-
-      await messaging.subscribeToTopic(publicTopic).timeout(
-            const Duration(seconds: 8),
-          );
-      if (await matchAlertsEnabled()) {
-        await messaging.subscribeToTopic(matchAlertsTopic).timeout(
-              const Duration(seconds: 8),
-            );
+      try {
+        await _subscribeTopicsAndListen(messaging);
+      } catch (error) {
+        debugPrint('ARAM_TV_TOPIC_SUBSCRIPTION_FAILED: $error');
       }
+      return true;
+    } catch (error) {
+      _messagingAvailable = false;
+      debugPrint('ARAM_TV_NOTIFICATION_REQUEST_FAILED: $error');
+      return false;
+    }
+  }
 
+  static Future<void> _configureMessaging() async {
+    try {
+      final settings = await FirebaseMessaging.instance
+          .getNotificationSettings()
+          .timeout(const Duration(seconds: 8));
+      _messagingAvailable = true;
+      if (_isNotificationAuthorized(settings)) {
+        await _subscribeTopicsAndListen(FirebaseMessaging.instance);
+      }
+    } catch (error) {
+      _messagingAvailable = false;
+      debugPrint('ARAM_TV_FCM_UNAVAILABLE: $error');
+    }
+  }
+
+  static Future<void> _subscribeTopicsAndListen(
+    FirebaseMessaging messaging,
+  ) async {
+    if (!_messageListenersAttached) {
+      _messageListenersAttached = true;
       FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
       FirebaseMessaging.onMessageOpenedApp.listen(_openMessageDestination);
+      unawaited(_handleInitialMessage(messaging));
+    }
+    // Topic updates run in the background and must never delay local browsing.
+    unawaited(_subscribeTopicSafely(messaging, publicTopic));
+    unawaited(_subscribeTopicSafely(messaging, matchAlertsTopic));
+  }
+
+  static Future<void> _subscribeTopicSafely(
+    FirebaseMessaging messaging,
+    String topic,
+  ) async {
+    try {
+      await messaging.subscribeToTopic(topic).timeout(
+            const Duration(seconds: 8),
+          );
+    } catch (error) {
+      debugPrint('ARAM_TV_TOPIC_SUBSCRIPTION_FAILED ($topic): $error');
+    }
+  }
+
+  static Future<void> _handleInitialMessage(FirebaseMessaging messaging) async {
+    try {
       final initialMessage = await messaging.getInitialMessage();
       if (initialMessage != null) {
         unawaited(_openMessageDestination(initialMessage));
       }
     } catch (error) {
-      // Devices without working Google Play Services can still use Hive and
-      // browse locally stored content.
-      debugPrint('ARAM_TV_FCM_UNAVAILABLE: $error');
+      debugPrint('ARAM_TV_INITIAL_MESSAGE_FAILED: $error');
+    }
+  }
+
+  /// Retained for API compatibility; match alerts are not user-toggleable.
+  static Future<bool> matchAlertsEnabled() async => true;
+
+  /// Retained for API compatibility; passing false cannot disable alerts.
+  static Future<void> setMatchAlertsEnabled(bool enabled) async {
+    if (!enabled) debugPrint('ARAM_TV_MATCH_ALERTS_ARE_MANDATORY');
+    if (await notificationsAllowed()) {
+      await FirebaseMessaging.instance.subscribeToTopic(matchAlertsTopic);
     }
   }
 
@@ -132,35 +223,6 @@ class FirebaseRuntime {
     navigatorKey.currentState?.push<void>(
       MaterialPageRoute<void>(builder: (_) => const AnnouncementsScreen()),
     );
-  }
-
-  static Future<bool> matchAlertsEnabled() async {
-    try {
-      return Hive.box<dynamic>('app_settings').get(_matchPreferenceKey,
-              defaultValue: false) ==
-          true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<void> setMatchAlertsEnabled(bool enabled) async {
-    final settingsBox = Hive.box<dynamic>('app_settings');
-    if (!_available) {
-      await settingsBox.put(_matchPreferenceKey, enabled);
-      return;
-    }
-    try {
-      if (enabled) {
-        await FirebaseMessaging.instance.subscribeToTopic(matchAlertsTopic);
-      } else {
-        await FirebaseMessaging.instance.unsubscribeFromTopic(matchAlertsTopic);
-      }
-      await settingsBox.put(_matchPreferenceKey, enabled);
-    } catch (error) {
-      debugPrint('ARAM_TV_MATCH_ALERTS_SUBSCRIPTION_FAILED: $error');
-      rethrow;
-    }
   }
 
   static Future<void> _checkForUpdateAfterFirstFrame() async {

@@ -81,16 +81,11 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final satellites = ref.watch(enabledSatellitesProvider);
-    final selectedSat = ref.watch(selectedSatelliteFilterProvider);
     final storedChannels = ref.watch(allChannelsProvider);
     final allChannels = storedChannels
         .where((channel) => channel.transponderId != 'tp_aram_servers')
         .toList();
-    final availableChannels = ref
-        .watch(filteredChannelsProvider)
-        .where((channel) => channel.transponderId != 'tp_aram_servers')
-        .toList();
+    final availableChannels = allChannels;
     final internetCount = allChannels
         .where((channel) => channel.transponderId == 'tp_iptv_internet')
         .length;
@@ -192,60 +187,11 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                   vertical: 6,
                 ),
                 children: [
-                  SatelliteTile(
-                    satellite: Satellite(
-                      id: '_all',
-                      name: 'الكل',
-                      orbitalPosition: 0,
-                    ),
-                    selected: selectedSat == null,
-                    onTap: () {
-                      ref.read(selectedSatelliteFilterProvider.notifier).state =
-                          null;
-                      setState(() {
-                        _internetOnly = false;
-                        _favoritesOnly = false;
-                      });
-                    },
-                  ),
-                  for (final s in satellites)
-                    SatelliteTile(
-                      satellite: s,
-                      selected: selectedSat == s.id,
-                      onTap: () {
-                        ref
-                                .read(selectedSatelliteFilterProvider.notifier)
-                                .state =
-                            s.id;
-                        setState(() {
-                          _internetOnly = false;
-                          _favoritesOnly = false;
-                        });
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
                   ChoiceChip(
                     label: Text('كل القنوات (${allChannels.length})'),
-                    selected:
-                        selectedSat == null &&
-                        !_internetOnly &&
-                        !_favoritesOnly,
+                    selected: !_internetOnly && !_favoritesOnly,
                     onSelected: (selected) {
                       if (selected) {
-                        ref
-                                .read(selectedSatelliteFilterProvider.notifier)
-                                .state =
-                            null;
                         setState(() {
                           _internetOnly = false;
                           _favoritesOnly = false;
@@ -253,33 +199,41 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                       }
                     },
                   ),
-                  ChoiceChip(
-                    label: Text('قنوات الإنترنت ($internetCount)'),
-                    selected: _internetOnly && !_favoritesOnly,
-                    onSelected: (selected) {
-                      if (selected) {
-                        ref
-                                .read(selectedSatelliteFilterProvider.notifier)
-                                .state =
-                            null;
-                        setState(() {
-                          _internetOnly = true;
-                          _favoritesOnly = false;
-                        });
-                      }
-                    },
-                  ),
+                  const SizedBox(width: 8),
                   ChoiceChip(
                     label: Text('المفضلة (${favoriteChannels.length})'),
                     selected: _favoritesOnly,
                     onSelected: (selected) {
-                      setState(() {
-                        _favoritesOnly = selected;
-                        if (selected) _internetOnly = false;
-                      });
+                      if (selected) {
+                        setState(() {
+                          _internetOnly = false;
+                          _favoritesOnly = true;
+                        });
+                      }
                     },
                   ),
                 ],
+              ),
+            ),
+          ),          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ChoiceChip(
+                  label: Text('قنوات الإنترنت ($internetCount)'),
+                  selected: _internetOnly && !_favoritesOnly,
+                  onSelected: (selected) {
+                    if (selected) {
+                      setState(() {
+                        _internetOnly = true;
+                        _favoritesOnly = false;
+                      });
+                    } else {
+                      setState(() => _internetOnly = false);
+                    }
+                  },
+                ),
               ),
             ),
           ),
