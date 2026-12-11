@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -16,13 +18,25 @@ class AnnouncementsScreen extends StatefulWidget {
 class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   bool? _matchAlertsEnabled;
   bool _savingMatchPreference = false;
+  Timer? _expiryRefreshTimer;
 
   @override
   void initState() {
     super.initState();
+
+    _expiryRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+
     FirebaseRuntime.matchAlertsEnabled().then((enabled) {
       if (mounted) setState(() => _matchAlertsEnabled = enabled);
     });
+  }
+
+  @override
+  void dispose() {
+    _expiryRefreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _setMatchAlerts(bool enabled) async {
@@ -34,14 +48,18 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       await FirebaseRuntime.setMatchAlertsEnabled(enabled);
       if (mounted && !FirebaseRuntime.isAvailable) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('سيُفعّل الاشتراك عند توفر خدمات Google والإنترنت.')),
+          const SnackBar(
+            content: Text('سيُفعّل الاشتراك عند توفر خدمات Google والإنترنت.'),
+          ),
         );
       }
     } catch (_) {
       if (mounted) {
         setState(() => _matchAlertsEnabled = !enabled);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر تغيير الاشتراك الآن. حاول مرة أخرى لاحقًا.')),
+          const SnackBar(
+            content: Text('تعذر تغيير الاشتراك الآن. حاول مرة أخرى لاحقًا.'),
+          ),
         );
       }
     } finally {
@@ -71,9 +89,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: FirebaseRuntime.isAvailable
                   ? FirebaseFirestore.instance
-                      .collection('announcements')
-                      .where('isPublished', isEqualTo: true)
-                      .snapshots()
+                        .collection('announcements')
+                        .where('isPublished', isEqualTo: true)
+                        .snapshots()
                   : null,
               builder: (context, snapshot) {
                 if (!FirebaseRuntime.isAvailable) {
@@ -85,7 +103,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
                 if (snapshot.hasError) {
                   return const _InfoPanel(
                     icon: Icons.wifi_off_rounded,
-                    message: 'تعذر تحميل الإعلانات. تحقق من الاتصال وحاول مرة أخرى.',
+                    message:
+                        'تعذر تحميل الإعلانات. تحقق من الاتصال وحاول مرة أخرى.',
                   );
                 }
                 if (snapshot.connectionState == ConnectionState.waiting &&
@@ -97,15 +116,36 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
                 }
                 final documents = snapshot.data?.docs.toList() ?? [];
                 documents.removeWhere((doc) {
-                  final platform = doc.data()['targetPlatform']?.toString().toLowerCase();
-                  return platform != null &&
+                  final data = doc.data();
+                  final platform = data['targetPlatform']
+                      ?.toString()
+                      .toLowerCase();
+
+                  final wrongPlatform =
+                      platform != null &&
                       platform.isNotEmpty &&
                       platform != 'all' &&
                       platform != 'any' &&
                       platform != 'android';
+
+                  if (wrongPlatform) return true;
+
+                  final value = data['expiresAt'];
+                  DateTime? expiry;
+
+                  if (value is Timestamp) {
+                    expiry = value.toDate();
+                  } else if (value is DateTime) {
+                    expiry = value;
+                  } else if (value is String) {
+                    expiry = DateTime.tryParse(value);
+                  }
+
+                  return expiry != null && !expiry.isAfter(DateTime.now());
                 });
-                documents.sort((a, b) => _dateFor(b.data())
-                    .compareTo(_dateFor(a.data())));
+                documents.sort(
+                  (a, b) => _dateFor(b.data()).compareTo(_dateFor(a.data())),
+                );
                 if (documents.isEmpty) {
                   return const _InfoPanel(
                     icon: Icons.campaign_outlined,
@@ -137,9 +177,13 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         value: _matchAlertsEnabled ?? false,
         onChanged: _savingMatchPreference ? null : _setMatchAlerts,
         title: const Text('تنبيهات القنوات الناقلة للمباريات'),
-        subtitle: const Text('استقبال التنبيهات عند اشتراك الجهاز في خدمات الإشعارات.'),
-        secondary: const Icon(Icons.sports_soccer_rounded,
-            color: AppColors.accentPrimary),
+        subtitle: const Text(
+          'استقبال التنبيهات عند اشتراك الجهاز في خدمات الإشعارات.',
+        ),
+        secondary: const Icon(
+          Icons.sports_soccer_rounded,
+          color: AppColors.accentPrimary,
+        ),
       ),
     );
   }
@@ -187,8 +231,13 @@ class _AnnouncementCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Text(formattedDate,
-                    style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                Text(
+                  formattedDate,
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -202,8 +251,10 @@ class _AnnouncementCard extends StatelessWidget {
             ),
             if (body != null && body.isNotEmpty) ...[
               const SizedBox(height: 7),
-              Text(body,
-                  style: const TextStyle(color: AppColors.textMuted, height: 1.5)),
+              Text(
+                body,
+                style: const TextStyle(color: AppColors.textMuted, height: 1.5),
+              ),
             ],
             if (uri != null &&
                 (uri.scheme == 'https' || uri.scheme == 'http') &&
@@ -212,10 +263,8 @@ class _AnnouncementCard extends StatelessWidget {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
-                  onPressed: () => launchUrl(
-                    uri,
-                    mode: LaunchMode.externalApplication,
-                  ),
+                  onPressed: () =>
+                      launchUrl(uri, mode: LaunchMode.externalApplication),
                   icon: const Icon(Icons.open_in_new_rounded, size: 17),
                   label: const Text('فتح الرابط'),
                 ),
@@ -287,8 +336,10 @@ class _InfoPanel extends StatelessWidget {
             Icon(icon, color: AppColors.accentPrimary),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(message,
-                  style: const TextStyle(color: AppColors.textMuted, height: 1.5)),
+              child: Text(
+                message,
+                style: const TextStyle(color: AppColors.textMuted, height: 1.5),
+              ),
             ),
           ],
         ),
@@ -303,6 +354,7 @@ DateTime _dateFor(Map<String, dynamic> data) {
   final value = published ?? created;
   if (value is Timestamp) return value.toDate();
   if (value is DateTime) return value;
-  if (value is String) return DateTime.tryParse(value) ?? DateTime.fromMillisecondsSinceEpoch(0);
+  if (value is String)
+    return DateTime.tryParse(value) ?? DateTime.fromMillisecondsSinceEpoch(0);
   return DateTime.fromMillisecondsSinceEpoch(0);
 }
