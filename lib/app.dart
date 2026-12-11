@@ -8,6 +8,7 @@ import 'presentation/phone/phone_shell.dart';
 import 'presentation/phone/notification_permission_gate.dart';
 import 'presentation/tv/tv_shell.dart';
 import 'services/firebase_runtime.dart';
+import 'presentation/licensing/license_gate.dart';
 
 class AramTvApp extends StatelessWidget {
   const AramTvApp({super.key, required this.deviceProfile});
@@ -32,8 +33,10 @@ class AramTvApp extends StatelessWidget {
           // فرض اتجاه RTL للعربية بشكل صريح بغضّ النظر عن لغة النظام.
           return Directionality(textDirection: TextDirection.rtl, child: child!);
         },
-        home: NotificationPermissionGate(
-          child: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
+        home: LicenseGate(
+          child: NotificationPermissionGate(
+            child: deviceProfile.isTv ? const TvShell() : const PhoneShell(),
+          ),
         ),
     );
 

@@ -3,6 +3,7 @@ package com.aramtv.app
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,6 +18,9 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getDeviceId" -> result.success(
+                        Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+                    )
                     "isAndroidTv" -> result.success(isRunningOnTv())
                     else -> result.notImplemented()
                 }
