@@ -10,6 +10,7 @@ import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
 import '../player/phone_player_screen.dart';
+import '../../matches/match_guide_screen.dart';
 import 'iptv_import_screen.dart';
 
 class PhoneHomeScreen extends ConsumerStatefulWidget {
@@ -33,6 +34,17 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
       _internetOnly = false;
       _favoritesOnly = false;
     });
+  }
+
+  Future<void> _openMatchGuide() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const MatchGuideScreen(),
+      ),
+    );
+    if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   Future<void> _openChannelSearch(List<Channel> channels) async {
@@ -168,6 +180,14 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                     onPressed: () => unawaited(_openChannelSearch(allChannels)),
                     icon: const Icon(
                       Icons.search_rounded,
+                      color: AppColors.accentPrimary,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'دليل المباريات والقنوات',
+                    onPressed: () => unawaited(_openMatchGuide()),
+                    icon: const Icon(
+                      Icons.sports_soccer_rounded,
                       color: AppColors.accentPrimary,
                     ),
                   ),
