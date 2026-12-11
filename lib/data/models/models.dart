@@ -72,6 +72,8 @@ class Satellite extends HiveObject {
 
   final String id;
   String name;
+  String get displayName => id == 'sat_iptv_internet' ? 'قائمة إضافية' : name;
+
   /// الموقع المداري كدرجة موقّعة: شرق موجب، غرب سالب (مثال: 7.0W = -7.0).
   double orbitalPosition;
   bool isEnabled;
@@ -79,7 +81,7 @@ class Satellite extends HiveObject {
 
   String get orbitalLabel {
     // عنصر افتراضي لتجميع البث عبر الإنترنت، وليس قمراً صناعياً حقيقياً.
-    if (id == 'sat_iptv_internet') return 'عبر الإنترنت';
+    if (id == 'sat_iptv_internet') return '—';
     final dir = orbitalPosition >= 0 ? 'E' : 'W';
     return '${orbitalPosition.abs().toStringAsFixed(1)}°$dir';
   }
@@ -107,9 +109,11 @@ class Transponder extends HiveObject {
   BroadcastStandard standard;
   String? label;
 
-  String get displayCode => id == 'tp_iptv_internet'
-      ? 'IPTV / الإنترنت'
-      : '$frequencyMhz ${polarization.shortCode} / $symbolRateKs';
+  String get displayCode {
+    if (id == 'tp_iptv_internet') return 'قائمة إضافية';
+    if (id.startsWith('tp_sport_')) return 'قائمة رياضية';
+    return '$frequencyMhz ${polarization.shortCode} / $symbolRateKs';
+  }
 }
 
 /// قناة بث — مفتوحة (FTA) فقط. لا توجد حقول لمفاتيح فك تشفير أو وصول غير
@@ -133,6 +137,7 @@ class Channel extends HiveObject {
   String name;
   String transponderId;
   ChannelCategory category;
+
   /// رابط البث المباشر — يجب أن يكون رابطاً مشروعاً تملك حق استخدامه
   /// (قناة مفتوحة فعلياً أو مصدر اختباري). التطبيق لا يحتوي على أي آلية
   /// لفك تشفير قنوات مدفوعة.
@@ -140,6 +145,7 @@ class Channel extends HiveObject {
   String? logoUrl;
   String? epgChannelId;
   bool isFavorite;
+
   /// رمز قفل أبوي اختياري (4 أرقام) — غير متعلق بتشفير البث، بل بتقييد
   /// الوصول داخل التطبيق فقط (رقابة أبوية).
   String? parentalPin;

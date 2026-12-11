@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/models.dart';
@@ -93,7 +91,7 @@ class _SatellitesTab extends ConsumerWidget {
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
               title: Text(
-                s.name,
+                s.displayName,
                 style: const TextStyle(color: AppColors.textPrimary),
               ),
               subtitle: Text(
@@ -149,7 +147,7 @@ class _SatellitesTab extends ConsumerWidget {
     WidgetRef ref, {
     Satellite? satellite,
   }) {
-    final nameCtrl = TextEditingController(text: satellite?.name ?? '');
+    final nameCtrl = TextEditingController(text: satellite?.displayName ?? '');
     final posCtrl = TextEditingController(
       text: satellite?.orbitalPosition.toString() ?? '',
     );
@@ -256,7 +254,7 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                 for (final s in satellites)
                   DropdownMenuItem(
                     value: s.id,
-                    child: Text('${s.name} (${s.orbitalLabel})'),
+                    child: Text('${s.displayName} (${s.orbitalLabel})'),
                   ),
               ],
               onChanged: (v) => setState(() => _selectedSatId = v),
@@ -277,7 +275,10 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                       style: AppTypography.tabularNumbers(size: 14),
                     ),
                     subtitle: Text(
-                      '${t.label ?? ''}  •  FEC ${t.fec}  •  ${t.standard.name.toUpperCase()}',
+                      (t.id == 'tp_iptv_internet' ||
+                              t.id.startsWith('tp_sport_'))
+                          ? 'إعدادات القنوات'
+                          : 'FEC ${t.fec}  •  ${t.standard.name.toUpperCase()}',
                       style: const TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 11,
@@ -347,8 +348,13 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
     final srCtrl = TextEditingController(
       text: transponder?.symbolRateKs.toString() ?? '27500',
     );
-    final fecCtrl = TextEditingController(text: transponder?.fec ?? '3/4');
-    final labelCtrl = TextEditingController(text: transponder?.label ?? '');
+    final fecCtrl = TextEditingController(
+      text: transponder?.id == 'tp_iptv_internet'
+          ? 'Auto'
+          : (transponder?.fec ?? '3/4'),
+    );
+    // Do not preload labels that may identify internal playlist providers.
+    final labelCtrl = TextEditingController();
     var pol = transponder?.polarization ?? Polarization.horizontal;
     var std = transponder?.standard ?? BroadcastStandard.dvbS2;
 
@@ -441,7 +447,7 @@ class _TranspondersTabState extends ConsumerState<_TranspondersTab> {
                       fec: fecCtrl.text.trim(),
                       standard: std,
                       label: labelCtrl.text.trim().isEmpty
-                          ? null
+                          ? transponder?.label
                           : labelCtrl.text.trim(),
                     );
                 ref.read(dataRevisionProvider.notifier).state++;
@@ -553,8 +559,9 @@ class _ChannelsTab extends ConsumerWidget {
     Channel? channel,
   }) {
     final nameCtrl = TextEditingController(text: channel?.name ?? '');
-    final urlCtrl = TextEditingController(text: channel?.streamUrl ?? '');
-    final logoCtrl = TextEditingController(text: channel?.logoUrl ?? '');
+    // Existing values are never loaded into visible or selectable widgets.
+    final urlCtrl = TextEditingController();
+    final logoCtrl = TextEditingController();
     final pinCtrl = TextEditingController(text: channel?.parentalPin ?? '');
     var category = channel?.category ?? ChannelCategory.general;
 
@@ -616,14 +623,24 @@ class _ChannelsTab extends ConsumerWidget {
                 ),
                 TextField(
                   controller: urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'رابط البث (HLS/M3U8)',
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: 'تحديث إعداد التشغيل (اختياري)',
+                    helperText: channel == null
+                        ? 'أدخل الإعداد المطلوب'
+                        : 'اتركه فارغاً للاحتفاظ بالإعداد الحالي',
                   ),
                 ),
                 TextField(
                   controller: logoCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'رابط الشعار (اختياري)',
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: 'تحديث إعداد الشعار (اختياري)',
+                    helperText: 'اتركه فارغاً للاحتفاظ بالإعداد الحالي',
                   ),
                 ),
                 TextField(
@@ -643,15 +660,27 @@ class _ChannelsTab extends ConsumerWidget {
             ),
             FilledButton(
               onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || urlCtrl.text.trim().isEmpty)
+                final enteredSource = urlCtrl.text.trim();
+                final sourceUrl = enteredSource.isEmpty
+                    ? channel?.streamUrl
+                    : enteredSource;
+                if (nameCtrl.text.trim().isEmpty ||
+                    sourceUrl == null ||
+                    sourceUrl.isEmpty) {
                   return;
-                final uri = Uri.tryParse(urlCtrl.text.trim());
-                if (uri == null || !uri.hasScheme) {
+                }
+                final uri = Uri.tryParse(sourceUrl);
+                if (uri == null ||
+                    !(uri.isScheme('http') || uri.isScheme('https'))) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('رابط البث غير صالح')),
+                    const SnackBar(content: Text('تعذّر حفظ إعداد التشغيل.')),
                   );
                   return;
                 }
+                final enteredLogo = logoCtrl.text.trim();
+                final logoUrl = enteredLogo.isEmpty
+                    ? channel?.logoUrl
+                    : enteredLogo;
                 await ref
                     .read(channelRepoProvider)
                     .upsert(
@@ -659,10 +688,8 @@ class _ChannelsTab extends ConsumerWidget {
                       name: nameCtrl.text.trim(),
                       transponderId: selectedTpId,
                       category: category,
-                      streamUrl: urlCtrl.text.trim(),
-                      logoUrl: logoCtrl.text.trim().isEmpty
-                          ? null
-                          : logoCtrl.text.trim(),
+                      streamUrl: sourceUrl,
+                      logoUrl: logoUrl,
                       parentalPin: pinCtrl.text.trim().isEmpty
                           ? null
                           : pinCtrl.text.trim(),
@@ -704,21 +731,20 @@ class _ImportExportTabState extends ConsumerState<_ImportExportTab> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'تصدير مكتبتك الحالية (أقمار + ترددات + قنوات) كملف JSON',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  'حماية إعدادات التشغيل',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  icon: const Icon(Icons.ios_share),
-                  label: const Text('تصدير ومشاركة'),
-                  onPressed: () async {
-                    final dir = await getTemporaryDirectory();
-                    final path = '${dir.path}/aramtv_export.json';
-                    final file = await ref
-                        .read(importExportProvider)
-                        .exportToFile(path);
-                    await Share.shareXFiles([XFile(file.path)]);
-                  },
+                const SizedBox(height: 8),
+                const Text(
+                  'تم إيقاف تصدير إعدادات التشغيل ومشاركتها من واجهة التطبيق لحماية بيانات المصادر.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
                 ),
               ],
             ),
@@ -751,7 +777,7 @@ class _ImportExportTabState extends ConsumerState<_ImportExportTab> {
                     setState(() {
                       _resultMessage =
                           'تم استيراد ${result.importedChannels} قناة'
-                          '${result.hasErrors ? '\nتحذيرات: ${result.errors.join('، ')}' : ''}';
+                          '${result.hasErrors ? '\nتم تجاوز بعض العناصر غير الصالحة.' : ''}';
                     });
                   },
                 ),

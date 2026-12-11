@@ -38,7 +38,10 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
     final selected = await showSearch<Channel?>(
       context: context,
       useRootNavigator: true,
-      delegate: _ChannelSearchDelegate(channels: channels),
+      delegate: _ChannelSearchDelegate(
+        channels: channels,
+        onFavoriteToggle: _toggleFavorite,
+      ),
     );
     FocusManager.instance.primaryFocus?.unfocus();
     if (!mounted || selected == null) return;
@@ -60,22 +63,24 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
-  Future<void> _toggleFavorite(Channel channel) async {
+  Future<bool?> _toggleFavorite(Channel channel) async {
     final stored = ref.read(channelRepoProvider).getById(channel.id);
-    if (stored == null) return;
+    if (stored == null) return null;
 
     final wasFavorite = stored.isFavorite;
     try {
       stored.isFavorite = !wasFavorite;
       await stored.save();
-      if (!mounted) return;
+      if (!mounted) return null;
       ref.read(dataRevisionProvider.notifier).state++;
+      return stored.isFavorite;
     } catch (_) {
       stored.isFavorite = wasFavorite;
-      if (!mounted) return;
+      if (!mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تعذر تحديث المفضلة. حاول مرة أخرى.')),
       );
+      return null;
     }
   }
 
@@ -165,7 +170,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'استيراد قنوات الإنترنت',
+                    tooltip: 'تحديث مكتبة القنوات',
                     onPressed: _openIptvImport,
                     icon: const Icon(
                       Icons.cloud_download_rounded,
@@ -215,13 +220,14 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                 ],
               ),
             ),
-          ),          SliverToBoxAdapter(
+          ),
+          SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: ChoiceChip(
-                  label: Text('قنوات الإنترنت ($internetCount)'),
+                  label: Text('قنوات إضافية ($internetCount)'),
                   selected: _internetOnly && !_favoritesOnly,
                   onSelected: (selected) {
                     if (selected) {
@@ -279,7 +285,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                       _favoritesOnly
                           ? 'لم تضف أي قناة إلى المفضلة بعد.'
                           : (_internetOnly
-                                ? 'لا توجد قنوات إنترنت ضمن هذا الفلتر. افتح صفحة الاستيراد لتحديث القائمة.'
+                                ? 'لا توجد قنوات إضافية ضمن هذا الفلتر. حدّث مكتبة القنوات للمحاولة مجدداً.'
                                 : 'لا توجد قنوات ضمن الفلتر الحالي.'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: AppColors.textSecondary),
@@ -288,7 +294,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                     OutlinedButton.icon(
                       onPressed: _openIptvImport,
                       icon: const Icon(Icons.cloud_download_rounded),
-                      label: const Text('جلب / تحديث قنوات الإنترنت'),
+                      label: const Text('تحديث مكتبة القنوات'),
                     ),
                   ],
                 ),
@@ -298,7 +304,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
             SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
                 final channel = channels[index];
-                final isInternet = channel.transponderId == 'tp_iptv_internet';
                 final logoUrl = channel.logoUrl?.trim();
                 final fallbackLogo = Container(
                   color: AppColors.backgroundPanel,
@@ -363,9 +368,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                         ),
                       ),
                       subtitle: Text(
-                        isInternet
-                            ? 'بث عبر الإنترنت · ${channel.category.labelAr}'
-                            : channel.category.labelAr,
+                        channel.category.labelAr,
                         style: const TextStyle(
                           color: AppColors.textSecondary,
                           fontSize: 12,
@@ -436,9 +439,14 @@ class _CastButton extends StatelessWidget {
 
 /// شاشة بحث مستقلة؛ تتجنب إدراج TextField مع autofocus داخل Sliver متغير.
 class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
-  _ChannelSearchDelegate({required this.channels});
+  _ChannelSearchDelegate({
+    required this.channels,
+    required this.onFavoriteToggle,
+  });
 
   final List<Channel> channels;
+  final Future<bool?> Function(Channel channel) onFavoriteToggle;
+  final Map<String, bool> _favoriteOverrides = {};
 
   @override
   String get searchFieldLabel => 'ابحث عن قناة رياضية…';
@@ -499,7 +507,7 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
           const Divider(height: 1, color: Colors.white12),
       itemBuilder: (context, index) {
         final channel = matches[index];
-        final isInternet = channel.transponderId == 'tp_iptv_internet';
+        final isFavorite = _favoriteOverrides[channel.id] ?? channel.isFavorite;
         return ListTile(
           leading: const Icon(
             Icons.live_tv_rounded,
@@ -512,10 +520,24 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
             style: const TextStyle(color: AppColors.textPrimary),
           ),
           subtitle: Text(
-            isInternet
-                ? 'بث عبر الإنترنت · ${channel.category.labelAr}'
-                : channel.category.labelAr,
+            channel.category.labelAr,
             style: const TextStyle(color: AppColors.textSecondary),
+          ),
+          trailing: IconButton(
+            tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة',
+            onPressed: () async {
+              final updated = await onFavoriteToggle(channel);
+              if (updated == null) return;
+              _favoriteOverrides[channel.id] = updated;
+              showResults(context);
+            },
+            icon: Icon(
+              isFavorite
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              color: isFavorite ? AppColors.accentGold : AppColors.textMuted,
+              size: 20,
+            ),
           ),
           onTap: () => close(context, channel),
         );

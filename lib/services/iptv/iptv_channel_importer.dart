@@ -19,7 +19,7 @@ class IptvChannelLibraryImporter {
   Future<IptvImportSummary> saveEntries(List<IptvChannelEntry> entries) async {
     final satellite = await _satelliteRepo.upsert(
       id: 'sat_iptv_internet',
-      name: 'قنوات الإنترنت (IPTV)',
+      name: 'قنوات إضافية',
       orbitalPosition: 0,
       isEnabled: true,
     );
@@ -29,9 +29,9 @@ class IptvChannelLibraryImporter {
       frequencyMhz: 0,
       polarization: Polarization.horizontal,
       symbolRateKs: 0,
-      fec: 'IPTV',
+      fec: 'Auto',
       standard: BroadcastStandard.dvbS2,
-      label: 'بث عبر الإنترنت — ليس تردداً فضائياً',
+      label: 'قائمة إضافية',
     );
 
     final existingInternetByUrl = <String, Channel>{};
@@ -46,13 +46,15 @@ class IptvChannelLibraryImporter {
     for (final entry in entries) {
       final key = _urlKey(entry.streamUrl);
       final existing = existingInternetByUrl[key];
-      var id = existing?.id ?? IptvPlaylistService.stableChannelId(entry.streamUrl);
+      var id =
+          existing?.id ?? IptvPlaylistService.stableChannelId(entry.streamUrl);
 
       if (existing == null) {
         var conflict = _channelRepo.getById(id);
         var suffix = 2;
         while (conflict != null) {
-          id = '${IptvPlaylistService.stableChannelId(entry.streamUrl)}_$suffix';
+          id =
+              '${IptvPlaylistService.stableChannelId(entry.streamUrl)}_$suffix';
           conflict = _channelRepo.getById(id);
           suffix++;
         }

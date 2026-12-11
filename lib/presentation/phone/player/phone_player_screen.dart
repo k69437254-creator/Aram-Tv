@@ -42,7 +42,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
   final List<FoxFmTrack> _foxFmTracks = FoxFmService.tracks;
   String? _selectedFoxFmTrackId = FoxFmService.tracks.first.id;
   String _selectedCommentarySource =
-      AnisFmService.bundledTracks.length == AnisFmService.trackCount ? 'anis' : 'fox';
+      AnisFmService.bundledTracks.length == AnisFmService.trackCount
+      ? 'anis'
+      : 'fox';
   bool _commentaryEnabled = false;
   double? _previousVideoVolume;
   int _commentaryOperation = 0;
@@ -105,21 +107,14 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       ref.read(playerControllerProvider.notifier).markBuffering(false);
       ref.read(playerControllerProvider.notifier).playChannel(channelId);
       if (mounted) setState(() {});
-    } catch (error, stackTrace) {
-      final nativeError = controller.value.errorDescription;
-      final diagnostic = nativeError != null && nativeError.trim().isNotEmpty
-          ? nativeError
-          : error.toString();
-      debugPrint('AramTv player error for ${channel.name}: $diagnostic');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
+      debugPrint('AramTv playback failed (${error.runtimeType}).');
       await controller.dispose();
       if (token != _loadToken || !mounted) return;
       ref.read(playerControllerProvider.notifier).markBuffering(false);
       setState(
         () => _playerError =
-            'تعذر تشغيل القناة.\n'
-            'التفاصيل التقنية: $diagnostic\n'
-            'أرسل هذه الرسالة للدعم.',
+            'تعذر تشغيل القناة حالياً. تحقق من الاتصال ثم حاول مجدداً.',
       );
     }
 
@@ -372,7 +367,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
       if (mounted && operation == _commentaryOperation) {
         setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر تشغيل صوتية FoX FM. عاد صوت القناة الأصلي.')),
+          const SnackBar(
+            content: Text('تعذر تشغيل صوتية FoX FM. عاد صوت القناة الأصلي.'),
+          ),
         );
       }
     }
@@ -385,11 +382,14 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
     }
 
     if (_selectedCommentarySource == 'fox') {
-      await _setFoxFmTrack(_selectedFoxFmTrackId ?? FoxFmService.tracks.first.id);
+      await _setFoxFmTrack(
+        _selectedFoxFmTrackId ?? FoxFmService.tracks.first.id,
+      );
       return;
     }
 
-    final number = _selectedCommentaryTrack ??
+    final number =
+        _selectedCommentaryTrack ??
         (_commentaryTracks.isNotEmpty ? _commentaryTracks.first.number : null);
     if (number == null ||
         !_commentaryTracks.any((track) => track.number == number)) {
@@ -478,57 +478,61 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
               child: StatefulBuilder(
                 builder: (settingsContext, settingsSetState) =>
                     _QuickSettingsSheet(
-                  commentaryTracks: _commentaryTracks,
-                  selectedCommentaryTrack: _selectedCommentaryTrack,
-                  foxFmTracks: _foxFmTracks,
-                  selectedFoxFmTrackId: _selectedFoxFmTrackId,
-                  selectedCommentarySource: _selectedCommentarySource,
-                  commentaryEnabled: _commentaryEnabled,
-                  onCommentaryToggle: (enabled) async {
-                    await _toggleCommentary(enabled);
-                    if (settingsContext.mounted) settingsSetState(() {});
-                  },
-                  onCommentaryTrackSelected: (number) async {
-                    await _chooseCommentaryTrack(number);
-                    if (settingsContext.mounted) settingsSetState(() {});
-                  },
-                  onFoxFmTrackSelected: (id) async {
-                    await _chooseFoxFmTrack(id);
-                    if (settingsContext.mounted) settingsSetState(() {});
-                  },
-                  onAspect: (mode) {
-                    ref.read(playerControllerProvider.notifier).setAspect(mode);
-                    Navigator.of(settingsContext).pop();
-                  },
-                  onSubtitles: () {
-                    ref.read(playerControllerProvider.notifier).toggleSubtitles();
-                    settingsSetState(() {});
-                  },
-                  onSleepTimer: (duration) {
-                    ref.read(playerControllerProvider.notifier).setSleepTimer(duration);
-                    _armSleepTimer(duration);
-                    Navigator.of(settingsContext).pop();
-                  },
-                ),
+                      commentaryTracks: _commentaryTracks,
+                      selectedCommentaryTrack: _selectedCommentaryTrack,
+                      foxFmTracks: _foxFmTracks,
+                      selectedFoxFmTrackId: _selectedFoxFmTrackId,
+                      selectedCommentarySource: _selectedCommentarySource,
+                      commentaryEnabled: _commentaryEnabled,
+                      onCommentaryToggle: (enabled) async {
+                        await _toggleCommentary(enabled);
+                        if (settingsContext.mounted) settingsSetState(() {});
+                      },
+                      onCommentaryTrackSelected: (number) async {
+                        await _chooseCommentaryTrack(number);
+                        if (settingsContext.mounted) settingsSetState(() {});
+                      },
+                      onFoxFmTrackSelected: (id) async {
+                        await _chooseFoxFmTrack(id);
+                        if (settingsContext.mounted) settingsSetState(() {});
+                      },
+                      onAspect: (mode) {
+                        ref
+                            .read(playerControllerProvider.notifier)
+                            .setAspect(mode);
+                        Navigator.of(settingsContext).pop();
+                      },
+                      onSubtitles: () {
+                        ref
+                            .read(playerControllerProvider.notifier)
+                            .toggleSubtitles();
+                        settingsSetState(() {});
+                      },
+                      onSleepTimer: (duration) {
+                        ref
+                            .read(playerControllerProvider.notifier)
+                            .setSleepTimer(duration);
+                        _armSleepTimer(duration);
+                        Navigator.of(settingsContext).pop();
+                      },
+                    ),
               ),
             ),
           ),
         ),
       );
-    } catch (error, stackTrace) {
-      debugPrint('ARAM_TV_QUICK_SETTINGS_ERROR: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
+      debugPrint('ARAM_TV_QUICK_SETTINGS_ERROR: ${error.runtimeType}');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('تعذر فتح إعدادات البث: $error'),
-            duration: const Duration(seconds: 6),
+          const SnackBar(
+            content: Text('تعذّر فتح الإعدادات حالياً.'),
+            duration: Duration(seconds: 4),
           ),
         );
       }
     }
   }
-
 
   void _armSleepTimer(Duration d) {
     _sleepTicker?.cancel();
@@ -908,7 +912,10 @@ class _QuickSettingsSheet extends StatelessWidget {
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
                     'مسارات أنيس FM',
-                    style: TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -916,17 +923,23 @@ class _QuickSettingsSheet extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: commentaryTracks.map((track) {
-                    final selected = selectedCommentarySource == 'anis' &&
+                    final selected =
+                        selectedCommentarySource == 'anis' &&
                         selectedCommentaryTrack == track.number;
                     return ChoiceChip(
                       label: Text('تعليق أنيس ${track.number}'),
                       selected: selected,
-                      onSelected: (_) => onCommentaryTrackSelected(track.number),
+                      onSelected: (_) =>
+                          onCommentaryTrackSelected(track.number),
                       selectedColor: AppColors.accentPrimary.withOpacity(0.22),
                       backgroundColor: AppColors.backgroundElevated,
                       labelStyle: TextStyle(
-                        color: selected ? AppColors.accentPrimary : AppColors.textPrimary,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                        color: selected
+                            ? AppColors.accentPrimary
+                            : AppColors.textPrimary,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w400,
                       ),
                     );
                   }).toList(),
@@ -938,13 +951,21 @@ class _QuickSettingsSheet extends StatelessWidget {
                 alignment: AlignmentDirectional.centerStart,
                 child: Text(
                   'FoX FM — للإنترنت البطيء',
-                  style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800, fontSize: 15),
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
                 ),
               ),
               const SizedBox(height: 6),
               const Text(
                 'ملاحظة: هذه الصوتيات مخصصة للإنترنت البطيء لتخفيف استهلاك البيانات. قد يختلف الاستقرار حسب مصدر البث.',
-                style: TextStyle(color: Colors.orangeAccent, fontSize: 12, height: 1.4),
+                style: TextStyle(
+                  color: Colors.orangeAccent,
+                  fontSize: 12,
+                  height: 1.4,
+                ),
               ),
               const SizedBox(height: 12),
               for (final group in FoxFmService.groups) ...[
@@ -954,28 +975,41 @@ class _QuickSettingsSheet extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
                       group,
-                      style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: foxFmTracks.where((track) => track.group == group).map((track) {
-                    final selected = selectedCommentarySource == 'fox' &&
-                        selectedFoxFmTrackId == track.id;
-                    return ChoiceChip(
-                      label: Text(track.name),
-                      selected: selected,
-                      onSelected: (_) => onFoxFmTrackSelected(track.id),
-                      selectedColor: AppColors.accentPrimary.withOpacity(0.22),
-                      backgroundColor: AppColors.backgroundElevated,
-                      labelStyle: TextStyle(
-                        color: selected ? AppColors.accentPrimary : AppColors.textPrimary,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                      ),
-                    );
-                  }).toList(),
+                  children: foxFmTracks
+                      .where((track) => track.group == group)
+                      .map((track) {
+                        final selected =
+                            selectedCommentarySource == 'fox' &&
+                            selectedFoxFmTrackId == track.id;
+                        return ChoiceChip(
+                          label: Text(track.name),
+                          selected: selected,
+                          onSelected: (_) => onFoxFmTrackSelected(track.id),
+                          selectedColor: AppColors.accentPrimary.withOpacity(
+                            0.22,
+                          ),
+                          backgroundColor: AppColors.backgroundElevated,
+                          labelStyle: TextStyle(
+                            color: selected
+                                ? AppColors.accentPrimary
+                                : AppColors.textPrimary,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                          ),
+                        );
+                      })
+                      .toList(),
                 ),
                 const SizedBox(height: 10),
               ],
@@ -990,7 +1024,10 @@ class _QuickSettingsSheet extends StatelessWidget {
                   commentaryEnabled
                       ? 'التعليق يعمل وصوت القناة مكتوم'
                       : 'صوت القناة الأصلي يعمل',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                  ),
                 ),
                 value: commentaryEnabled,
                 onChanged: onCommentaryToggle,

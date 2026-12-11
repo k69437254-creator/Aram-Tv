@@ -42,7 +42,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
   int? _selectedCommentaryTrack = 1;
   String? _selectedFoxFmTrackId = FoxFmService.tracks.first.id;
   String _selectedCommentarySource =
-      AnisFmService.bundledTracks.length == AnisFmService.trackCount ? 'anis' : 'fox';
+      AnisFmService.bundledTracks.length == AnisFmService.trackCount
+      ? 'anis'
+      : 'fox';
   bool _commentaryEnabled = false;
   double? _previousVideoVolume;
   double _lastVideoVolume = 1.0;
@@ -132,7 +134,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
       ref.read(playerControllerProvider.notifier).playChannel(channelId);
       ref.read(playerControllerProvider.notifier).markBuffering(false);
       if (mounted) setState(() => _playerError = null);
-    } catch (error) {
+    } catch (_) {
       if (token != _loadToken) {
         await controller?.dispose();
         return;
@@ -143,7 +145,7 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
       if (mounted) {
         setState(
           () => _playerError =
-              'تعذّر تشغيل القناة. قد يكون الرابط متوقفاً أو يحتاج إلى ترويسة HTTP غير مدعومة.\n$error',
+              'تعذّر تشغيل القناة حالياً. تحقق من الاتصال ثم حاول مجدداً.',
         );
       }
     }
@@ -166,7 +168,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
 
   void _adjustVolume(double delta) {
     if (_commentaryEnabled) {
-      final next = (_commentaryPlayer.volume + delta).clamp(0.0, 1.0).toDouble();
+      final next = (_commentaryPlayer.volume + delta)
+          .clamp(0.0, 1.0)
+          .toDouble();
       if (next > 0) _lastCommentaryVolume = next;
       unawaited(_commentaryPlayer.setVolume(next));
       if (mounted) setState(() {});
@@ -250,7 +254,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     _commentaryEnabled = false;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تعذر تشغيل التعليق. عاد صوت القناة الأصلي.')),
+      const SnackBar(
+        content: Text('تعذر تشغيل التعليق. عاد صوت القناة الأصلي.'),
+      ),
     );
   }
 
@@ -340,7 +346,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
         setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('تعذر تشغيل مسار التعليق. تحقق من الاتصال وإعدادات البث.'),
+            content: Text(
+              'تعذر تشغيل مسار التعليق. تحقق من الاتصال وإعدادات البث.',
+            ),
           ),
         );
       }
@@ -411,7 +419,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
       if (mounted && operation == _commentaryOperation) {
         setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر تشغيل صوتية FoX FM. عاد صوت القناة الأصلي.')),
+          const SnackBar(
+            content: Text('تعذر تشغيل صوتية FoX FM. عاد صوت القناة الأصلي.'),
+          ),
         );
       }
     }
@@ -424,16 +434,21 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     }
 
     if (_selectedCommentarySource == 'fox') {
-      await _setFoxFmTrack(_selectedFoxFmTrackId ?? FoxFmService.tracks.first.id);
+      await _setFoxFmTrack(
+        _selectedFoxFmTrackId ?? FoxFmService.tracks.first.id,
+      );
       return;
     }
 
-    final number = _selectedCommentaryTrack ??
+    final number =
+        _selectedCommentaryTrack ??
         (_commentaryTracks.isNotEmpty ? _commentaryTracks.first.number : null);
     if (number == null ||
         !_commentaryTracks.any((track) => track.number == number)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('مسارات التعليق المدمجة غير متاحة في هذا الإصدار.')),
+        const SnackBar(
+          content: Text('مسارات التعليق المدمجة غير متاحة في هذا الإصدار.'),
+        ),
       );
       return;
     }
@@ -506,7 +521,8 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                     else
                       for (final track in _commentaryTracks)
                         RadioListTile<int>(
-                          autofocus: _selectedCommentarySource == 'anis' &&
+                          autofocus:
+                              _selectedCommentarySource == 'anis' &&
                               track.number == (_selectedCommentaryTrack ?? 1),
                           value: track.number,
                           groupValue: _selectedCommentarySource == 'anis'
@@ -519,7 +535,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                           },
                           title: Text(
                             'تعليق أنيس ${track.number}',
-                            style: const TextStyle(color: AppColors.textPrimary),
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                            ),
                           ),
                           activeColor: AppColors.accentPrimary,
                           dense: true,
@@ -530,7 +548,11 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                       alignment: AlignmentDirectional.centerStart,
                       child: Text(
                         'FoX FM — للإنترنت البطيء',
-                        style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800, fontSize: 15),
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -546,32 +568,45 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                           padding: const EdgeInsets.only(bottom: 6),
                           child: Text(
                             group,
-                            style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: _foxFmTracks.where((track) => track.group == group).map((track) {
-                          final selected = _selectedCommentarySource == 'fox' &&
-                              _selectedFoxFmTrackId == track.id;
-                          return ChoiceChip(
-                            autofocus: selected,
-                            label: Text(track.name),
-                            selected: selected,
-                            onSelected: (_) async {
-                              await _chooseFoxFmTrack(track.id);
-                              if (dialogContext.mounted) refreshDialog(() {});
-                            },
-                            selectedColor: AppColors.accentPrimary.withOpacity(0.22),
-                            backgroundColor: AppColors.backgroundElevated,
-                            labelStyle: TextStyle(
-                              color: selected ? AppColors.accentPrimary : AppColors.textPrimary,
-                              fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                            ),
-                          );
-                        }).toList(),
+                        children: _foxFmTracks
+                            .where((track) => track.group == group)
+                            .map((track) {
+                              final selected =
+                                  _selectedCommentarySource == 'fox' &&
+                                  _selectedFoxFmTrackId == track.id;
+                              return ChoiceChip(
+                                autofocus: selected,
+                                label: Text(track.name),
+                                selected: selected,
+                                onSelected: (_) async {
+                                  await _chooseFoxFmTrack(track.id);
+                                  if (dialogContext.mounted)
+                                    refreshDialog(() {});
+                                },
+                                selectedColor: AppColors.accentPrimary
+                                    .withOpacity(0.22),
+                                backgroundColor: AppColors.backgroundElevated,
+                                labelStyle: TextStyle(
+                                  color: selected
+                                      ? AppColors.accentPrimary
+                                      : AppColors.textPrimary,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                ),
+                              );
+                            })
+                            .toList(),
                       ),
                       const SizedBox(height: 10),
                     ],
@@ -645,7 +680,11 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: selected ? AppColors.accentPrimary : Colors.white, size: 22),
+              Icon(
+                icon,
+                color: selected ? AppColors.accentPrimary : Colors.white,
+                size: 22,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -698,15 +737,16 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
     final key = event.logicalKey;
     // When a visible on-screen control has focus, let Flutter's D-pad traversal
     // move between buttons instead of interpreting arrows as channel changes.
-    if (_controlsFocused && {
-      LogicalKeyboardKey.arrowUp,
-      LogicalKeyboardKey.arrowDown,
-      LogicalKeyboardKey.arrowLeft,
-      LogicalKeyboardKey.arrowRight,
-      LogicalKeyboardKey.select,
-      LogicalKeyboardKey.enter,
-      LogicalKeyboardKey.space,
-    }.contains(key)) {
+    if (_controlsFocused &&
+        {
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowDown,
+          LogicalKeyboardKey.arrowLeft,
+          LogicalKeyboardKey.arrowRight,
+          LogicalKeyboardKey.select,
+          LogicalKeyboardKey.enter,
+          LogicalKeyboardKey.space,
+        }.contains(key)) {
       return KeyEventResult.ignored;
     }
 
@@ -883,11 +923,16 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                               label: 'التعليق العربي',
                               autofocus: true,
                               selected: _commentaryEnabled,
-                              onSelect: () => unawaited(_openCommentarySettings()),
+                              onSelect: () =>
+                                  unawaited(_openCommentarySettings()),
                             ),
                             _remoteButton(
-                              icon: playerState.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              label: playerState.isPlaying ? 'إيقاف مؤقت' : 'تشغيل',
+                              icon: playerState.isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              label: playerState.isPlaying
+                                  ? 'إيقاف مؤقت'
+                                  : 'تشغيل',
                               onSelect: _togglePlayPause,
                             ),
                             _remoteButton(
@@ -901,7 +946,12 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
                               onSelect: () => _zap(1),
                             ),
                             _remoteButton(
-                              icon: (_commentaryEnabled ? _commentaryPlayer.volume : (_controller?.value.volume ?? 1.0)) <= 0
+                              icon:
+                                  (_commentaryEnabled
+                                          ? _commentaryPlayer.volume
+                                          : (_controller?.value.volume ??
+                                                1.0)) <=
+                                      0
                                   ? Icons.volume_off_rounded
                                   : Icons.volume_up_rounded,
                               label: 'كتم / صوت',

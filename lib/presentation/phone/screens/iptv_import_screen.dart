@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -12,7 +9,7 @@ import '../../../services/pairing/pairing_models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
 
-/// Imports live sports channel playlists into the existing local channel DB.
+/// Updates the channel library without displaying internal playlist details.
 class IptvImportScreen extends ConsumerStatefulWidget {
   const IptvImportScreen({super.key});
 
@@ -25,17 +22,16 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
   final IptvChannelLibraryImporter _importer = IptvChannelLibraryImporter();
 
   static const String _internetTransponderId = 'tp_iptv_internet';
+  static const String _lastSportsRefreshKey = 'iptv_sports_last_success_ms_v2';
 
   bool _busy = false;
-  String? _activeSourceId;
   String? _message;
   bool _messageIsError = false;
 
-  static const String _lastSportsRefreshKey = 'iptv_sports_last_success_ms_v2';
   @override
   Widget build(BuildContext context) {
     final channels = ref.watch(allChannelsProvider);
-    final savedInternetChannels = channels
+    final savedChannels = channels
         .where((channel) => channel.transponderId == _internetTransponderId)
         .length;
 
@@ -43,7 +39,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
       backgroundColor: AppColors.backgroundDeep,
       appBar: AppBar(
         backgroundColor: AppColors.backgroundDeep,
-        title: const Text('قنوات الإنترنت الرياضية'),
+        title: const Text('تحديث مكتبة القنوات'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -63,7 +59,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'أضف قنوات رياضية حقيقية إلى مكتبتك',
+                        'تحديث القنوات وإضافتها إلى مكتبتك',
                         style: TextStyle(
                           color: AppColors.textPrimary,
                           fontSize: 17,
@@ -75,7 +71,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'يجلب التطبيق قائمة M3U عبر الإنترنت، ويستخرج أسماء القنوات والشعارات وروابط البث، ثم يحفظها على الجهاز. لا تحتاج إلى طبق أو رسيفر؛ تشغيل الفيديو يحتاج اتصال إنترنت.',
+                  'يحدّث التطبيق القنوات المتاحة تلقائياً ويحفظ النتائج على جهازك. قد يحتاج تشغيل بعض القنوات إلى اتصال إنترنت.',
                   style: TextStyle(
                     color: AppColors.textSecondary,
                     height: 1.5,
@@ -93,7 +89,7 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
-                        'قنوات الإنترنت المحفوظة حالياً: $savedInternetChannels',
+                        'القنوات الإضافية المحفوظة: $savedChannels',
                         style: const TextStyle(
                           color: AppColors.textPrimary,
                           fontWeight: FontWeight.w600,
@@ -102,36 +98,34 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _refreshAllSources,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded),
+                    label: Text(
+                      _busy ? 'جارٍ تحديث المكتبة...' : 'تحديث مكتبة القنوات',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 18),
-          const Text(
-            'مصادر مباشرة',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 8),
-          for (final source in IptvPlaylistService.sources) ...[
-            _sourceCard(source),
-            const SizedBox(height: 10),
-          ],
           if (_busy) ...[
             const SizedBox(height: 18),
             const Center(
-              child: Column(
-                children: [
-                  CircularProgressIndicator(color: AppColors.accentPrimary),
-                  SizedBox(height: 10),
-                  Text(
-                    'جارٍ جلب القائمة وتحليلها وحفظ القنوات…',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                ],
+              child: Text(
+                'جارٍ فحص القنوات وحفظ المتاح منها...',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
               ),
             ),
           ],
@@ -163,59 +157,11 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
           ],
           const SizedBox(height: 16),
           const Text(
-            'ملاحظة: وجود القناة في القائمة لا يعني أن بثها متاح دائماً؛ قد تتغير الروابط أو يتوقف الخادم أو يمنع البث في بعض المناطق. أعد تحديث المصدر أو جرّب قناة أخرى إذا تعذر التشغيل.',
+            'قد تتغير إتاحة بعض القنوات مع الوقت. عند تعذر التشغيل، حدّث المكتبة أو جرّب قناة أخرى.',
             style: TextStyle(
               color: AppColors.textMuted,
               fontSize: 11,
               height: 1.5,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sourceCard(IptvPlaylistSource source) {
-    final isActive = _busy && _activeSourceId == source.id;
-    return GlassPanel(
-      borderColor: AppColors.skyHairline,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            source.title,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            source.description,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 10),
-          SelectableText(
-            source.url,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: _busy ? null : () => _importRemote(source),
-              icon: isActive
-                  ? const SizedBox(
-                      width: 17,
-                      height: 17,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.sync_rounded),
-              label: Text(isActive ? 'جارٍ التحديث…' : 'تحديث هذه القائمة'),
             ),
           ),
         ],
@@ -233,84 +179,83 @@ class _IptvImportScreenState extends ConsumerState<IptvImportScreen> {
           .read(phonePairingClientProvider)
           .sendLibrarySync(ref.read(importExportProvider).exportAll());
     } catch (_) {
-      // The local import has already succeeded; a disconnected TV must not
-      // turn a successful local import into an apparent import failure.
+      // Local refresh remains successful even if the TV is temporarily offline.
     }
   }
 
-  Future<void> _importRemote(
-    IptvPlaylistSource source, {
-    bool automatic = false,
-  }) async {
+  Future<void> _refreshAllSources() async {
     if (_busy) return;
     setState(() {
       _busy = true;
-      _activeSourceId = source.id;
       _message = null;
       _messageIsError = false;
     });
 
+    var completed = 0;
+    var failed = 0;
+    var parsedChannels = 0;
+    var addedChannels = 0;
+    var updatedChannels = 0;
+
     try {
-      final content = await _playlistService.download(source);
-      final entries = IptvPlaylistService.parsePlaylist(
-        content,
-        sportsOnly: source.sportsOnly,
-      );
-      if (entries.isEmpty) {
-        throw const FormatException(
-          'لم نعثر على قنوات رياضية قابلة للاستيراد في هذه القائمة.',
-        );
+      for (final source in IptvPlaylistService.sources) {
+        try {
+          final content = await _playlistService.download(source);
+          final entries = IptvPlaylistService.parsePlaylist(
+            content,
+            sportsOnly: source.sportsOnly,
+          );
+          if (entries.isEmpty) {
+            failed++;
+            continue;
+          }
+          final summary = await _importer.saveEntries(entries);
+          completed++;
+          parsedChannels += entries.length;
+          addedChannels += summary.added;
+          updatedChannels += summary.updated;
+        } catch (_) {
+          // Never render exceptions: they can contain internal request URLs.
+          failed++;
+        }
       }
-      final summary = await _importer.saveEntries(entries);
-      ref.read(dataRevisionProvider.notifier).state++;
-      ref.read(selectedSatelliteFilterProvider.notifier).state = null;
-      await _syncPairedTvIfConnected();
-      if (source.id == IptvPlaylistService.sources.first.id) {
-        await Hive.box<dynamic>('app_settings')
-            .put(_lastSportsRefreshKey, DateTime.now().millisecondsSinceEpoch);
+
+      if (completed > 0) {
+        ref.read(dataRevisionProvider.notifier).state++;
+        ref.read(selectedSatelliteFilterProvider.notifier).state = null;
+        await _syncPairedTvIfConnected();
+        try {
+          await Hive.box<dynamic>(
+            'app_settings',
+          ).put(_lastSportsRefreshKey, DateTime.now().millisecondsSinceEpoch);
+        } catch (_) {
+          // The refreshed channel data is already stored locally.
+        }
       }
+
       if (!mounted) return;
       setState(() {
-        final prefix = automatic ? 'تم التحديث التلقائي اليومي.\n' : '';
-        _message =
-            prefix + _formatSummary(source.title, entries.length, summary);
+        if (completed == 0) {
+          _message =
+              'تعذّر تحديث المكتبة حالياً. تحقق من الاتصال وحاول مجدداً.';
+          _messageIsError = true;
+        } else {
+          final partial = failed > 0 ? '\nتعذّر تحديث بعض القنوات.' : '';
+          _message =
+              'اكتمل تحديث المكتبة.\n'
+              'القنوات التي تمت مراجعتها: $parsedChannels\n'
+              'أُضيفت: $addedChannels  •  حُدّثت: $updatedChannels$partial';
+          _messageIsError = false;
+        }
       });
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _message = 'تعذّر تحديث ${source.title}.\n${_friendlyError(error)}';
+        _message = 'تعذّر تحديث المكتبة حالياً. تحقق من الاتصال وحاول مجدداً.';
         _messageIsError = true;
       });
     } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _activeSourceId = null;
-        });
-      }
+      if (mounted) setState(() => _busy = false);
     }
-  }
-
-  String _formatSummary(String source, int parsed, IptvImportSummary summary) {
-    return 'اكتمل استيراد "$source".\n'
-        'القنوات التي جرى تحليلها: $parsed\n'
-        'أُضيفت إلى قائمة الإنترنت: ${summary.added}  •  حُدّثت: ${summary.updated}\n'
-        'القنوات الموجودة في أقسام أخرى بقيت دون نقل أو حذف، وأضيفت نسخة إلى قائمة الإنترنت عند الحاجة.\n'
-        'افتح الرئيسية؛ ستظهر قائمة الإنترنت تلقائياً.';
-  }
-
-  String _urlKey(String url) =>
-      Uri.tryParse(url.trim())?.toString() ?? url.trim();
-
-  String _friendlyError(Object error) {
-    if (error is TimeoutException) {
-      return 'انتهت مهلة الاتصال. تحقق من الإنترنت وحاول مرة أخرى.';
-    }
-    if (error is SocketException) {
-      return 'لا يوجد اتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.';
-    }
-    if (error is HttpException) return error.message;
-    if (error is FormatException) return error.message;
-    return error.toString();
   }
 }
