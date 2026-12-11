@@ -199,47 +199,55 @@ class FirebaseRuntime {
       await showDialog<void>(
         context: context,
         barrierDismissible: !(forceUpdate || belowMinimum) || !validDownload,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(belowMinimum || forceUpdate
-              ? 'تحديث مطلوب'
-              : 'يتوفر تحديث جديد'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (versionName != null && versionName.isNotEmpty)
-                  Text('الإصدار $versionName'),
-                if (latestCode > 0) Text('رقم الإصدار: $latestCode'),
-                if (changeNotes.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(changeNotes),
+        builder: (dialogContext) => PopScope<void>(
+          canPop: !(forceUpdate || belowMinimum) || !validDownload,
+          child: AlertDialog(
+            title: Text(belowMinimum || forceUpdate
+                ? 'تحديث مطلوب'
+                : 'يتوفر تحديث جديد'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (versionName != null && versionName.isNotEmpty)
+                    Text('الإصدار $versionName'),
+                  if (latestCode > 0) Text('رقم الإصدار: $latestCode'),
+                  if (changeNotes.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(changeNotes),
+                  ],
+                  if (!validDownload) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'رابط التنزيل غير متاح حاليًا. يمكنك متابعة استخدام التطبيق.',
+                    ),
+                  ],
+                  if ((forceUpdate || belowMinimum) && validDownload) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'نزّل ملف APK ثم افتحه وأكمل التثبيت يدويًا. لا يثبّت التطبيق التحديث تلقائيًا.',
+                    ),
+                  ],
                 ],
-                if (!validDownload) ...[
-                  const SizedBox(height: 12),
-                  const Text('رابط التنزيل غير متاح حاليًا. يمكنك متابعة استخدام التطبيق.'),
-                ],
-                if ((forceUpdate || belowMinimum) && validDownload) ...[
-                  const SizedBox(height: 12),
-                  const Text('نزّل ملف APK ثم افتحه وأكمل التثبيت يدويًا. لا يثبّت التطبيق التحديث تلقائيًا.'),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('لاحقًا'),
-            ),
-            if (validDownload)
-              FilledButton.icon(
-                onPressed: () async {
-                  await launchUrl(uri!, mode: LaunchMode.externalApplication);
-                },
-                icon: const Icon(Icons.download_rounded),
-                label: const Text('تنزيل التحديث'),
               ),
-          ],
+            ),
+            actions: [
+              if (!(forceUpdate || belowMinimum) || !validDownload)
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('لاحقًا'),
+                ),
+              if (validDownload)
+                FilledButton.icon(
+                  onPressed: () async {
+                    await launchUrl(uri!, mode: LaunchMode.externalApplication);
+                  },
+                  icon: const Icon(Icons.download_rounded),
+                  label: const Text('تنزيل التحديث'),
+                ),
+            ],
+          ),
         ),
       );
     } catch (error) {
