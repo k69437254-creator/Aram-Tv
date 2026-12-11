@@ -11,6 +11,11 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  firebase_core: 3.4.0
+  firebase_messaging: 15.1.0
+  cloud_firestore: 5.4.0
+  package_info_plus: 8.3.0
+  url_launcher: 6.3.0
   # خط عربي احترافي؛ يبقى للخط النظامي fallback عند تعذّر التنزيل.
   google_fonts: ^6.2.1
 

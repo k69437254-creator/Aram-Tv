@@ -6,6 +6,7 @@ import 'core/theme/app_theme.dart';
 import 'core/utils/constants.dart';
 import 'presentation/phone/phone_shell.dart';
 import 'presentation/tv/tv_shell.dart';
+import 'services/firebase_runtime.dart';
 
 class AramTvApp extends StatelessWidget {
   const AramTvApp({super.key, required this.deviceProfile});
@@ -14,6 +15,8 @@ class AramTvApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = MaterialApp(
+        navigatorKey: FirebaseRuntime.navigatorKey,
+        scaffoldMessengerKey: FirebaseRuntime.scaffoldMessengerKey,
         title: AppConstants.appNameAr,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark(),

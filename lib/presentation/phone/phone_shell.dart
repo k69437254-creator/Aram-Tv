@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
+import '../announcements/announcements_screen.dart';
 import 'screens/phone_home_screen.dart';
 import 'screens/aram_channels_screen.dart';
 import 'screens/phone_pairing_screen.dart';
@@ -23,6 +24,7 @@ class _PhoneShellState extends State<PhoneShell> {
     StudioHubScreen(),
     PhonePairingScreen(),
     PhoneSettingsScreen(),
+    AnnouncementsScreen(),
   ];
 
   static const _items = [
@@ -31,6 +33,7 @@ class _PhoneShellState extends State<PhoneShell> {
     (icon: Icons.satellite_alt_rounded, labelKey: 'studio'),
     (icon: Icons.cast_connected_rounded, labelKey: 'pairing'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
+    (icon: Icons.campaign_rounded, labelKey: 'announcements'),
   ];
 
   void _selectTab(int index) {

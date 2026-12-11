@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'core/platform/device_profile.dart';
 import 'data/local/app_database.dart';
+import 'services/firebase_runtime.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -55,6 +56,9 @@ class _StartupGateState extends State<_StartupGate> {
   Future<void> _initialize() async {
     try {
       await AppDatabase.initialize();
+      // Cloud services are best-effort and deliberately do not gate the
+      // local-first startup path (Hive, phones, and Android TV).
+      unawaited(FirebaseRuntime.initialize());
 
       _stage = 'اكتشاف نوع الجهاز';
       final deviceProfile = await DeviceProfile.detect();

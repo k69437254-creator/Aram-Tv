@@ -24,6 +24,7 @@ class Strings {
     'studio': {'ar': 'الاستوديو', 'en': 'Studio'},
     'pairing': {'ar': 'الربط بالتلفاز', 'en': 'Pair TV'},
     'settings': {'ar': 'الإعدادات', 'en': 'Settings'},
+    'announcements': {'ar': 'الإعلانات', 'en': 'News'},
     'satellites': {'ar': 'الأقمار الصناعية', 'en': 'Satellites'},
     'transponders': {'ar': 'الترددات', 'en': 'Transponders'},
     'channels': {'ar': 'القنوات', 'en': 'Channels'},
