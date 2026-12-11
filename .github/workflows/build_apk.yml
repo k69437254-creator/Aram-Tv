@@ -107,7 +107,7 @@ jobs:
           print("Validated all five Anis FM build inputs.")
           PYTHON
 
-          flutter build apk --release --dart-define-from-file="$DEFINES_FILE"
+          flutter build apk --release --android-skip-build-dependency-validation --dart-define-from-file="$DEFINES_FILE"
 
       - name: رفع APK كمخرجات
         uses: actions/upload-artifact@v4
