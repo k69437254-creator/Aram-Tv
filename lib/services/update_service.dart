@@ -160,7 +160,6 @@ class AppUpdateService {
       if (!context.mounted) return;
 
       final installResult = await _platform.invokeMethod<String>(
-      final installResult = await _platform.invokeMethod<String>(
         'installApk',
         <String, Object>{'path': apk.path},
       );
