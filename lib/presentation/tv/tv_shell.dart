@@ -5,6 +5,7 @@ import '../matches/match_guide_screen.dart';
 import 'screens/tv_epg_screen.dart';
 import 'screens/tv_home_screen.dart';
 import 'screens/tv_pairing_screen.dart';
+import 'screens/tv_settings_screen.dart';
 
 class TvShell extends StatefulWidget {
   const TvShell({super.key});
@@ -23,6 +24,7 @@ class _TvShellState extends State<TvShell> {
     TvEpgScreen(),
     TvPairingScreen(),
     AnnouncementsScreen(),
+    TvSettingsScreen(),
   ];
   static const _items = [
     (icon: Icons.live_tv_rounded, label: 'القنوات'),
@@ -30,6 +32,7 @@ class _TvShellState extends State<TvShell> {
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
     (icon: Icons.campaign_rounded, label: 'الإعلانات'),
+    (icon: Icons.settings_rounded, label: 'الإعدادات'),
   ];
 
   @override

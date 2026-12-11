@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch: {}
 
 permissions:
   contents: write
@@ -35,11 +36,15 @@ jobs:
           PY
           )"
           EXPECTED_TAG="v${VERSION}"
-          if [[ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
             echo "Tag ${GITHUB_REF_NAME} does not match pubspec.yaml version ${VERSION}."
-            echo "Bump pubspec.yaml and create tag ${EXPECTED_TAG}."
             exit 1
           fi
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+            echo "Selected tag ${GITHUB_REF_NAME} does not match pubspec.yaml version ${VERSION}."
+            exit 1
+          fi
+          echo "VERSION_TAG=${EXPECTED_TAG}" >> "${GITHUB_ENV}"
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [[ -z "${!name}" ]]; then
               echo "Missing required GitHub Actions secret: ${name}"
@@ -128,10 +133,18 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: ${{ github.ref_name }}
+          tag_name: ${{ env.VERSION_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.VERSION_TAG }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/aram-tv-release.apk
             dist/aram-tv-release.apk.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Remove signing key
+        if: always()
+        shell: bash
+        run: rm -f android/app/release-keystore.jks

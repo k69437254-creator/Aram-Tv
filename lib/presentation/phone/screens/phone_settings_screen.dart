@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/constants.dart';
+import 'developer_screen.dart';
 import 'phone_pairing_screen.dart';
 
 class PhoneSettingsScreen extends StatelessWidget {
@@ -32,6 +33,8 @@ class PhoneSettingsScreen extends StatelessWidget {
                   'حول ${AppConstants.appNameAr}',
                   AppConstants.appNameEn,
                 ),
+                const Divider(color: Colors.white12),
+                const DeveloperSettingsTile(),
                 const Divider(color: Colors.white12),
                 _row(
                   Icons.lock_outline,
