@@ -16,6 +16,7 @@ import '../../widgets/common_widgets.dart';
 import '../../../services/commentary/anis_fm_service.dart';
 import '../../../services/commentary/fox_fm_service.dart';
 import '../../../services/commentary/external_commentary_playback_options.dart';
+import '../../../services/iptv/aram_hls_endpoint.dart';
 
 class PhonePlayerScreen extends ConsumerStatefulWidget {
   const PhonePlayerScreen({super.key, required this.initialChannelId});
@@ -70,6 +71,9 @@ class _PhonePlayerScreenState extends ConsumerState<PhonePlayerScreen> {
 
     final controller = VideoPlayerController.networkUrl(
       Uri.parse(channel.streamUrl),
+      formatHint: isAramHlsServerUrl(channel.streamUrl)
+          ? VideoFormat.hls
+          : null,
       httpHeaders: channel.userAgent != null
           ? {'User-Agent': channel.userAgent!}
           : const {},

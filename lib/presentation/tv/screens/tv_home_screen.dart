@@ -12,7 +12,14 @@ class TvHomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final channels = ref.watch(allChannelsProvider);
+    final allChannels = ref.watch(allChannelsProvider);
+    final aramChannels = allChannels
+        .where((c) => c.transponderId == 'tp_aram_servers')
+        .toList()
+      ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    final channels = allChannels
+        .where((c) => c.transponderId != 'tp_aram_servers')
+        .toList();
     final byCategory = <ChannelCategory, List<Channel>>{};
     for (final c in channels) {
       byCategory.putIfAbsent(c.category, () => []).add(c);
@@ -30,11 +37,17 @@ class TvHomeScreen extends ConsumerWidget {
                     fontSize: 34, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
           ),
           const SizedBox(height: 20),
+          if (aramChannels.isNotEmpty)
+            _TvCategoryRow(
+              title: 'قنوات آرام',
+              channels: aramChannels,
+              autofocusFirst: true,
+            ),
           for (var categoryIndex = 0; categoryIndex < categoryEntries.length; categoryIndex++)
             _TvCategoryRow(
               title: categoryEntries[categoryIndex].key.labelAr,
               channels: categoryEntries[categoryIndex].value,
-              autofocusFirst: categoryIndex == 0,
+              autofocusFirst: categoryIndex == 0 && aramChannels.isEmpty,
             ),
         ],
       ),

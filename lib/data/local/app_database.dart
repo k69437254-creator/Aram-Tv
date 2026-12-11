@@ -3,6 +3,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/models.dart';
 import 'hive_adapters.dart';
 import 'seed_data.dart';
+import 'aram_server_data.dart';
 
 class HiveBoxes {
   HiveBoxes._();
@@ -61,6 +62,27 @@ class AppDatabase {
     )) {
       if (!transponderBox.containsKey(tp.id)) {
         await transponderBox.put(tp.id, tp);
+      }
+    }
+
+    // Keep Aram servers in their own transponder so they can be shown in a
+    // dedicated section instead of mixing them with the general IPTV list.
+    final aramTransponder = Transponder(
+      id: AramServerData.transponderId,
+      satelliteId: 'sat_iptv_internet',
+      frequencyMhz: 0,
+      polarization: Polarization.horizontal,
+      symbolRateKs: 0,
+      fec: 'IPTV',
+      standard: BroadcastStandard.dvbS2,
+      label: 'قنوات آرام — مصادر البث الخاصة',
+    );
+    if (!transponderBox.containsKey(aramTransponder.id)) {
+      await transponderBox.put(aramTransponder.id, aramTransponder);
+    }
+    for (final channel in AramServerData.channels) {
+      if (!channelBox.containsKey(channel.id)) {
+        await channelBox.put(channel.id, channel);
       }
     }
 

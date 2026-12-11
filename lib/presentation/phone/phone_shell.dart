@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
 import 'screens/phone_home_screen.dart';
+import 'screens/aram_channels_screen.dart';
 import 'screens/phone_pairing_screen.dart';
 import 'screens/phone_settings_screen.dart';
 import 'screens/studio_hub_screen.dart';
@@ -18,6 +19,7 @@ class _PhoneShellState extends State<PhoneShell> {
 
   static const _screens = [
     PhoneHomeScreen(),
+    AramChannelsScreen(),
     StudioHubScreen(),
     PhonePairingScreen(),
     PhoneSettingsScreen(),
@@ -25,6 +27,7 @@ class _PhoneShellState extends State<PhoneShell> {
 
   static const _items = [
     (icon: Icons.live_tv_rounded, labelKey: 'home'),
+    (icon: Icons.video_library_rounded, labelKey: 'aram_channels'),
     (icon: Icons.satellite_alt_rounded, labelKey: 'studio'),
     (icon: Icons.cast_connected_rounded, labelKey: 'pairing'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),

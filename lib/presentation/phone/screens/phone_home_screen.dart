@@ -85,8 +85,14 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   Widget build(BuildContext context) {
     final satellites = ref.watch(enabledSatellitesProvider);
     final selectedSat = ref.watch(selectedSatelliteFilterProvider);
-    final availableChannels = ref.watch(filteredChannelsProvider);
-    final allChannels = ref.watch(allChannelsProvider);
+    final storedChannels = ref.watch(allChannelsProvider);
+    final allChannels = storedChannels
+        .where((channel) => channel.transponderId != 'tp_aram_servers')
+        .toList();
+    final availableChannels = ref
+        .watch(filteredChannelsProvider)
+        .where((channel) => channel.transponderId != 'tp_aram_servers')
+        .toList();
     final internetCount = allChannels
         .where((channel) => channel.transponderId == 'tp_iptv_internet')
         .length;

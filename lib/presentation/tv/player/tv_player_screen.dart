@@ -16,6 +16,7 @@ import '../../../core/utils/tv_focus.dart';
 import '../../../services/commentary/anis_fm_service.dart';
 import '../../../services/commentary/fox_fm_service.dart';
 import '../../../services/commentary/external_commentary_playback_options.dart';
+import '../../../services/iptv/aram_hls_endpoint.dart';
 
 class TvPlayerScreen extends ConsumerStatefulWidget {
   const TvPlayerScreen({super.key, required this.initialChannelId});
@@ -112,6 +113,9 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
       }
       controller = VideoPlayerController.networkUrl(
         uri,
+        formatHint: isAramHlsServerUrl(channel.streamUrl)
+            ? VideoFormat.hls
+            : null,
         httpHeaders:
             channel.userAgent != null && channel.userAgent!.trim().isNotEmpty
             ? {'User-Agent': channel.userAgent!}
@@ -945,7 +949,12 @@ class _MosaicViewState extends ConsumerState<_MosaicView> {
     for (final id in widget.channelIds) {
       final channel = repo.getById(id);
       if (channel == null) continue;
-      final c = VideoPlayerController.networkUrl(Uri.parse(channel.streamUrl));
+      final c = VideoPlayerController.networkUrl(
+        Uri.parse(channel.streamUrl),
+        formatHint: isAramHlsServerUrl(channel.streamUrl)
+            ? VideoFormat.hls
+            : null,
+      );
       await c.initialize();
       await c.setVolume(
         0,
