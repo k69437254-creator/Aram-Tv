@@ -150,7 +150,7 @@ class MajedSportService {
 
       final text = card.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       final time = RegExp(
-        r'\b\d{1,2}:\d{2}\s*(?:AM|PM)\b',
+        r'\b\d{1,2}:\d{2}\s*(?:AM|PM)(?![A-Za-z])',
         caseSensitive: false,
       ).firstMatch(text)?.group(0);
       final parts = text.split(',');
