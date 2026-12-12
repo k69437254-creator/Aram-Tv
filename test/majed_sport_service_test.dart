@@ -30,6 +30,23 @@ void main() {
       expect(matches.last.status, MajedSportMatchStatus.finished);
     });
 
+    test('preserves literal percent signs in decoded match slugs', () {
+      const html = '''
+        <div class="AY_Match live">
+          <a href="/watch-match-50%25/"></a>
+          <span>Test match</span>
+        </div>
+      ''';
+
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+      );
+
+      expect(matches, hasLength(1));
+      expect(matches.single.title, 'watch match 50%');
+    });
+
     test('ignores links outside the Majed Sport host', () {
       const html = """
         <div class="AY_Match live">

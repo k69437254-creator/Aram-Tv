@@ -198,12 +198,8 @@ class MajedSportService {
         .where((segment) => segment.isNotEmpty)
         .toList(growable: false);
     if (segments.isEmpty) return 'مباراة';
+    // Uri.pathSegments already returns percent-decoded path segments.
     var slug = segments.last;
-    try {
-      slug = Uri.decodeComponent(slug);
-    } on FormatException {
-      // Keep the original slug if the source contains malformed escaping.
-    }
     slug = slug.replaceFirst(RegExp(r'^مشاهدة-مباراة-?'), '');
     slug = slug.replaceFirst(RegExp(r'-(?:بث|مباشر|ماجد|اليوم).*$'), '');
     slug = slug.replaceAll('-و-', ' × ');
