@@ -17,6 +17,7 @@ dependencies:
   url_launcher: 6.3.0
   html: 0.15.6
   webview_flutter: 4.6.0
+  flutter_inappwebview: 6.1.5
   # خط عربي احترافي؛ يبقى للخط النظامي fallback عند تعذّر التنزيل.
   google_fonts: ^6.2.1
 
