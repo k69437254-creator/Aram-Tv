@@ -5,7 +5,7 @@ void main() {
   group('MajedSportAdFilter', () {
     test('parses domain blocking rules from EasyList format', () {
       final rule = MajedSportAdFilter.parseDomainRule(
-        '||ads.example.test^$script,third-party',
+        '||ads.example.test^\$script,third-party',
       );
 
       expect(rule, isNotNull);
@@ -15,7 +15,7 @@ void main() {
 
     test('parses allow exceptions and ignores path rules', () {
       final exception = MajedSportAdFilter.parseDomainRule(
-        '@@||media.example.test^$media',
+        '@@||media.example.test^\$media',
       );
       final pathRule = MajedSportAdFilter.parseDomainRule(
         '||cdn.example.test/ads/banner.js^',
@@ -66,7 +66,7 @@ void main() {
     test('honors filter exceptions and protects the Majed player', () {
       final filter = MajedSportAdFilter.forTesting(
         filterText: '||ads.example.test^\n'
-            '@@||ads.example.test^$document\n',
+            '@@||ads.example.test^\$document\n',
       );
 
       expect(
