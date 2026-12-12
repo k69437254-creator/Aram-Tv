@@ -193,8 +193,12 @@ class MajedSportService {
   }
 
   static String _titleFromUri(Uri uri) {
-    if (uri.pathSegments.isEmpty) return 'مباراة';
-    var slug = uri.pathSegments.last;
+    // WordPress permalinks end with '/', leaving an empty final segment.
+    final segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList(growable: false);
+    if (segments.isEmpty) return 'مباراة';
+    var slug = segments.last;
     try {
       slug = Uri.decodeComponent(slug);
     } on FormatException {
