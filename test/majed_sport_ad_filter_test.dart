@@ -7,7 +7,6 @@ void main() {
       final rule = MajedSportAdFilter.parseDomainRule(
         '||ads.example.test^\$script,third-party',
       );
-
       expect(rule, isNotNull);
       expect(rule!.domain, 'ads.example.test');
       expect(rule.exception, isFalse);
@@ -20,7 +19,6 @@ void main() {
       final pathRule = MajedSportAdFilter.parseDomainRule(
         '||cdn.example.test/ads/banner.js^',
       );
-
       expect(exception, isNotNull);
       expect(exception!.domain, 'media.example.test');
       expect(exception.exception, isTrue);
@@ -29,81 +27,58 @@ void main() {
 
     test('blocks common third-party ad domains using built-in rules', () {
       final filter = MajedSportAdFilter.forTesting();
+      expect(filter.shouldBlock(Uri.parse('https://pagead2.googlesyndication.com/pagead/js/ads.js')), isTrue);
+      expect(filter.shouldBlock(Uri.parse('https://yallashot.cyou/player/sample-match/')), isFalse);
+    });
 
-      expect(
-        filter.shouldBlock(
-          Uri.parse('https://pagead2.googlesyndication.com/pagead/js/ads.js'),
-        ),
-        isTrue,
+    test('parses AdGuard hosts-file entries', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '0.0.0.0 ads-host.example.test tracker.example.test\n127.0.0.1 metrics.example.test\n',
       );
-      expect(
-        filter.shouldBlock(
-          Uri.parse('https://yallashot.cyou/player/sample-match/'),
-        ),
-        isFalse,
-      );
+      expect(filter.shouldBlock(Uri.parse('https://ads-host.example.test/banner.js')), isTrue);
+      expect(filter.shouldBlock(Uri.parse('https://sub.tracker.example.test/pixel')), isTrue);
+      expect(filter.shouldBlock(Uri.parse('https://metrics.example.test/pixel')), isTrue);
     });
 
     test('blocks a listed domain and its subdomains', () {
-      final filter = MajedSportAdFilter.forTesting(
-        filterText: '||ads.example.test^\n',
-      );
-
-      expect(
-        filter.shouldBlock(Uri.parse('https://ads.example.test/ad.js')),
-        isTrue,
-      );
-      expect(
-        filter.shouldBlock(Uri.parse('https://sub.ads.example.test/ad.js')),
-        isTrue,
-      );
-      expect(
-        filter.shouldBlock(Uri.parse('https://notads.example.test/ad.js')),
-        isFalse,
-      );
+      final filter = MajedSportAdFilter.forTesting(filterText: '||ads.example.test^\n');
+      expect(filter.shouldBlock(Uri.parse('https://ads.example.test/ad.js')), isTrue);
+      expect(filter.shouldBlock(Uri.parse('https://sub.ads.example.test/ad.js')), isTrue);
+      expect(filter.shouldBlock(Uri.parse('https://notads.example.test/ad.js')), isFalse);
     });
 
     test('honors filter exceptions and protects the Majed player', () {
       final filter = MajedSportAdFilter.forTesting(
-        filterText: '||ads.example.test^\n'
-            '@@||ads.example.test^\$document\n',
+        filterText: '||ads.example.test^\n@@||ads.example.test^\$document\n',
       );
+      expect(filter.shouldBlock(Uri.parse('https://ads.example.test/ad.js')), isFalse);
+      expect(filter.shouldBlock(Uri.parse('https://yallashot.cyou/player/sample-match/')), isFalse);
+    });
 
-      expect(
-        filter.shouldBlock(Uri.parse('https://ads.example.test/ad.js')),
-        isFalse,
+    test('protects third-party player HTML unless it is a known ad host', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '||stream-host.example.test^\n'
+            '||doubleclick.net^\n',
       );
       expect(
-        filter.shouldBlock(
-          Uri.parse('https://yallashot.cyou/player/sample-match/'),
+        filter.shouldBlockEmbeddedDocument(
+          Uri.parse('https://stream-host.example.test/embed/player'),
         ),
         isFalse,
+      );
+      expect(
+        filter.shouldBlockEmbeddedDocument(
+          Uri.parse('https://doubleclick.net/frame'),
+        ),
+        isTrue,
       );
     });
 
     test('never blocks common video and HLS media resources', () {
-      final filter = MajedSportAdFilter.forTesting(
-        filterText: '||stream-adlisted.example.test^\n',
-      );
-
-      expect(
-        filter.shouldBlock(
-          Uri.parse('https://stream-adlisted.example.test/live/index.m3u8'),
-        ),
-        isFalse,
-      );
-      expect(
-        filter.shouldBlock(
-          Uri.parse('https://stream-adlisted.example.test/segment-001.ts'),
-        ),
-        isFalse,
-      );
-      expect(
-        filter.shouldBlock(
-          Uri.parse('https://stream-adlisted.example.test/video.mp4'),
-        ),
-        isFalse,
-      );
+      final filter = MajedSportAdFilter.forTesting(filterText: '||stream-adlisted.example.test^\n');
+      expect(filter.shouldBlock(Uri.parse('https://stream-adlisted.example.test/live/index.m3u8')), isFalse);
+      expect(filter.shouldBlock(Uri.parse('https://stream-adlisted.example.test/segment-001.ts')), isFalse);
+      expect(filter.shouldBlock(Uri.parse('https://stream-adlisted.example.test/video.mp4')), isFalse);
     });
   });
 }
