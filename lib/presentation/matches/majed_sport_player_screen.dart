@@ -466,7 +466,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   // blocks of the actual stream iframe.
                   if (_isHtmlDocumentRequest(request)) {
                     if (!_adFilter.shouldBlockEmbeddedDocument(uri)) return null;
-                  } else if (!_adFilter.shouldBlock(uri)) {
+                  } else if (!_adFilter.shouldBlockPlayerSubresource(uri)) {
                     return null;
                   }
                   _recordBlockedRequest();

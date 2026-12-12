@@ -162,6 +162,19 @@ class MajedSportAdFilter {
     return _matchesAny(host, _builtInBlockedDomains);
   }
 
+  /// Fail-safe policy for resources requested by an embedded player.
+  /// Remote EasyList/hosts lists are intentionally NOT applied here: they can
+  /// classify a provider's shared CDN or player JS/CSS as an ad domain.
+  /// Only the small, explicit built-in ad-host set is blocked in this path.
+  bool shouldBlockPlayerSubresource(Uri uri) {
+    if (uri.scheme != 'https' && uri.scheme != 'http') return false;
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty || _isMediaRequest(uri)) return false;
+    if (_matchesAny(host, _protectedDomains)) return false;
+    if (_matchesAny(host, _allowedDomains)) return false;
+    return _matchesAny(host, _builtInBlockedDomains);
+  }
+
   static bool _isMediaRequest(Uri uri) => _mediaPath.hasMatch(uri.path);
 
   static bool _matchesAny(String host, Set<String> domains) {
