@@ -5,6 +5,7 @@ import '../../core/utils/constants.dart';
 import '../announcements/announcements_screen.dart';
 import 'screens/phone_home_screen.dart';
 import '../matches/match_guide_screen.dart';
+import '../matches/majed_sport_screen.dart';
 import 'screens/phone_settings_screen.dart';
 import 'screens/studio_hub_screen.dart';
 
@@ -21,6 +22,7 @@ class _PhoneShellState extends State<PhoneShell> {
   static const _screens = [
     PhoneHomeScreen(),
     MatchGuideScreen(),
+    MajedSportScreen(),
     StudioHubScreen(),
     PhoneSettingsScreen(),
     AnnouncementsScreen(),
@@ -29,6 +31,7 @@ class _PhoneShellState extends State<PhoneShell> {
   static const _items = [
     (icon: Icons.live_tv_rounded, labelKey: 'home'),
     (icon: Icons.sports_soccer_rounded, labelKey: 'matches'),
+    (icon: Icons.live_tv_rounded, labelKey: 'majed_sport'),
     (icon: Icons.satellite_alt_rounded, labelKey: 'studio'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),

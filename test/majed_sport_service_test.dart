@@ -1,0 +1,86 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:aram_tv/services/sports/majed_sport_service.dart';
+
+void main() {
+  group('MajedSportService parsing', () {
+    test('parses match cards and their live state', () {
+      const html = """
+        <div class="AY_Match live">
+          <a href="/مشاهدة-مباراة-الاتفاق-و-الحزم-بث-مباشر/"></a>
+          <span>الاتفاق</span><span>04:25 PM</span><span>0 - 0</span>
+          <span>جارية الآن</span><span>الحزم</span>
+          <span>السعودية, الدوري السعودي</span>
+        </div>
+        <div class="AY_Match finished">
+          <a href="/مشاهدة-مباراة-برشلونة-و-ريال-مدريد/"></a>
+          <span>برشلونة</span><span>انتهت</span>
+        </div>
+      """;
+
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+      );
+
+      expect(matches, hasLength(2));
+      expect(matches.first.title, 'الاتفاق × الحزم');
+      expect(matches.first.status, MajedSportMatchStatus.live);
+      expect(matches.first.kickoffText, '04:25 PM');
+      expect(matches.first.league, 'الدوري السعودي');
+      expect(matches.last.status, MajedSportMatchStatus.finished);
+    });
+
+    test('ignores links outside the Majed Sport host', () {
+      const html = """
+        <div class="AY_Match live">
+          <a href="https://not-majedsport.example/match"></a>
+          <span>Unknown match</span>
+        </div>
+      """;
+
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+      );
+      expect(matches, isEmpty);
+    });
+
+    test('extracts the player page advertised by iframe data-src', () {
+      const html = """
+        <html><body>
+          <iframe data-src="https://yallashot.cyou/player/paris-saint-germain-vs-paris-fc/"></iframe>
+        </body></html>
+      """;
+
+      final uri = MajedSportService.parsePlayerUri(
+        html,
+        baseUri: Uri.parse('https://majedsport.lat/match/'),
+      );
+
+      expect(uri.host, 'yallashot.cyou');
+      expect(uri.path, '/player/paris-saint-germain-vs-paris-fc/');
+    });
+
+    test('rejects player links on unapproved hosts', () {
+      const html = """
+        <html><body>
+          <iframe src="https://unexpected.example/player"></iframe>
+        </body></html>
+      """;
+
+      expect(
+        () => MajedSportService.parsePlayerUri(
+          html,
+          baseUri: Uri.parse('https://majedsport.lat/match/'),
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('maps yesterday, today, and tomorrow routes', () {
+      expect(MajedSportDay.yesterday.path, 'matches-yesterday/');
+      expect(MajedSportDay.today.path, 'matches-today/');
+      expect(MajedSportDay.tomorrow.path, 'matches-tomorrow/');
+    });
+  });
+}

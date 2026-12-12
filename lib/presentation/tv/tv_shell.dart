@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
+import '../matches/majed_sport_screen.dart';
 import 'screens/tv_epg_screen.dart';
 import 'screens/tv_home_screen.dart';
 import 'screens/tv_pairing_screen.dart';
@@ -21,6 +22,7 @@ class _TvShellState extends State<TvShell> {
   static const _screens = [
     TvHomeScreen(),
     MatchGuideScreen(isTv: true),
+    MajedSportScreen(isTv: true),
     TvEpgScreen(),
     TvPairingScreen(),
     AnnouncementsScreen(),
@@ -29,6 +31,7 @@ class _TvShellState extends State<TvShell> {
   static const _items = [
     (icon: Icons.live_tv_rounded, label: 'القنوات'),
     (icon: Icons.sports_soccer_rounded, label: 'المباريات'),
+    (icon: Icons.live_tv_rounded, label: 'ماجد سبورت'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
     (icon: Icons.campaign_rounded, label: 'الإعلانات'),
