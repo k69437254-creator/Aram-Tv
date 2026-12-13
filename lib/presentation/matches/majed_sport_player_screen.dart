@@ -41,7 +41,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   // media player. Cross-origin frames can play video without exposing media state.
   bool _playerStateKnown = false;
   bool _showPlaybackHint = false;
-  bool _landscape = true;
+  bool _landscape = false;
   int _autoplayAttempts = 0;
   int _blockedRequests = 0;
   List<int> _servers = const [1, 2];
@@ -59,13 +59,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     try {
       if (!widget.isTv) {
         await SystemChrome.setPreferredOrientations(const [
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.portraitDown,
         ]);
       }
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-      // Important: do not create the Android platform WebView using portrait
-      // constraints and then rotate it while its Surface is being initialized.
+      // Start in portrait. The viewer can rotate to landscape using the control.
       await Future<void>.delayed(const Duration(milliseconds: 450));
       await WidgetsBinding.instance.endOfFrame;
     } catch (_) {
@@ -140,7 +139,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       });
     }
     _autoplayTimer = Timer.periodic(const Duration(milliseconds: 1100), (timer) {
-      if (!mounted || _playing || _autoplayAttempts >= 35) {
+      if (!mounted || _playing || _autoplayAttempts >= 6) {
         timer.cancel();
         return;
       }
@@ -212,13 +211,23 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final playing = state['playing'] == true;
     final playerStateKnown = state['playerDetected'] == true;
 
-    setState(() {
-      _playing = playing;
-      _playerStateKnown = playerStateKnown;
-      _servers = servers.isEmpty ? const [1, 2] : servers;
-      _qualities = qualities;
-      if (playing) _showPlaybackHint = false;
-    });
+    final nextServers = servers.isEmpty ? const [1, 2] : servers;
+    // State polling runs in the background; avoid rebuilding the platform WebView
+    // every two seconds when nothing has actually changed.
+    final stateChanged = _playing != playing ||
+        _playerStateKnown != playerStateKnown ||
+        _servers.join(',') != nextServers.join(',') ||
+        jsonEncode(_qualities) != jsonEncode(qualities) ||
+        (playing && _showPlaybackHint);
+    if (stateChanged && mounted) {
+      setState(() {
+        _playing = playing;
+        _playerStateKnown = playerStateKnown;
+        _servers = nextServers;
+        _qualities = qualities;
+        if (playing) _showPlaybackHint = false;
+      });
+    }
     if (playing) {
       _autoplayTimer?.cancel();
       _playbackHintTimer?.cancel();
@@ -635,7 +644,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
     const CHANNEL = 'aram-majed-player-v3';
     const frameId = Math.random().toString(36).slice(2);
-    const promoText = /توقعات|المراهنات|مراهنات|رهانات|615\s*ألف|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement/i;
+    const promoText = /توقعات|المراهنات|مراهنات|رهانات|615\s*ألف|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|تلجرام|تيليجرام|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement/i;
     const shareText = /share|sharing|مشاركة|مشاركه|telegram\s*share/i;
     const toolText = /<\s*\/?\s*>|embed|source\s*code|تحديث\s*المصدر|refresh\s*player|reload\s*player/i;
 
@@ -721,16 +730,16 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       for (const element of document.querySelectorAll('div,section,aside,article,dialog,a')) {
         if (element.dataset && element.dataset.aramPromoChecked === '1') continue;
         const text = cleanText(element.innerText || element.textContent);
-        if (!text || text.length > 900 || !promoText.test(text) || isPlayerContainer(element)) continue;
-        const style = getComputedStyle(element);
+        if (!text || text.length > 900 || !promoText.test(text)) continue;
         const rect = element.getBoundingClientRect();
         const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
         const marked = /popup|modal|advert|banner|promo|sponsor|overlay|telegram|betting/i.test(marker);
-        const floating = style.position === 'fixed' || style.position === 'absolute';
-        if ((marked || floating) && rect.width > 80 && rect.height > 30 &&
+        // Avoid hiding a player wrapper, but allow an explicitly marked promo
+        // overlay to be removed even if the site nests an ad iframe inside it.
+        if (isPlayerContainer(element) && !marked) continue;
+        if (rect.width > 80 && rect.height > 30 &&
             rect.width < window.innerWidth * 1.02 && rect.height < window.innerHeight * 0.9) {
           if (element.dataset) element.dataset.aramPromoChecked = '1';
-          // Hide only the matching element itself. Never walk up and hide its player parent.
           hideElement(element);
         }
       }
@@ -832,7 +841,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     function playerIsPlaying() {
       if (Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended)) return true;
       try { if(typeof window.jwplayer==='function'){const p=window.jwplayer();if(p&&p.getState&&p.getState()==='playing')return true;} } catch (_) {}
-      try { if(window.videojs&&window.videojs.getPlayers)return Object.values(window.videojs.getPlayers()||{}).some(p=>p&&p.paused&&!p.paused()); } catch (_) {}
+      try { if(window.videojs&&window.videojs.getPlayers)return Object.values(window.videojs.getPlayers()||{}).some(p=>p&&typeof p.paused==='function'&&!p.paused()); } catch (_) {}
       return false;
     }
     function hasRecognizablePlayer() {
@@ -861,7 +870,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         const nodes=Array.from(document.querySelectorAll(selectors));
         const start=nodes.find(isVisible) || Array.from(document.querySelectorAll('button,a,[role="button"],[onclick],div,span')).find(el=>
           isVisible(el) && /اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^play$|^تشغيل$/i.test(labelOf(el)) && labelOf(el).length<100);
-        if(start){try{start.click();}catch(_){}}
+        // Prevent repeated taps on the provider's play overlay from restarting
+        // the player while the native retry timer is still active.
+        if(start && Date.now() - (window.__aramPlayClickAt || 0) > 5000){
+          window.__aramPlayClickAt=Date.now();
+          try{start.click();}catch(_){}
+        }
       }
       const playing=playerIsPlaying();
       if(playing){window.__aramPlaybackActive=true;removeProviderControlsAfterPlay();}
@@ -885,12 +899,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
     function scanAndClean() {
       const buttons=collectServerButtons();
-      if(!window.__aramInitialServerClicked&&buttons[1].length){
-        window.__aramInitialServerClicked=true;
-        try{buttons[1][0].click();}catch(_){}
-        setTimeout(tryAutoplay,800);
-      }
-      if(window.__aramInitialServerClicked)hideServerRows(buttons);
+      // Do not click Server 1 on page initialization. Some providers navigate or
+      // reload when a server tab is clicked, which can create a refresh loop.
+      if(buttons[1].length && buttons[2].length)hideServerRows(buttons);
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
       removePromotionalOverlays();
@@ -927,7 +938,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
     scanAndClean();
     try{new MutationObserver(()=>{if(window.__aramScanPending)return;window.__aramScanPending=true;setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);}).observe(document.documentElement,{childList:true,subtree:true});}catch(_){}
-    let tries=0;const timer=setInterval(()=>{tries++;const playing=tryAutoplay();scanAndClean();if(playing||tries>=35)clearInterval(timer);},1000);
-    setInterval(sendState,1800);
+    // Use a small number of delayed retries instead of clicking the player
+    // every second for 35 seconds. Native code also performs bounded retries.
+    setTimeout(()=>{tryAutoplay();scanAndClean();sendState();},800);
+    setTimeout(()=>{if(!playerIsPlaying())tryAutoplay();sendState();},2400);
+    setInterval(sendState,2400);
   })();''';
 }
