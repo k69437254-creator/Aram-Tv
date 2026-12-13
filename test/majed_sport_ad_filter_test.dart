@@ -55,6 +55,38 @@ void main() {
       expect(filter.shouldBlock(Uri.parse('https://yallashot.cyou/player/sample-match/')), isFalse);
     });
 
+    test('keeps official match and player hosts allowed even if a remote list flags them', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '||majedsport.lat^\n||yallashot.cyou^\n',
+      );
+      expect(
+        filter.shouldBlock(Uri.parse('https://majedsport.lat/matches-today/')),
+        isFalse,
+      );
+      expect(
+        filter.shouldBlock(Uri.parse('https://yallashot.cyou/player/match/')),
+        isFalse,
+      );
+      expect(
+        filter.shouldBlockEmbeddedDocument(Uri.parse('https://yallashot.cyou/player/match/')),
+        isFalse,
+      );
+      expect(
+        filter.shouldBlockPlayerSubresource(Uri.parse('https://yallashot.cyou/assets/player.js')),
+        isFalse,
+      );
+    });
+
+    test('honors filter exceptions for embedded documents on known ad hosts', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '@@||doubleclick.net^\n',
+      );
+      expect(
+        filter.shouldBlockEmbeddedDocument(Uri.parse('https://doubleclick.net/frame')),
+        isFalse,
+      );
+    });
+
     test('protects third-party player HTML unless it is a known ad host', () {
       final filter = MajedSportAdFilter.forTesting(
         filterText: '||stream-host.example.test^\n'

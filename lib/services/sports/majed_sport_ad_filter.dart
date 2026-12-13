@@ -158,7 +158,11 @@ class MajedSportAdFilter {
   bool shouldBlockEmbeddedDocument(Uri uri) {
     if (uri.scheme != 'https' && uri.scheme != 'http') return false;
     final host = uri.host.toLowerCase();
-    if (host.isEmpty || _matchesAny(host, _protectedDomains)) return false;
+    if (host.isEmpty ||
+        _matchesAny(host, _protectedDomains) ||
+        _matchesAny(host, _allowedDomains)) {
+      return false;
+    }
     return _matchesAny(host, _builtInBlockedDomains);
   }
 

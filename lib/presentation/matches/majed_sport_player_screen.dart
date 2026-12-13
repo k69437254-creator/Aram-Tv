@@ -37,6 +37,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   bool _loading = true;
   bool _failed = false;
   bool _playing = false;
+  // Only show a delayed-start warning when the page exposes a recognizable
+  // media player. Cross-origin frames can play video without exposing media state.
+  bool _playerStateKnown = false;
   bool _showPlaybackHint = false;
   bool _landscape = true;
   int _autoplayAttempts = 0;
@@ -130,6 +133,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   void _startAutoplay() {
     _autoplayTimer?.cancel();
     _autoplayAttempts = 0;
+    if (mounted) {
+      setState(() {
+        _playerStateKnown = false;
+        _showPlaybackHint = false;
+      });
+    }
     _autoplayTimer = Timer.periodic(const Duration(milliseconds: 1100), (timer) {
       if (!mounted || _playing || _autoplayAttempts >= 35) {
         timer.cancel();
@@ -140,7 +149,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     });
     _playbackHintTimer?.cancel();
     _playbackHintTimer = Timer(const Duration(seconds: 18), () {
-      if (mounted && !_playing) setState(() => _showPlaybackHint = true);
+      // Avoid a false warning for providers whose cross-origin frame does not
+      // expose media state to the embedding WebView.
+      if (mounted && !_playing && _playerStateKnown) {
+        setState(() => _showPlaybackHint = true);
+      }
     });
   }
 
@@ -197,9 +210,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
             .toList()
         : <Map<String, dynamic>>[];
     final playing = state['playing'] == true;
+    final playerStateKnown = state['playerDetected'] == true;
 
     setState(() {
       _playing = playing;
+      _playerStateKnown = playerStateKnown;
       _servers = servers.isEmpty ? const [1, 2] : servers;
       _qualities = qualities;
       if (playing) _showPlaybackHint = false;
@@ -360,7 +375,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: const Color(0xB8000000),
+        color: const Color(0x88000000),
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),
@@ -418,6 +433,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   setState(() {
                     _loading = true;
                     _failed = false;
+                    _playing = false;
+                    _playerStateKnown = false;
+                    _showPlaybackHint = false;
                   });
                 },
                 onLoadStop: (controller, url) {
@@ -569,16 +587,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
               bottom: 8,
               child: SafeArea(
                 top: false,
-                child: Container(
+                child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 8,
                   ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xD9000000),
-                    borderRadius: BorderRadius.circular(34),
-                    border: Border.all(color: Colors.white12),
-                  ),
+                  // Keep the actions, but remove the wide black capsule behind them.
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
@@ -821,6 +835,19 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       try { if(window.videojs&&window.videojs.getPlayers)return Object.values(window.videojs.getPlayers()||{}).some(p=>p&&p.paused&&!p.paused()); } catch (_) {}
       return false;
     }
+    function hasRecognizablePlayer() {
+      if (document.querySelector('video, audio')) return true;
+      try { if (typeof window.jwplayer === 'function' && window.jwplayer()) return true; } catch (_) {}
+      try {
+        if (window.videojs && typeof window.videojs.getPlayers === 'function' &&
+            Object.keys(window.videojs.getPlayers() || {}).length > 0) return true;
+      } catch (_) {}
+      try {
+        const hls = window.hls || window.HlsInstance || window.__hls;
+        if (hls) return true;
+      } catch (_) {}
+      return false;
+    }
     function tryAutoplay() {
       const videos=Array.from(document.querySelectorAll('video'));
       for(const video of videos){
@@ -849,7 +876,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       const buttons=collectServerButtons();
       const playing=playerIsPlaying();
       if(playing){window.__aramPlaybackActive=true;removeProviderControlsAfterPlay();}
-      return {frameId:frameId,playing:playing,servers:[1,2].filter(n=>buttons[n].length>0),qualities:collectQualityOptions()};
+      return {frameId:frameId,playing:playing,playerDetected:hasRecognizablePlayer(),servers:[1,2].filter(n=>buttons[n].length>0),qualities:collectQualityOptions()};
     }
     function sendState() {
       const state=localState();
@@ -896,7 +923,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       window.__aramFrameStates=window.__aramFrameStates||{};
       window.__aramDispatch=(command,payload)=>window.postMessage({channel:CHANNEL,type:'command',command:command,payload:payload||null},'*');
       window.__aramRefreshState=()=>{scanAndClean();document.querySelectorAll('iframe').forEach(f=>{try{f.contentWindow.postMessage({channel:CHANNEL,type:'refresh-state'},'*');}catch(_){}});};
-      window.__aramGetState=()=>{const states=Object.values(window.__aramFrameStates||{});const qualities=[];const servers=new Set();let playing=false;for(const s of states){playing=playing||s.playing===true;(s.servers||[]).forEach(n=>servers.add(n));(s.qualities||[]).forEach(q=>qualities.push(Object.assign({},q,{frameId:s.frameId})));}return {playing:playing,servers:Array.from(servers),qualities:qualities};};
+      window.__aramGetState=()=>{const states=Object.values(window.__aramFrameStates||{});const qualities=[];const servers=new Set();let playing=false;let playerDetected=false;for(const s of states){playing=playing||s.playing===true;playerDetected=playerDetected||s.playerDetected===true;(s.servers||[]).forEach(n=>servers.add(n));(s.qualities||[]).forEach(q=>qualities.push(Object.assign({},q,{frameId:s.frameId})));}return {playing:playing,playerDetected:playerDetected,servers:Array.from(servers),qualities:qualities};};
     }
     scanAndClean();
     try{new MutationObserver(()=>{if(window.__aramScanPending)return;window.__aramScanPending=true;setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);}).observe(document.documentElement,{childList:true,subtree:true});}catch(_){}
