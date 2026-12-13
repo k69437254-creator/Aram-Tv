@@ -39,4 +39,21 @@ void main() {
     expect(player, contains(r"'السيرفر $number'"));
     expect(player, contains('window.__aramDispatch'));
   });
+
+  test('playback is confirmed only after decoded video time advances', () {
+    expect(player, contains('video.readyState < 2'));
+    expect(player, contains('video.videoWidth <= 0 || video.videoHeight <= 0'));
+    expect(player, contains('currentTime - progress.anchorTime >= 0.35'));
+    expect(player, contains('now - progress.startedAt >= 900'));
+    expect(player, contains('player.getPosition()'));
+  });
+
+  test('promotional cleanup never hides an ancestor containing the player', () {
+    expect(player, contains('if (isPlayerContainer(node)) break;'));
+    expect(player, contains('isPlayerContainer(root)) continue;'));
+    expect(
+      player,
+      isNot(contains('(!isPlayerContainer(node) || explicitOverlay || floating)')),
+    );
+  });
 }

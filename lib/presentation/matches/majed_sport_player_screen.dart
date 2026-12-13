@@ -670,6 +670,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       for (let node = element, depth = 0;
            node && node !== document.body && node !== document.documentElement && depth < 7;
            node = node.parentElement, depth++) {
+        // Never choose a node that contains the actual video, iframe, or canvas.
+        // A promotional label can be nested inside the player page itself.
+        if (isPlayerContainer(node)) break;
         const rect = node.getBoundingClientRect();
         const style = getComputedStyle(node);
         const marker = ((node.id || '') + ' ' + String(node.className || '')).toLowerCase();
@@ -681,15 +684,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           Number.isFinite(z) && z >= 3;
         const suitableSize = rect.width > 100 && rect.height > 55 &&
           rect.width < window.innerWidth * 1.03 && rect.height < window.innerHeight * 0.92;
-        const actionCount = node.querySelectorAll('button,a,[role=\"button\"]').length;
-        const explicitOverlay = dialog || marked;
-        if (suitableSize && (explicitOverlay || floating || actionCount > 0) &&
-            (!isPlayerContainer(node) || explicitOverlay || floating)) {
+        const actionCount = node.querySelectorAll('button,a,[role="button"]').length;
+        if (suitableSize && (dialog || marked || floating || actionCount > 0)) {
           best = node;
         }
-        // Never climb into the whole player/page shell merely because a
-        // promotional text node is visually positioned over the stream.
-        if (isPlayerContainer(node) && !explicitOverlay) break;
       }
       return best;
     }
@@ -704,8 +702,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         const promotional = promoText.test(text) || antiAdblockText.test(text);
         if (!promotional) continue;
 
+        if (isPlayerContainer(element)) continue;
         const root = promotionalRoot(element);
-        if (!root || root === document.body || root === document.documentElement) continue;
+        if (!root || root === document.body || root === document.documentElement ||
+            isPlayerContainer(root)) continue;
 
         if (antiAdblock && root.dataset && root.dataset.aramRetryClicked !== '1') {
           const retry = Array.from(root.querySelectorAll(
@@ -866,9 +866,99 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       return false;
     }
     function playerIsPlaying() {
-      if (Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended)) return true;
-      try { if(typeof window.jwplayer==='function'){const p=window.jwplayer();if(p&&p.getState&&p.getState()==='playing')return true;} } catch (_) {}
-      try { if(window.videojs&&window.videojs.getPlayers)return Object.values(window.videojs.getPlayers()||{}).some(p=>p&&typeof p.paused==='function'&&!p.paused()); } catch (_) {}
+      const now = Date.now();
+      const progressByVideo = window.__aramMediaProgress ||
+        (window.__aramMediaProgress = new WeakMap());
+
+      for (const video of document.querySelectorAll('video')) {
+        // "paused === false" only means play was requested. It does not prove
+        // that the stream delivered decoded frames or that playback advanced.
+        if (video.paused || video.ended || video.readyState < 2 ||
+            video.videoWidth <= 0 || video.videoHeight <= 0) continue;
+
+        const currentTime = Number(video.currentTime) || 0;
+        let progress = progressByVideo.get(video);
+        if (!progress || currentTime < progress.lastTime - 0.25) {
+          progress = {
+            anchorTime: currentTime,
+            startedAt: now,
+            lastTime: currentTime,
+            lastAdvanceAt: 0,
+            confirmed: false
+          };
+          progressByVideo.set(video, progress);
+          continue;
+        }
+
+        if (currentTime > progress.lastTime + 0.05) {
+          progress.lastTime = currentTime;
+          progress.lastAdvanceAt = now;
+          if (now - progress.startedAt >= 900 &&
+              currentTime - progress.anchorTime >= 0.35) {
+            progress.confirmed = true;
+          }
+        }
+
+        if (!progress.lastAdvanceAt && now - progress.startedAt > 1800) {
+          progress.anchorTime = currentTime;
+          progress.startedAt = now;
+          progress.lastTime = currentTime;
+        } else if (progress.lastAdvanceAt &&
+                   now - progress.lastAdvanceAt > 1800 &&
+                   !progress.confirmed) {
+          progress.anchorTime = currentTime;
+          progress.startedAt = now;
+          progress.lastTime = currentTime;
+          progress.lastAdvanceAt = 0;
+        }
+
+        if (progress.confirmed && progress.lastAdvanceAt &&
+            now - progress.lastAdvanceAt <= 1800) {
+          return true;
+        }
+      }
+
+      // JWPlayer can expose position even when its underlying video element is
+      // not directly accessible. Require position movement, not just "playing".
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && player.getState && player.getState() === 'playing' &&
+              typeof player.getPosition === 'function') {
+            const position = Number(player.getPosition()) || 0;
+            let progress = window.__aramJwProgress;
+            if (!progress || position < progress.lastPosition - 0.25) {
+              progress = {
+                anchorPosition: position,
+                startedAt: now,
+                lastPosition: position,
+                lastAdvanceAt: 0,
+                confirmed: false
+              };
+            } else if (position > progress.lastPosition + 0.05) {
+              progress.lastPosition = position;
+              progress.lastAdvanceAt = now;
+              if (now - progress.startedAt >= 900 &&
+                  position - progress.anchorPosition >= 0.35) {
+                progress.confirmed = true;
+              }
+            }
+            if (progress.lastAdvanceAt && now - progress.lastAdvanceAt > 1800 &&
+                !progress.confirmed) {
+              progress.anchorPosition = position;
+              progress.startedAt = now;
+              progress.lastPosition = position;
+              progress.lastAdvanceAt = 0;
+            }
+            window.__aramJwProgress = progress;
+            if (progress.confirmed && progress.lastAdvanceAt &&
+                now - progress.lastAdvanceAt <= 1800) {
+              return true;
+            }
+          }
+        }
+      } catch (_) {}
+
       return false;
     }
     function hasRecognizablePlayer() {
