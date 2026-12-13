@@ -23,7 +23,6 @@ class _PhoneShellState extends State<PhoneShell> {
     PhoneHomeScreen(),
     MatchGuideScreen(),
     MajedSportScreen(),
-    StudioHubScreen(),
     PhoneSettingsScreen(),
     AnnouncementsScreen(),
   ];
@@ -32,7 +31,6 @@ class _PhoneShellState extends State<PhoneShell> {
     (icon: Icons.live_tv_rounded, labelKey: 'home'),
     (icon: Icons.sports_soccer_rounded, labelKey: 'matches'),
     (icon: Icons.live_tv_rounded, labelKey: 'majed_sport'),
-    (icon: Icons.satellite_alt_rounded, labelKey: 'studio'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
   ];

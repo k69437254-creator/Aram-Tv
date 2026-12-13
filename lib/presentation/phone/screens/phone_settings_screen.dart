@@ -4,6 +4,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/constants.dart';
 import 'developer_screen.dart';
 import 'phone_pairing_screen.dart';
+import 'studio_hub_screen.dart';
 
 class PhoneSettingsScreen extends StatelessWidget {
   const PhoneSettingsScreen({super.key});
@@ -24,6 +25,8 @@ class PhoneSettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
+          _studioAction(context),
+          const SizedBox(height: 14),
           GlassPanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -53,6 +56,92 @@ class PhoneSettingsScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+
+  Widget _studioAction(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () {
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const StudioHubScreen(),
+            ),
+          );
+        },
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+              colors: [Color(0xFF17384A), Color(0xFF111D2C)],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: AppColors.accentPrimary.withOpacity(0.42),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.accentPrimary.withOpacity(0.08),
+                blurRadius: 20,
+                offset: const Offset(0, 7),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: AppColors.accentPrimary.withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: const Icon(
+                    Icons.tune_rounded,
+                    color: AppColors.accentPrimary,
+                    size: 25,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'استوديو آرام',
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'إدارة الأقمار والترددات والقنوات وإعدادات المكتبة',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 11,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_left_rounded,
+                  color: AppColors.accentPrimary,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

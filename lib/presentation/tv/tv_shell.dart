@@ -31,7 +31,7 @@ class _TvShellState extends State<TvShell> {
   static const _items = [
     (icon: Icons.live_tv_rounded, label: 'القنوات'),
     (icon: Icons.sports_soccer_rounded, label: 'المباريات'),
-    (icon: Icons.live_tv_rounded, label: 'ماجد سبورت'),
+    (icon: Icons.live_tv_rounded, label: 'قنوات آرام'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
     (icon: Icons.campaign_rounded, label: 'الإعلانات'),
