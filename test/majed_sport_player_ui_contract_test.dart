@@ -56,8 +56,15 @@ void main() {
     expect(start, greaterThanOrEqualTo(0));
     expect(end, greaterThan(start));
     final cleanup = player.substring(start, end);
-    expect(cleanup, contains('function isPlaybackStartControl(element)'));
-    expect(cleanup, contains('function overlapsPlayerSurface(element)'));
+    // These helpers are intentionally declared before the cleanup routine.
+    // Assert their definitions in the full embedded script, and their use in
+    // the cleanup routine, rather than requiring declarations inside the block.
+    final playbackGuard = player.indexOf('function isPlaybackStartControl(element)');
+    final overlapGuard = player.indexOf('function overlapsPlayerSurface(element)');
+    expect(playbackGuard, greaterThanOrEqualTo(0));
+    expect(overlapGuard, greaterThanOrEqualTo(0));
+    expect(playbackGuard, lessThan(start));
+    expect(overlapGuard, lessThan(start));
     expect(cleanup, contains('if (server || isPlaybackStartControl(element)) continue;'));
     expect(cleanup, contains('!overlapsPlayerSurface(element)'));
     expect(cleanup, isNot(contains('const edgeChrome = topLeft || topRight || bottomRight;')));
