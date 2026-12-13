@@ -130,7 +130,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     _autoplayTimer = Timer.periodic(const Duration(milliseconds: 1100), (
       timer,
     ) {
-      if (!mounted || _playing || _autoplayAttempts >= 6) {
+      if (!mounted || _playing || _autoplayAttempts >= 24) {
         timer.cancel();
         return;
       }
@@ -646,8 +646,53 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         hideElement(root);
       }
     }
+    function isPlaybackStartControl(element) {
+      if (!element || !element.matches) return false;
+      const label = labelOf(element);
+      const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
+      const startSelectors = [
+        '.vjs-big-play-button', '.vjs-play-control',
+        '.plyr__control--overlaid', '.plyr__control[data-plyr="play"]',
+        '[data-plyr="play"]', '.jw-display', '.jw-display-icon-container',
+        '.jw-icon-display', '.mejs-overlay-button', '.mejs-playpause-button',
+        '.fp-play', '[aria-label*="play" i]', '[title*="play" i]',
+        '[aria-label*="تشغيل"]', '[title*="تشغيل"]',
+        '[class*="play-button" i]', '[class*="play_button" i]',
+        '[id*="play-button" i]', '[id*="play_button" i]'
+      ].join(',');
+      if (element.matches(startSelectors)) return true;
+      if (/(?:\bplay\b|\bstart\b|\bwatch\b|تشغيل|ابدأ|مشاهدة)/i.test(label)) return true;
+      if (/(?:^|[\s_-])(?:jwplayer|video-js|vjs|plyr|mejs|flowplayer)(?:$|[\s_-])/i.test(marker)) return true;
+      return !!element.closest(
+        '.video-js,.jwplayer,.jwplayer-container,.plyr,.mejs-container,.flowplayer,' +
+        '[class*="player-control" i],[class*="video-control" i]'
+      );
+    }
+
+    function overlapsPlayerSurface(element) {
+      if (!element || !element.getBoundingClientRect) return false;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const area = rect.width * rect.height;
+      for (let node = element.parentElement, depth = 0;
+           node && depth < 8; node = node.parentElement, depth++) {
+        const media = node.querySelectorAll('video,iframe,canvas');
+        for (const surface of media) {
+          if (surface === element) continue;
+          const mediaRect = surface.getBoundingClientRect();
+          const width = Math.max(0, Math.min(rect.right, mediaRect.right) - Math.max(rect.left, mediaRect.left));
+          const height = Math.max(0, Math.min(rect.bottom, mediaRect.bottom) - Math.max(rect.top, mediaRect.top));
+          if (width * height >= area * 0.30) return true;
+        }
+        if (node === document.body || node === document.documentElement) break;
+      }
+      return false;
+    }
+
     function removeShareAndUtilityButtons() {
-      const selector = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],[class*="share" i],[id*="share" i],[class*="social" i],[id*="social" i],[class*="embed" i],[id*="embed" i],[class*="source" i],[id*="source" i]';
+      const selector = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],' +
+        '[class*="share" i],[id*="share" i],[class*="social" i],[id*="social" i],' +
+        '[class*="embed" i],[id*="embed" i],[class*="source" i],[id*="source" i]';
       for (const element of document.querySelectorAll(selector)) {
         if (!isVisible(element) || isPlayerContainer(element)) continue;
         const label = labelOf(element);
@@ -657,10 +702,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           rect.height > 0 && rect.height <= 105;
         const server = serverNumber(element) > 0 ||
           /(?:server|سيرفر)\s*[12١٢]/i.test(label);
-        const play = /play|pause|تشغيل|إيقاف/i.test(label) ||
-          /play|pause/i.test(marker);
-        const share = shareText.test(label) ||
-          /share|social/i.test(marker) ||
+        if (server || isPlaybackStartControl(element)) continue;
+
+        const share = shareText.test(label) || /share|social/i.test(marker) ||
           /(?:t\.me\/share|facebook\.com\/sharer|wa\.me\/|twitter\.com\/intent)/i.test(element.href || '');
         const utility = toolText.test(label + ' ' + marker) ||
           /embed|source|refresh|reload|switch|تحديث|المصدر|تبديل/i.test(label + ' ' + marker);
@@ -672,22 +716,24 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           rect.right >= window.innerWidth * 0.75;
         const bottomRight = small && rect.bottom >= window.innerHeight * 0.66 &&
           rect.right >= window.innerWidth * 0.75;
-        const edgeChrome = topLeft || topRight || bottomRight;
+        const isolatedCornerChrome = (topLeft || topRight || bottomRight) &&
+          !overlapsPlayerSurface(element);
 
-        if (server || play) continue;
-        if (share || utility || fullscreen || edgeChrome) {
+        if (share || utility || fullscreen || isolatedCornerChrome) {
           hideElement(element);
           const parent = element.parentElement;
-          if (parent && parent !== document.body &&
-              parent !== document.documentElement &&
-              !isPlayerContainer(parent)) {
+          if (parent && parent !== document.body && parent !== document.documentElement &&
+              !isPlayerContainer(parent) && !overlapsPlayerSurface(parent) &&
+              !isPlaybackStartControl(parent)) {
             const parentRect = parent.getBoundingClientRect();
             const parentText = cleanText(parent.innerText || parent.textContent);
             const parentHasServer = /(?:server|سيرفر)\s*[12١٢]/i.test(parentText);
             const actions = parent.querySelectorAll(
               'button,a,[role="button"],[onclick],[tabindex],input[type="button"]'
             ).length;
-            if (!parentHasServer && parentRect.width > 0 &&
+            const parentMarker = ((parent.id || '') + ' ' + String(parent.className || '')).toLowerCase();
+            const knownPlayerToolbar = /jwplayer|video-js|plyr|mejs|flowplayer|player-control|video-control/i.test(parentMarker);
+            if (!knownPlayerToolbar && !parentHasServer && parentRect.width > 0 &&
                 parentRect.width <= 190 && parentRect.height > 0 &&
                 parentRect.height <= 130 && actions > 0 && actions <= 4) {
               hideElement(parent);
@@ -696,6 +742,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         }
       }
     }
+
     function removeGenericPlayerControlBars() {
       const controlText = /play|pause|quality|resolution|fullscreen|rotate|rotation|\bhd\b|تشغيل|إيقاف|جودة|دقة|ملء\s*الشاشة|تدوير/i;
       for (const element of document.querySelectorAll('div,nav,ul,section,aside')) {
@@ -1025,8 +1072,38 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }
       sendState();
     }
+    function scheduleAutoplayRecovery() {
+      if (window.__aramAutoplayRecoveryTimer) {
+        clearInterval(window.__aramAutoplayRecoveryTimer);
+      }
+      let attempts = 0;
+      window.__aramAutoplayRecoveryTimer = setInterval(() => {
+        if (playerIsPlaying() || attempts >= 22) {
+          clearInterval(window.__aramAutoplayRecoveryTimer);
+          window.__aramAutoplayRecoveryTimer = null;
+          return;
+        }
+        attempts++;
+        tryAutoplay();
+      }, 1100);
+    }
+
+    document.addEventListener('click', function(event) {
+      const target = event.target && event.target.closest
+        ? event.target.closest('button,a,[role="button"],[onclick],[tabindex]')
+        : null;
+      if (!target || !serverNumber(target)) return;
+      scheduleAutoplayRecovery();
+      setTimeout(tryAutoplay, 450);
+      setTimeout(tryAutoplay, 1250);
+    }, true);
+
     function dispatch(command,payload) {
-      if(command==='server'){clickServer(payload&&payload.number);setTimeout(tryAutoplay,750);}
+      if(command==='server'){
+        clickServer(payload&&payload.number);
+        scheduleAutoplayRecovery();
+        setTimeout(tryAutoplay,750);
+      }
       else if(command==='quality')setQuality(payload);
       else if(command==='play'||command==='autoplay')tryAutoplay();
       else if(command==='pause'){
@@ -1059,6 +1136,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     // every second for 35 seconds. Native code also performs bounded retries.
     setTimeout(()=>{tryAutoplay();scanAndClean();sendState();},800);
     setTimeout(()=>{if(!playerIsPlaying())tryAutoplay();sendState();},2400);
+    scheduleAutoplayRecovery();
     setInterval(sendState,2400);
     setInterval(()=>{
       removeKnownAdContainers();

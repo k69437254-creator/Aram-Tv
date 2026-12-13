@@ -50,13 +50,26 @@ void main() {
     expect(player, contains('Icons.fullscreen_exit_rounded'));
   });
 
-  test('provider corner tools and provider fullscreen controls are removed safely', () {
-    expect(player, contains('const bottomRight = small'));
-    expect(player, contains('const topLeft = small'));
-    expect(player, contains('const topRight = small'));
-    expect(player, contains('const fullscreen = /fullscreen'));
-    expect(player, contains('if (server || play) continue;'));
-    expect(player, contains('if (!isVisible(element)'));
+  test('provider cleanup preserves playback controls while removing provider tools', () {
+    final start = player.indexOf('function removeShareAndUtilityButtons()');
+    final end = player.indexOf('function removeGenericPlayerControlBars()', start);
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+    final cleanup = player.substring(start, end);
+    expect(cleanup, contains('function isPlaybackStartControl(element)'));
+    expect(cleanup, contains('function overlapsPlayerSurface(element)'));
+    expect(cleanup, contains('if (server || isPlaybackStartControl(element)) continue;'));
+    expect(cleanup, contains('!overlapsPlayerSurface(element)'));
+    expect(cleanup, isNot(contains('const edgeChrome = topLeft || topRight || bottomRight;')));
+    expect(player, contains('_autoplayAttempts >= 24'));
+  });
+
+  test('autoplay recovery restarts after server selection and is bounded', () {
+    expect(player, contains('function scheduleAutoplayRecovery()'));
+    expect(player, contains('scheduleAutoplayRecovery();'));
+    expect(player, contains("document.addEventListener('click'"));
+    expect(player, contains('attempts >= 22'));
+    expect(player, contains('setTimeout(tryAutoplay, 1250)'));
   });
 
   test('Telegram and betting overlays receive repeated cleanup', () {
