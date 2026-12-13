@@ -8,16 +8,16 @@ enum MajedSportDay { yesterday, today, tomorrow }
 
 extension MajedSportDayLabel on MajedSportDay {
   String get label => switch (this) {
-        MajedSportDay.yesterday => 'الأمس',
-        MajedSportDay.today => 'اليوم',
-        MajedSportDay.tomorrow => 'الغد',
-      };
+    MajedSportDay.yesterday => 'الأمس',
+    MajedSportDay.today => 'اليوم',
+    MajedSportDay.tomorrow => 'الغد',
+  };
 
   String get path => switch (this) {
-        MajedSportDay.yesterday => 'matches-yesterday/',
-        MajedSportDay.today => 'matches-today/',
-        MajedSportDay.tomorrow => 'matches-tomorrow/',
-      };
+    MajedSportDay.yesterday => 'matches-yesterday/',
+    MajedSportDay.today => 'matches-today/',
+    MajedSportDay.tomorrow => 'matches-tomorrow/',
+  };
 }
 
 enum MajedSportMatchStatus { live, finished, upcoming }
@@ -42,10 +42,10 @@ class MajedSportMatch {
   final String? league;
 
   String get statusLabel => switch (status) {
-        MajedSportMatchStatus.live => 'جارية الآن',
-        MajedSportMatchStatus.finished => 'انتهت',
-        MajedSportMatchStatus.upcoming => 'قادمة',
-      };
+    MajedSportMatchStatus.live => 'جارية الآن',
+    MajedSportMatchStatus.finished => 'انتهت',
+    MajedSportMatchStatus.upcoming => 'قادمة',
+  };
 }
 
 class MajedSportFeed {
@@ -145,8 +145,8 @@ class MajedSportService {
       final status = classes.contains('live')
           ? MajedSportMatchStatus.live
           : classes.contains('finished')
-              ? MajedSportMatchStatus.finished
-              : MajedSportMatchStatus.upcoming;
+          ? MajedSportMatchStatus.finished
+          : MajedSportMatchStatus.upcoming;
 
       final text = card.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       final time = RegExp(
@@ -184,7 +184,8 @@ class MajedSportService {
     }
 
     final uri = baseUri.resolve(raw);
-    if (uri.scheme != 'https' || !_playerHosts.contains(uri.host.toLowerCase())) {
+    if (uri.scheme != 'https' ||
+        !_playerHosts.contains(uri.host.toLowerCase())) {
       throw const FormatException(
         'تغيّر مصدر المشغل أو أصبح من نطاق غير معتمد. لم يتم فتحه لحماية التطبيق.',
       );
@@ -213,10 +214,10 @@ class MajedSportService {
       host.toLowerCase() == 'www.majedsport.lat';
 
   Future<String> _downloadText(Uri uri) async {
-    final allowedHost = _isMajedHost(uri.host) ||
-        _playerHosts.contains(uri.host.toLowerCase());
+    final allowedHost =
+        _isMajedHost(uri.host) || _playerHosts.contains(uri.host.toLowerCase());
     if (uri.scheme != 'https' || !allowedHost) {
-      throw const FormatException('رابط مصدر ماجد سبورت غير صالح.');
+      throw const FormatException('رابط مصدر المباريات غير صالح.');
     }
 
     final client = HttpClient()
@@ -231,8 +232,9 @@ class MajedSportService {
         ..set(HttpHeaders.userAgentHeader, 'AramTv-MajedSport/1.0')
         ..set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml');
 
-      final response =
-          await request.close().timeout(const Duration(seconds: 20));
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
           'تعذّر تحميل صفحة المصدر (HTTP ${response.statusCode}).',

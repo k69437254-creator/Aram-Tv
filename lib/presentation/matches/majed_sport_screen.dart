@@ -30,14 +30,11 @@ class _MajedSportScreenState extends State<MajedSportScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadMatches());
-    _refreshTimer = Timer.periodic(
-      MajedSportService.refreshInterval,
-      (_) {
-        if (_openingMatchId == null) {
-          unawaited(_loadMatches(refresh: true, silent: true));
-        }
-      },
-    );
+    _refreshTimer = Timer.periodic(MajedSportService.refreshInterval, (_) {
+      if (_openingMatchId == null) {
+        unawaited(_loadMatches(refresh: true, silent: true));
+      }
+    });
   }
 
   @override
@@ -120,9 +117,8 @@ class _MajedSportScreenState extends State<MajedSportScreen>
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -133,7 +129,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
       appBar: widget.isTv
           ? null
           : AppBar(
-              title: const Text('ماجد سبورت'),
+              title: const Text('جدول المباريات'),
               actions: [
                 IconButton(
                   tooltip: 'تحديث المباريات',
@@ -242,7 +238,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'ماجد سبورت',
+                  'جدول المباريات',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 27,
@@ -251,7 +247,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'مباريات متجددة من مصدر ماجد سبورت',
+                  'مباريات محدثة تلقائياً',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 13),
                 ),
               ],
@@ -342,8 +338,8 @@ class _MajedSportScreenState extends State<MajedSportScreen>
     final statusColor = match.status == MajedSportMatchStatus.live
         ? AppColors.accentPrimary
         : match.status == MajedSportMatchStatus.finished
-            ? AppColors.textMuted
-            : AppColors.accentGold;
+        ? AppColors.textMuted
+        : AppColors.accentGold;
 
     return Card(
       color: AppColors.backgroundElevated,
@@ -459,10 +455,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
       ),
       child: Text(
         message,
-        style: const TextStyle(
-          color: AppColors.textSecondary,
-          fontSize: 12,
-        ),
+        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
       ),
     );
   }
