@@ -46,6 +46,30 @@ jobs:
       - name: تثبيت الاعتماديات
         run: flutter pub get
 
+      - name: إعداد مرآة Maven Central لجميع اعتماديات Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/aram-maven-mirror.gradle" <<'GRADLE'
+          allprojects {
+              repositories {
+                  maven {
+                      name = "googleHostedMavenCentral"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+              buildscript {
+                  repositories {
+                      maven {
+                          name = "googleHostedMavenCentralBuildscript"
+                          url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                      }
+                  }
+              }
+          }
+          GRADLE
+
       - name: تحليل الكود (الأخطاء توقف البناء)
         shell: bash
         run: |
