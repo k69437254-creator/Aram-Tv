@@ -478,10 +478,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   if (request.isForMainFrame == true) return null;
                   final uri = Uri.tryParse(request.url.toString());
                   if (uri == null) return null;
-                  // Keep provider/player HTML documents unless they match an
-                  // explicit built-in ad host. Remote host lists are not used
-                  // to classify unknown HTML frames, preventing false-positive
-                  // blocks of the actual stream iframe.
+                  // The provider can refuse playback when any child request is
+                  // blocked by the ad filter. The compatibility policy allows
+                  // player frames and their resources; DOM cleanup still hides
+                  // known promotional elements and WebView popups remain disabled.
                   if (_isHtmlDocumentRequest(request)) {
                     if (!_adFilter.shouldBlockEmbeddedDocument(uri)) return null;
                   } else if (!_adFilter.shouldBlockPlayerSubresource(uri)) {

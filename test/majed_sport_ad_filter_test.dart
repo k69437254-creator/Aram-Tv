@@ -87,7 +87,7 @@ void main() {
       );
     });
 
-    test('protects third-party player HTML unless it is a known ad host', () {
+    test('allows player frames and scripts needed by anti-adblock providers', () {
       final filter = MajedSportAdFilter.forTesting(
         filterText: '||stream-host.example.test^\n'
             '||doubleclick.net^\n',
@@ -102,7 +102,19 @@ void main() {
         filter.shouldBlockEmbeddedDocument(
           Uri.parse('https://doubleclick.net/frame'),
         ),
-        isTrue,
+        isFalse,
+      );
+      expect(
+        filter.shouldBlockPlayerSubresource(
+          Uri.parse('https://doubleclick.net/ad.js'),
+        ),
+        isFalse,
+      );
+      expect(
+        filter.shouldBlockPlayerSubresource(
+          Uri.parse('https://pagead2.googlesyndication.com/pagead/js/ads.js'),
+        ),
+        isFalse,
       );
     });
 

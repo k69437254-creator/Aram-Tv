@@ -153,30 +153,20 @@ class MajedSportAdFilter {
     return _matchesAny(host, _blockedDomains);
   }
 
-  /// Only explicit built-in ad hosts may be used to block HTML iframe documents.
-  /// Remote lists are applied to subresources, not unknown provider frames.
+  /// Some Majed Sport player pages refuse to play when even an ad-host iframe
+  /// is blocked. Since this method is used only by the dedicated player WebView,
+  /// allow embedded documents and let the DOM cleanup remove visible promotions.
   bool shouldBlockEmbeddedDocument(Uri uri) {
-    if (uri.scheme != 'https' && uri.scheme != 'http') return false;
-    final host = uri.host.toLowerCase();
-    if (host.isEmpty ||
-        _matchesAny(host, _protectedDomains) ||
-        _matchesAny(host, _allowedDomains)) {
-      return false;
-    }
-    return _matchesAny(host, _builtInBlockedDomains);
+    // Keep the URI argument for a consistent request-policy API.
+    return false;
   }
 
-  /// Fail-safe policy for resources requested by an embedded player.
-  /// Remote EasyList/hosts lists are intentionally NOT applied here: they can
-  /// classify a provider's shared CDN or player JS/CSS as an ad domain.
-  /// Only the small, explicit built-in ad-host set is blocked in this path.
+  /// The provider's anti-adblock detector treats blocked child resources as a
+  /// playback failure. Do not block scripts, styles, or child requests in this
+  /// dedicated player WebView; popup windows remain disabled by the WebView.
   bool shouldBlockPlayerSubresource(Uri uri) {
-    if (uri.scheme != 'https' && uri.scheme != 'http') return false;
-    final host = uri.host.toLowerCase();
-    if (host.isEmpty || _isMediaRequest(uri)) return false;
-    if (_matchesAny(host, _protectedDomains)) return false;
-    if (_matchesAny(host, _allowedDomains)) return false;
-    return _matchesAny(host, _builtInBlockedDomains);
+    // Filtering of top-level navigations still uses shouldBlock().
+    return false;
   }
 
   static bool _isMediaRequest(Uri uri) => _mediaPath.hasMatch(uri.path);
