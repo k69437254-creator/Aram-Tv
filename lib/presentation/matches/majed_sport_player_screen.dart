@@ -32,6 +32,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   Timer? _autoplayTimer;
   Timer? _stateTimer;
   Timer? _playbackHintTimer;
+  Timer? _controlsTimer;
 
   bool _webViewReady = false;
   bool _loading = true;
@@ -41,15 +42,14 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   // media player. Cross-origin frames can play video without exposing media state.
   bool _playerStateKnown = false;
   bool _showPlaybackHint = false;
-  bool _landscape = false;
+  bool _controlsVisible = false;
   int _autoplayAttempts = 0;
-  int _blockedRequests = 0;
   List<int> _servers = const [1, 2];
-  List<Map<String, dynamic>> _qualities = const [];
 
   @override
   void initState() {
     super.initState();
+    if (widget.isTv) _controlsVisible = true;
     unawaited(_preparePlayerSurface());
     // Network rules are initialized in parallel. They never delay WebView creation.
     unawaited(_adFilter.initialize());
@@ -82,11 +82,21 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
   }
 
+  void _revealControls() {
+    if (widget.isTv || !mounted) return;
+    _controlsTimer?.cancel();
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _controlsTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _controlsVisible = false);
+    });
+  }
+
   @override
   void dispose() {
     _autoplayTimer?.cancel();
     _stateTimer?.cancel();
     _playbackHintTimer?.cancel();
+    _controlsTimer?.cancel();
     unawaited(_restoreSystemUi());
     super.dispose();
   }
@@ -112,13 +122,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final accept = _headerValue(request.headers, 'accept').toLowerCase();
     return accept.contains('text/html') ||
         accept.contains('application/xhtml+xml');
-  }
-
-  void _recordBlockedRequest() {
-    _blockedRequests++;
-    if (mounted && (_blockedRequests == 1 || _blockedRequests % 10 == 0)) {
-      setState(() {});
-    }
   }
 
   Future<void> _injectPlayerScript(InAppWebViewController controller) async {
@@ -201,13 +204,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
             .toSet()
             .toList()
         : <int>[];
-    final rawQualities = state['qualities'];
-    final qualities = rawQualities is List
-        ? rawQualities
-            .whereType<Map>()
-            .map((value) => Map<String, dynamic>.from(value))
-            .toList()
-        : <Map<String, dynamic>>[];
     final playing = state['playing'] == true;
     final playerStateKnown = state['playerDetected'] == true;
 
@@ -217,14 +213,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final stateChanged = _playing != playing ||
         _playerStateKnown != playerStateKnown ||
         _servers.join(',') != nextServers.join(',') ||
-        jsonEncode(_qualities) != jsonEncode(qualities) ||
         (playing && _showPlaybackHint);
     if (stateChanged && mounted) {
       setState(() {
         _playing = playing;
         _playerStateKnown = playerStateKnown;
         _servers = nextServers;
-        _qualities = qualities;
         if (playing) _showPlaybackHint = false;
       });
     }
@@ -257,122 +251,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     if (!wasPlaying) _startAutoplay();
   }
 
-  Future<void> _toggleOrientation() async {
-    final nextLandscape = !_landscape;
-    try {
-      await SystemChrome.setPreferredOrientations(
-        nextLandscape
-            ? const [
-                DeviceOrientation.landscapeLeft,
-                DeviceOrientation.landscapeRight,
-              ]
-            : const [
-                DeviceOrientation.portraitUp,
-                DeviceOrientation.portraitDown,
-              ],
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-      if (mounted) setState(() => _landscape = nextLandscape);
-    } catch (_) {
-      _showMessage('تعذّر تغيير اتجاه الشاشة على هذا الجهاز.');
-    }
-  }
-
-  Future<void> _chooseServer() async {
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: const Color(0xFF111827),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 26),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'اختيار سيرفر البث',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 14),
-              for (final number in _servers)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => Navigator.of(sheetContext).pop(number),
-                      icon: const Icon(Icons.dns_rounded),
-                      label: Text('السيرفر $number'),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (selected == null || !mounted) return;
-    await _sendCommand('server', {'number': selected});
+  Future<void> _selectServer(int number) async {
+    _revealControls();
+    await _sendCommand('server', {'number': number});
     _startAutoplay();
-    _showMessage('تم طلب تشغيل السيرفر $selected.');
-  }
-
-  Future<void> _chooseQuality() async {
-    await _refreshPlayerState();
-    if (!mounted) return;
-    if (_qualities.isEmpty) {
-      _showMessage('مصدر هذه المباراة لا يوفّر قائمة جودة يدوية.');
-      return;
-    }
-    final selected = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      backgroundColor: const Color(0xFF111827),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 26),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'جودة البث',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 14),
-              for (final quality in _qualities)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.hd_rounded, color: Colors.white),
-                  title: Text(
-                    quality['label']?.toString() ?? 'جودة متاحة',
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  onTap: () => Navigator.of(sheetContext).pop(quality),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (selected == null || !mounted) return;
-    await _sendCommand('quality', selected);
-  }
-
-  void _showMessage(String value) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(value, textAlign: TextAlign.center),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
-    );
   }
 
   Widget _control({
@@ -407,8 +289,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: Stack(
-          fit: StackFit.expand,
+        body: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _revealControls(),
+          child: Stack(
+            fit: StackFit.expand,
           children: [
             if (_webViewReady)
               InAppWebView(
@@ -478,7 +363,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     return NavigationActionPolicy.ALLOW;
                   }
                   if (_adFilter.shouldBlock(uri)) {
-                    _recordBlockedRequest();
                     return NavigationActionPolicy.CANCEL;
                   }
                   return NavigationActionPolicy.ALLOW;
@@ -496,7 +380,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   } else if (!_adFilter.shouldBlockPlayerSubresource(uri)) {
                     return null;
                   }
-                  _recordBlockedRequest();
                   return _emptyBlockedResponse();
                 },
               )
@@ -564,75 +447,80 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                 ),
               ),
-            if (_blockedRequests > 0)
-              Positioned(
-                top: 8,
-                right: 10,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0xA9000000),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 5,
-                      ),
-                      child: Text(
-                        'حماية الإعلانات $_blockedRequests',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             Positioned(
               left: 12,
               right: 12,
-              bottom: 8,
+              bottom: 10,
               child: SafeArea(
                 top: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  // Keep the actions, but remove the wide black capsule behind them.
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      if (!widget.isTv)
-                        _control(
-                          icon: Icons.screen_rotation_alt_rounded,
-                          tooltip: _landscape ? 'الوضع العمودي' : 'تدوير بالعرض',
-                          onPressed: _toggleOrientation,
+                child: Center(
+                  child: IgnorePointer(
+                    ignoring: !_controlsVisible,
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0xD90B0B0B),
+                          borderRadius: BorderRadius.circular(28),
+                          border: Border.all(color: Colors.white24),
                         ),
-                      _control(
-                        icon: Icons.hd_rounded,
-                        tooltip: 'جودة البث',
-                        onPressed: _chooseQuality,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final number in
+                                  (_servers.isEmpty ? const [1, 2] : _servers))
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 4),
+                                  child: TextButton(
+                                    onPressed: () =>
+                                        unawaited(_selectServer(number)),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      backgroundColor: const Color(0xFF3D176B),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 12,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(22),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'السيرفر $number',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(width: 8),
+                              _control(
+                                icon: _playing
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                tooltip: _playing ? 'إيقاف البث' : 'تشغيل البث',
+                                onPressed: _togglePlayback,
+                                size: 56,
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      _control(
-                        icon: Icons.dns_rounded,
-                        tooltip: 'اختيار السيرفر',
-                        onPressed: _chooseServer,
-                      ),
-                      _control(
-                        icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                        tooltip: _playing ? 'إيقاف مؤقت' : 'تشغيل البث',
-                        onPressed: _togglePlayback,
-                        size: 56,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -644,7 +532,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
     const CHANNEL = 'aram-majed-player-v3';
     const frameId = Math.random().toString(36).slice(2);
-    const promoText = /توقعات|المراهنات|مراهنات|رهانات|615\s*ألف|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|تلجرام|تيليجرام|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement/i;
+    const promoText = /توقعات|كرة\s*القدم|المراهنات|مراهنات|رهانات|615\s*ألف|مشترك|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|تلجرام|تيليجرام|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement/i;
     const shareText = /share|sharing|مشاركة|مشاركه|telegram\s*share/i;
     const toolText = /<\s*\/?\s*>|embed|source\s*code|تحديث\s*المصدر|refresh\s*player|reload\s*player/i;
 
@@ -726,8 +614,35 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         hideElement(element);
       }
     }
+    function removeFloatingPromoFrames() {
+      for (const frame of document.querySelectorAll('iframe')) {
+        const rect = frame.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const src = String(frame.getAttribute('src') || '').toLowerCase();
+        const marker = ((frame.id || '') + ' ' + String(frame.className || '')).toLowerCase();
+        const explicitPromo = /telegram|t\.me|casino|betting|advert|popunder|popup|sponsor|promo|doubleclick|googlesyndication|popads|popcash/i.test(src + ' ' + marker);
+        let floating = false;
+        let highLayer = false;
+        for (let node = frame, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
+          const style = getComputedStyle(node);
+          const z = Number.parseInt(style.zIndex || '0', 10);
+          if (style.position === 'fixed' || style.position === 'absolute') floating = true;
+          if (Number.isFinite(z) && z >= 10) highLayer = true;
+        }
+        const mediumOverlay =
+          rect.width >= Math.max(140, window.innerWidth * 0.18) &&
+          rect.height >= Math.max(100, window.innerHeight * 0.12) &&
+          rect.width < window.innerWidth * 0.96 &&
+          rect.height < window.innerHeight * 0.96;
+        // Hide clearly promotional frames and medium-sized floating frames above the player.
+        // Full-size stream/player iframes are deliberately excluded.
+        if (mediumOverlay && (explicitPromo || (floating && highLayer))) {
+          hideElement(frame);
+        }
+      }
+    }
     function removePromotionalOverlays() {
-      for (const element of document.querySelectorAll('div,section,aside,article,dialog,a')) {
+      for (const element of document.querySelectorAll('div,section,aside,article,dialog,a,[role="dialog"],[aria-modal="true"],[class*="popup" i],[class*="modal" i],[id*="popup" i],[id*="modal" i]')) {
         if (element.dataset && element.dataset.aramPromoChecked === '1') continue;
         const text = cleanText(element.innerText || element.textContent);
         if (!text || text.length > 900 || !promoText.test(text)) continue;
@@ -758,20 +673,35 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if ((share || utility) && !play && !isPlayerContainer(element)) hideElement(element);
       }
     }
+    function removeGenericPlayerControlBars() {
+      const controlText = /play|pause|quality|resolution|fullscreen|rotate|rotation|\bhd\b|تشغيل|إيقاف|جودة|دقة|ملء\s*الشاشة|تدوير/i;
+      for (const element of document.querySelectorAll('div,nav,ul,section,aside')) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width < window.innerWidth * 0.45 ||
+            rect.width > window.innerWidth * 1.02 ||
+            rect.height < 24 || rect.height > 150 ||
+            isPlayerContainer(element)) continue;
+        const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
+        const label = labelOf(element) + ' ' + marker;
+        const clickables = element.querySelectorAll('button,a,[role="button"],[onclick],[tabindex]');
+        if (clickables.length >= 3 &&
+            (controlText.test(label) || /player.?controls|control.?bar|toolbar/i.test(marker))) {
+          hideElement(element);
+        }
+      }
+    }
     function removeProviderControlsAfterPlay() {
-      if (!window.__aramPlaybackActive) return;
       const selectors = [
-        '.vjs-control-bar button','.vjs-control-bar .vjs-control',
-        '.plyr__controls button','.plyr__controls [data-plyr]',
-        '.jw-controlbar button','.jw-controlbar .jw-icon',
-        '.mejs-controls button','.fp-controls button',
-        '[class*="control-bar" i] button','[class*="controlbar" i] button'
+        '.vjs-control-bar','.vjs-big-play-button',
+        '.plyr__controls','.plyr__control--overlaid',
+        '.jw-controlbar','.jw-display','.jw-icon-display',
+        '.mejs-controls','.fp-controls',
+        '[class*="control-bar" i]','[class*="controlbar" i]',
+        '[class*="player-controls" i]'
       ].join(',');
       for (const element of document.querySelectorAll(selectors)) {
-        const label = labelOf(element).toLowerCase();
-        const marker = (String(element.className || '') + ' ' + (element.getAttribute('data-plyr') || '')).toLowerCase();
-        const playPause = /^(play|pause|تشغيل|إيقاف مؤقت)$/i.test(label) || /play-control|icon-play|icon-pause/i.test(marker);
-        if (!playPause) hideElement(element);
+        if (element.matches('video,iframe,canvas')) continue;
+        hideElement(element);
       }
       for (const video of document.querySelectorAll('video[controls]')) {
         try { video.controls = false; } catch (_) {}
@@ -868,7 +798,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       if(!playerIsPlaying()){
         const selectors='.vjs-big-play-button,.plyr__control--overlaid,.jw-display,.play-button,.play-btn,.video-play,.btn-play,[aria-label*="play" i],[title*="play" i],[aria-label*="تشغيل"],[title*="تشغيل"]';
         const nodes=Array.from(document.querySelectorAll(selectors));
-        const start=nodes.find(isVisible) || Array.from(document.querySelectorAll('button,a,[role="button"],[onclick],div,span')).find(el=>
+        const start=nodes.find(isVisible) || nodes.find(el=>el&&(el.dataset&&el.dataset.aramHidden==='1'||el.closest('[data-aram-hidden="1"]'))) || Array.from(document.querySelectorAll('button,a,[role="button"],[onclick],div,span')).find(el=>
           isVisible(el) && /اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^play$|^تشغيل$/i.test(labelOf(el)) && labelOf(el).length<100);
         // Prevent repeated taps on the provider's play overlay from restarting
         // the player while the native retry timer is still active.
@@ -904,7 +834,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       if(buttons[1].length && buttons[2].length)hideServerRows(buttons);
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
+      removeFloatingPromoFrames();
       removePromotionalOverlays();
+      removeGenericPlayerControlBars();
       removeProviderControlsAfterPlay();
       sendState();
     }
