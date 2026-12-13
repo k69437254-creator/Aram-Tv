@@ -22,8 +22,7 @@ class MajedSportPlayerScreen extends StatefulWidget {
   final bool isTv;
 
   @override
-  State<MajedSportPlayerScreen> createState() =>
-      _MajedSportPlayerScreenState();
+  State<MajedSportPlayerScreen> createState() => _MajedSportPlayerScreenState();
 }
 
 class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
@@ -102,13 +101,13 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   }
 
   WebResourceResponse _emptyBlockedResponse() => WebResourceResponse(
-        contentType: 'text/plain',
-        contentEncoding: 'utf-8',
-        data: Uint8List(0),
-        statusCode: 204,
-        reasonPhrase: 'No Content',
-        headers: const {'Cache-Control': 'no-store'},
-      );
+    contentType: 'text/plain',
+    contentEncoding: 'utf-8',
+    data: Uint8List(0),
+    statusCode: 204,
+    reasonPhrase: 'No Content',
+    headers: const {'Cache-Control': 'no-store'},
+  );
 
   String _headerValue(Map<String, String>? headers, String wanted) {
     if (headers == null) return '';
@@ -141,7 +140,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         _showPlaybackHint = false;
       });
     }
-    _autoplayTimer = Timer.periodic(const Duration(milliseconds: 1100), (timer) {
+    _autoplayTimer = Timer.periodic(const Duration(milliseconds: 1100), (
+      timer,
+    ) {
       if (!mounted || _playing || _autoplayAttempts >= 6) {
         timer.cancel();
         return;
@@ -184,7 +185,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     );
     await Future<void>.delayed(const Duration(milliseconds: 250));
     final raw = await controller.evaluateJavascript(
-      source: 'JSON.stringify(window.__aramGetState ? '
+      source:
+          'JSON.stringify(window.__aramGetState ? '
           'window.__aramGetState() : {});',
     );
     return _decodeMap(raw);
@@ -198,11 +200,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final rawServers = state['servers'];
     final servers = rawServers is List
         ? rawServers
-            .map((value) => int.tryParse(value.toString()))
-            .whereType<int>()
-            .where((value) => value == 1 || value == 2)
-            .toSet()
-            .toList()
+              .map((value) => int.tryParse(value.toString()))
+              .whereType<int>()
+              .where((value) => value == 1 || value == 2)
+              .toSet()
+              .toList()
         : <int>[];
     final playing = state['playing'] == true;
     final playerStateKnown = state['playerDetected'] == true;
@@ -210,7 +212,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final nextServers = servers.isEmpty ? const [1, 2] : servers;
     // State polling runs in the background; avoid rebuilding the platform WebView
     // every two seconds when nothing has actually changed.
-    final stateChanged = _playing != playing ||
+    final stateChanged =
+        _playing != playing ||
         _playerStateKnown != playerStateKnown ||
         _servers.join(',') != nextServers.join(',') ||
         (playing && _showPlaybackHint);
@@ -235,7 +238,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final encodedPayload = jsonEncode(payload);
     try {
       await controller.evaluateJavascript(
-        source: 'window.__aramDispatch && '
+        source:
+            'window.__aramDispatch && '
             'window.__aramDispatch($encodedCommand, $encodedPayload);',
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -294,223 +298,238 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           onPointerDown: (_) => _revealControls(),
           child: Stack(
             fit: StackFit.expand,
-          children: [
-            if (_webViewReady)
-              InAppWebView(
-                key: const ValueKey<String>('majed-player-webview'),
-                initialUrlRequest: URLRequest(
-                  url: WebUri(widget.playerUri.toString()),
-                ),
-                initialUserScripts: UnmodifiableListView<UserScript>([
-                  UserScript(
-                    source: _playerDomScript,
-                    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
-                    forMainFrameOnly: false,
+            children: [
+              if (_webViewReady)
+                InAppWebView(
+                  key: const ValueKey<String>('majed-player-webview'),
+                  initialUrlRequest: URLRequest(
+                    url: WebUri(widget.playerUri.toString()),
                   ),
-                ]),
-                initialSettings: InAppWebViewSettings(
-                  javaScriptEnabled: true,
-                  javaScriptCanOpenWindowsAutomatically: false,
-                  supportMultipleWindows: false,
-                  mediaPlaybackRequiresUserGesture: false,
-                  allowsInlineMediaPlayback: true,
-                  isElementFullscreenEnabled: true,
-                  thirdPartyCookiesEnabled: true,
-                  safeBrowsingEnabled: true,
-                  useShouldOverrideUrlLoading: true,
-                  useShouldInterceptRequest: true,
-                  transparentBackground: false,
-                ),
-                onWebViewCreated: (controller) => _controller = controller,
-                onLoadStart: (controller, url) {
-                  if (!mounted) return;
-                  setState(() {
-                    _loading = true;
-                    _failed = false;
-                    _playing = false;
-                    _playerStateKnown = false;
-                    _showPlaybackHint = false;
-                  });
-                },
-                onLoadStop: (controller, url) {
-                  if (!mounted) return;
-                  setState(() => _loading = false);
-                  unawaited(_injectPlayerScript(controller));
-                  _startAutoplay();
-                  _startStatePolling();
-                  unawaited(_refreshPlayerState());
-                },
-                onReceivedError: (controller, request, error) {
-                  if (request.isForMainFrame == true && mounted) {
+                  initialUserScripts: UnmodifiableListView<UserScript>([
+                    UserScript(
+                      source: _playerDomScript,
+                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+                      forMainFrameOnly: false,
+                    ),
+                  ]),
+                  initialSettings: InAppWebViewSettings(
+                    javaScriptEnabled: true,
+                    javaScriptCanOpenWindowsAutomatically: false,
+                    supportMultipleWindows: false,
+                    mediaPlaybackRequiresUserGesture: false,
+                    allowsInlineMediaPlayback: true,
+                    isElementFullscreenEnabled: true,
+                    thirdPartyCookiesEnabled: true,
+                    safeBrowsingEnabled: true,
+                    useShouldOverrideUrlLoading: true,
+                    useShouldInterceptRequest: true,
+                    transparentBackground: false,
+                  ),
+                  onWebViewCreated: (controller) => _controller = controller,
+                  onLoadStart: (controller, url) {
+                    if (!mounted) return;
                     setState(() {
-                      _loading = false;
-                      _failed = true;
+                      _loading = true;
+                      _failed = false;
+                      _playing = false;
+                      _playerStateKnown = false;
+                      _showPlaybackHint = false;
                     });
-                  }
-                },
-                onCreateWindow: (controller, action) async => false,
-                shouldOverrideUrlLoading:
-                    (controller, navigationAction) async {
-                  final raw = navigationAction.request.url?.toString() ?? '';
-                  final uri = Uri.tryParse(raw);
-                  if (uri == null ||
-                      (uri.scheme != 'https' && uri.scheme != 'http')) {
-                    return NavigationActionPolicy.CANCEL;
-                  }
-                  // Do not cancel provider iframe navigations: these frequently
-                  // contain the actual stream document. Popups remain disabled.
-                  if (!navigationAction.isForMainFrame) {
-                    return NavigationActionPolicy.ALLOW;
-                  }
-                  if (_adFilter.shouldBlock(uri)) {
-                    return NavigationActionPolicy.CANCEL;
-                  }
-                  return NavigationActionPolicy.ALLOW;
-                },
-                shouldInterceptRequest: (controller, request) async {
-                  if (request.isForMainFrame == true) return null;
-                  final uri = Uri.tryParse(request.url.toString());
-                  if (uri == null) return null;
-                  // The provider can refuse playback when any child request is
-                  // blocked by the ad filter. The compatibility policy allows
-                  // player frames and their resources; DOM cleanup still hides
-                  // known promotional elements and WebView popups remain disabled.
-                  if (_isHtmlDocumentRequest(request)) {
-                    if (!_adFilter.shouldBlockEmbeddedDocument(uri)) return null;
-                  } else if (!_adFilter.shouldBlockPlayerSubresource(uri)) {
-                    return null;
-                  }
-                  return _emptyBlockedResponse();
-                },
-              )
-            else
-              const Center(
-                child: CircularProgressIndicator(color: Color(0xFFC9A75B)),
-              ),
-            if (_loading)
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: LinearProgressIndicator(
-                  minHeight: 2,
-                  color: Color(0xFFC9A75B),
-                  backgroundColor: Colors.white12,
-                ),
-              ),
-            if (_failed)
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.cloud_off_rounded,
-                        color: Colors.white70, size: 42),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'تعذّر تحميل صفحة المشغّل. تحقق من الاتصال.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _failed = false;
-                          _loading = true;
-                        });
-                        _controller?.reload();
+                  },
+                  onLoadStop: (controller, url) {
+                    if (!mounted) return;
+                    setState(() => _loading = false);
+                    unawaited(_injectPlayerScript(controller));
+                    _startAutoplay();
+                    _startStatePolling();
+                    unawaited(_refreshPlayerState());
+                  },
+                  onReceivedError: (controller, request, error) {
+                    if (request.isForMainFrame == true && mounted) {
+                      setState(() {
+                        _loading = false;
+                        _failed = true;
+                      });
+                    }
+                  },
+                  onCreateWindow: (controller, action) async => false,
+                  shouldOverrideUrlLoading:
+                      (controller, navigationAction) async {
+                        final raw =
+                            navigationAction.request.url?.toString() ?? '';
+                        final uri = Uri.tryParse(raw);
+                        if (uri == null ||
+                            (uri.scheme != 'https' && uri.scheme != 'http')) {
+                          return NavigationActionPolicy.CANCEL;
+                        }
+                        // Do not cancel provider iframe navigations: these frequently
+                        // contain the actual stream document. Popups remain disabled.
+                        if (!navigationAction.isForMainFrame) {
+                          return NavigationActionPolicy.ALLOW;
+                        }
+                        if (_adFilter.shouldBlock(uri)) {
+                          return NavigationActionPolicy.CANCEL;
+                        }
+                        return NavigationActionPolicy.ALLOW;
                       },
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('إعادة المحاولة'),
-                    ),
-                  ],
+                  shouldInterceptRequest: (controller, request) async {
+                    if (request.isForMainFrame == true) return null;
+                    final uri = Uri.tryParse(request.url.toString());
+                    if (uri == null) return null;
+                    // The provider can refuse playback when any child request is
+                    // blocked by the ad filter. The compatibility policy allows
+                    // player frames and their resources; DOM cleanup still hides
+                    // known promotional elements and WebView popups remain disabled.
+                    if (_isHtmlDocumentRequest(request)) {
+                      if (!_adFilter.shouldBlockEmbeddedDocument(uri))
+                        return null;
+                    } else if (!_adFilter.shouldBlockPlayerSubresource(uri)) {
+                      return null;
+                    }
+                    return _emptyBlockedResponse();
+                  },
+                )
+              else
+                const Center(
+                  child: CircularProgressIndicator(color: Color(0xFFC9A75B)),
                 ),
-              ),
-            if (_showPlaybackHint && !_playing && !_loading)
+              if (_loading)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    color: Color(0xFFC9A75B),
+                    backgroundColor: Colors.white12,
+                  ),
+                ),
+              if (_failed)
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.cloud_off_rounded,
+                        color: Colors.white70,
+                        size: 42,
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'تعذّر تحميل صفحة المشغّل. تحقق من الاتصال.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _failed = false;
+                            _loading = true;
+                          });
+                          _controller?.reload();
+                        },
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                ),
+              if (_showPlaybackHint && !_playing && !_loading)
+                Positioned(
+                  left: 18,
+                  right: 18,
+                  bottom: 82,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xD9101724),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: Text(
+                        'تأخر بدء الفيديو. استخدم اختيار السيرفر لإعادة المحاولة.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ),
               Positioned(
-                left: 18,
-                right: 18,
-                bottom: 82,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xD9101724),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white24),
-                  ),
-                  child: const Padding(
-                    padding: EdgeInsets.all(10),
-                    child: Text(
-                      'تأخر بدء الفيديو. استخدم اختيار السيرفر لإعادة المحاولة.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                  ),
-                ),
-              ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 10,
-              child: SafeArea(
-                top: false,
-                child: Center(
-                  child: IgnorePointer(
-                    ignoring: !_controlsVisible,
-                    child: AnimatedOpacity(
-                      opacity: _controlsVisible ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 180),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: const Color(0xD90B0B0B),
-                          borderRadius: BorderRadius.circular(28),
-                          border: Border.all(color: Colors.white24),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
+                left: 12,
+                right: 12,
+                bottom: 10,
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: IgnorePointer(
+                      ignoring: !_controlsVisible,
+                      child: AnimatedOpacity(
+                        opacity: _controlsVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0xD90B0B0B),
+                            borderRadius: BorderRadius.circular(28),
+                            border: Border.all(color: Colors.white24),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final number in
-                                  (_servers.isEmpty ? const [1, 2] : _servers))
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 4),
-                                  child: TextButton(
-                                    onPressed: () =>
-                                        unawaited(_selectServer(number)),
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      backgroundColor: const Color(0xFF3D176B),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 12,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(22),
-                                      ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final number
+                                    in (_servers.isEmpty
+                                        ? const [1, 2]
+                                        : _servers))
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
                                     ),
-                                    child: Text(
-                                      'السيرفر $number',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
+                                    child: TextButton(
+                                      onPressed: () =>
+                                          unawaited(_selectServer(number)),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                        backgroundColor: const Color(
+                                          0xFF3D176B,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 12,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            22,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'السيرفر $number',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ),
+                                const SizedBox(width: 8),
+                                _control(
+                                  icon: _playing
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  tooltip: _playing
+                                      ? 'إيقاف البث'
+                                      : 'تشغيل البث',
+                                  onPressed: _togglePlayback,
+                                  size: 56,
                                 ),
-                              const SizedBox(width: 8),
-                              _control(
-                                icon: _playing
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                tooltip: _playing ? 'إيقاف البث' : 'تشغيل البث',
-                                onPressed: _togglePlayback,
-                                size: 56,
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -518,8 +537,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
           ),
         ),
       ),
@@ -532,7 +550,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
     const CHANNEL = 'aram-majed-player-v3';
     const frameId = Math.random().toString(36).slice(2);
-    const promoText = /توقعات|كرة\s*القدم|المراهنات|مراهنات|رهانات|615\s*ألف|مشترك|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|تلجرام|تيليجرام|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement/i;
+    const promoText = /توقعات|كرة\s*القدم|المراهنات|مراهنات|رهانات|615\s*ألف|مشترك|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|تلجرام|تيليجرام|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement|promo|مراهنات|توقعات/i;
+    const antiAdblockText = /(?:يرجى|نرجو|الرجاء)?\s*(?:تعطيل|إيقاف|اغلاق|إغلاق)\s*(?:مانع|حاجب)\s*(?:الإعلانات|الاعلانات|الإعلان|الاعلان)|(?:disable|turn\s*off|deactivate)\s+(?:your\s+)?ad[\s-]?block(?:er)?|ad[\s-]?block(?:er)?\s+(?:detected|required|enabled)/i;
     const shareText = /share|sharing|مشاركة|مشاركه|telegram\s*share/i;
     const toolText = /<\s*\/?\s*>|embed|source\s*code|تحديث\s*المصدر|refresh\s*player|reload\s*player/i;
 
@@ -583,15 +602,20 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       return result;
     }
     function hideServerRows(buttons) {
+      // Hide the actual provider buttons even when their shared wrapper also
+      // contains the video iframe. The app's native server controls dispatch
+      // click() to these retained DOM nodes when the user changes server.
       for (const number of [1, 2]) {
         for (const button of buttons[number]) {
+          hideElement(button);
           let parent = button.parentElement;
           for (let depth = 0; parent && depth < 4; depth++, parent = parent.parentElement) {
             const rect = parent.getBoundingClientRect();
             const text = cleanText(parent.innerText || parent.textContent);
             const one = /(?:server|سيرفر)\s*1|(?:server|سيرفر)\s*١/i.test(text);
             const two = /(?:server|سيرفر)\s*2|(?:server|سيرفر)\s*٢/i.test(text);
-            if (rect.width > 100 && rect.height > 0 && rect.height < 190 && one && two && !isPlayerContainer(parent)) {
+            if (isPlayerContainer(parent)) break;
+            if (rect.width > 100 && rect.height > 0 && rect.height < 190 && one && two) {
               hideElement(parent);
               break;
             }
@@ -641,22 +665,59 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         }
       }
     }
-    function removePromotionalOverlays() {
-      for (const element of document.querySelectorAll('div,section,aside,article,dialog,a,[role="dialog"],[aria-modal="true"],[class*="popup" i],[class*="modal" i],[id*="popup" i],[id*="modal" i]')) {
-        if (element.dataset && element.dataset.aramPromoChecked === '1') continue;
-        const text = cleanText(element.innerText || element.textContent);
-        if (!text || text.length > 900 || !promoText.test(text)) continue;
-        const rect = element.getBoundingClientRect();
-        const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
+    function promotionalRoot(element) {
+      let best = element;
+      for (let node = element, depth = 0;
+           node && node !== document.body && node !== document.documentElement && depth < 7;
+           node = node.parentElement, depth++) {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const marker = ((node.id || '') + ' ' + String(node.className || '')).toLowerCase();
+        const role = node.getAttribute('role') || '';
+        const dialog = node.matches('dialog,[role="dialog"],[aria-modal="true"]') || role === 'alertdialog';
         const marked = /popup|modal|advert|banner|promo|sponsor|overlay|telegram|betting/i.test(marker);
-        // Avoid hiding a player wrapper, but allow an explicitly marked promo
-        // overlay to be removed even if the site nests an ad iframe inside it.
-        if (isPlayerContainer(element) && !marked) continue;
-        if (rect.width > 80 && rect.height > 30 &&
-            rect.width < window.innerWidth * 1.02 && rect.height < window.innerHeight * 0.9) {
-          if (element.dataset) element.dataset.aramPromoChecked = '1';
-          hideElement(element);
+        const z = Number.parseInt(style.zIndex || '0', 10);
+        const floating = (style.position === 'fixed' || style.position === 'absolute') &&
+          Number.isFinite(z) && z >= 3;
+        const suitableSize = rect.width > 100 && rect.height > 55 &&
+          rect.width < window.innerWidth * 1.03 && rect.height < window.innerHeight * 0.92;
+        const actionCount = node.querySelectorAll('button,a,[role=\"button\"]').length;
+        const explicitOverlay = dialog || marked;
+        if (suitableSize && (explicitOverlay || floating || actionCount > 0) &&
+            (!isPlayerContainer(node) || explicitOverlay || floating)) {
+          best = node;
         }
+        // Never climb into the whole player/page shell merely because a
+        // promotional text node is visually positioned over the stream.
+        if (isPlayerContainer(node) && !explicitOverlay) break;
+      }
+      return best;
+    }
+    function removePromotionalOverlays() {
+      const selector = 'div,section,aside,article,dialog,a,button,p,span,' +
+        '[role="dialog"],[role="alertdialog"],[aria-modal="true"],' +
+        '[class*="popup" i],[class*="modal" i],[id*="popup" i],[id*="modal" i]';
+      for (const element of document.querySelectorAll(selector)) {
+        const text = cleanText(element.innerText || element.textContent);
+        if (!text || text.length > 1100) continue;
+        const antiAdblock = antiAdblockText.test(text);
+        const promotional = promoText.test(text) || antiAdblockText.test(text);
+        if (!promotional) continue;
+
+        const root = promotionalRoot(element);
+        if (!root || root === document.body || root === document.documentElement) continue;
+
+        if (antiAdblock && root.dataset && root.dataset.aramRetryClicked !== '1') {
+          const retry = Array.from(root.querySelectorAll(
+            'button,a,[role="button"],input[type="button"]'
+          )).find(button => /إعادة\s*المحاولة|retry|try\s*again/i.test(labelOf(button)));
+          if (retry && !playerIsPlaying()) {
+            root.dataset.aramRetryClicked = '1';
+            try { retry.click(); } catch (_) {}
+          }
+        }
+        if (root.dataset) root.dataset.aramPromoChecked = '1';
+        hideElement(root);
       }
     }
     function removeShareAndUtilityButtons() {
@@ -691,20 +752,56 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }
     }
     function removeProviderControlsAfterPlay() {
+      // Do not hide a provider's start/play button before autoplay has had a
+      // chance to activate it. Cleanup is intentionally gated by real playback.
+      if (!playerIsPlaying()) return;
+
+      hideServerRows(collectServerButtons());
       const selectors = [
         '.vjs-control-bar','.vjs-big-play-button',
         '.plyr__controls','.plyr__control--overlaid',
         '.jw-controlbar','.jw-display','.jw-icon-display',
         '.mejs-controls','.fp-controls',
         '[class*="control-bar" i]','[class*="controlbar" i]',
-        '[class*="player-controls" i]'
+        '[class*="player-controls" i]','.play-button','.play-btn',
+        '.video-play','.btn-play',
+        '[aria-label*="play" i]','[title*="play" i]',
+        '[aria-label*="تشغيل"]','[title*="تشغيل"]'
       ].join(',');
       for (const element of document.querySelectorAll(selectors)) {
-        if (element.matches('video,iframe,canvas')) continue;
-        hideElement(element);
+        if (!element.matches('video,iframe,canvas')) hideElement(element);
       }
       for (const video of document.querySelectorAll('video[controls]')) {
         try { video.controls = false; } catch (_) {}
+      }
+
+      // The provider's compact icon toolbar (switch/source/refresh/share) is
+      // outside the media surface. Remove only small edge-anchored actions;
+      // the Flutter-owned controls remain available below the WebView.
+      const clickables = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"]';
+      for (const element of document.querySelectorAll(clickables)) {
+        if (!isVisible(element) || isPlayerContainer(element)) continue;
+        const rect = element.getBoundingClientRect();
+        const rawLabel = cleanText([
+          element.innerText, element.textContent,
+          element.getAttribute('aria-label'), element.getAttribute('title'),
+          element.getAttribute('alt')
+        ].filter(Boolean).join(' '));
+        const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
+        const compact = rect.width > 0 && rect.width <= 115 && rect.height <= 90;
+        const iconOnly = !/[a-z0-9\u0600-\u06ff]/i.test(rawLabel);
+        const topEdgeAction = compact && rect.top >= 0 &&
+          rect.top <= window.innerHeight * 0.38 &&
+          (rect.left <= window.innerWidth * 0.25 || rect.right >= window.innerWidth * 0.75);
+        const lowerLeftAction = compact && rect.top >= window.innerHeight * 0.64 &&
+          rect.left <= window.innerWidth * 0.23;
+        const labeledUtility = /share|social|embed|source|refresh|reload|switch/i.test(
+          rawLabel + ' ' + marker
+        ) || /مشاركة|مشاركه|تحديث|المصدر|تبديل/i.test(rawLabel);
+        if (serverNumber(element) > 0 || labeledUtility ||
+            (iconOnly && (topEdgeAction || lowerLeftAction))) {
+          hideElement(element);
+        }
       }
     }
     function collectQualityOptions() {
@@ -788,27 +885,60 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       return false;
     }
     function tryAutoplay() {
-      const videos=Array.from(document.querySelectorAll('video'));
-      for(const video of videos){
-        try { video.autoplay=true;video.playsInline=true;video.setAttribute('playsinline','');
-          if(video.paused&&!video.ended&&video.readyState>=1){const p=video.play();if(p&&p.catch)p.catch(()=>{});} } catch (_) {}
+      const videos = Array.from(document.querySelectorAll('video'));
+      for (const video of videos) {
+        try {
+          video.autoplay = true;
+          video.playsInline = true;
+          video.setAttribute('playsinline', '');
+          if (video.paused && !video.ended && video.readyState >= 1) {
+            const promise = video.play();
+            if (promise && promise.catch) promise.catch(() => {});
+          }
+        } catch (_) {}
       }
-      try { if(typeof window.jwplayer==='function'){const p=window.jwplayer();if(p&&p.play)p.play();} } catch (_) {}
-      try { if(window.videojs&&window.videojs.getPlayers)Object.values(window.videojs.getPlayers()||{}).forEach(p=>{if(p&&p.play)p.play();}); } catch (_) {}
-      if(!playerIsPlaying()){
-        const selectors='.vjs-big-play-button,.plyr__control--overlaid,.jw-display,.play-button,.play-btn,.video-play,.btn-play,[aria-label*="play" i],[title*="play" i],[aria-label*="تشغيل"],[title*="تشغيل"]';
-        const nodes=Array.from(document.querySelectorAll(selectors));
-        const start=nodes.find(isVisible) || nodes.find(el=>el&&(el.dataset&&el.dataset.aramHidden==='1'||el.closest('[data-aram-hidden="1"]'))) || Array.from(document.querySelectorAll('button,a,[role="button"],[onclick],div,span')).find(el=>
-          isVisible(el) && /اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^play$|^تشغيل$/i.test(labelOf(el)) && labelOf(el).length<100);
-        // Prevent repeated taps on the provider's play overlay from restarting
-        // the player while the native retry timer is still active.
-        if(start && Date.now() - (window.__aramPlayClickAt || 0) > 5000){
-          window.__aramPlayClickAt=Date.now();
-          try{start.click();}catch(_){}
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && player.play) player.play();
+        }
+      } catch (_) {}
+      try {
+        if (window.videojs && window.videojs.getPlayers) {
+          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
+            if (player && player.play) player.play();
+          });
+        }
+      } catch (_) {}
+
+      if (!playerIsPlaying()) {
+        const selectors = '.vjs-big-play-button,.plyr__control--overlaid,.jw-display,' +
+          '.play-button,.play-btn,.video-play,.btn-play,' +
+          '[aria-label*="play" i],[title*="play" i],' +
+          '[aria-label*="تشغيل"],[title*="تشغيل"]';
+        const nodes = Array.from(document.querySelectorAll(selectors));
+        // Only click a visible play target. A hidden play button is never
+        // selected ahead of the provider's visible "press to play" surface.
+        const start = nodes.find(isVisible) ||
+          Array.from(document.querySelectorAll(
+            'button,a,[role="button"],[onclick],[tabindex],div,span'
+          )).find(element => {
+            const label = labelOf(element);
+            return isVisible(element) &&
+              /اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^play$|^تشغيل$/i.test(label) &&
+              label.length < 150;
+          });
+        if (start && Date.now() - (window.__aramPlayClickAt || 0) > 5000) {
+          window.__aramPlayClickAt = Date.now();
+          try { start.click(); } catch (_) {}
         }
       }
-      const playing=playerIsPlaying();
-      if(playing){window.__aramPlaybackActive=true;removeProviderControlsAfterPlay();}
+
+      const playing = playerIsPlaying();
+      if (playing) {
+        window.__aramPlaybackActive = true;
+        removeProviderControlsAfterPlay();
+      }
       return playing;
     }
     function clickServer(number) {
@@ -828,16 +958,19 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       else{try{window.top.postMessage({channel:CHANNEL,type:'state',state:state},'*');}catch(_){} }
     }
     function scanAndClean() {
-      const buttons=collectServerButtons();
-      // Do not click Server 1 on page initialization. Some providers navigate or
-      // reload when a server tab is clicked, which can create a refresh loop.
-      if(buttons[1].length && buttons[2].length)hideServerRows(buttons);
+      const buttons = collectServerButtons();
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
       removeFloatingPromoFrames();
       removePromotionalOverlays();
-      removeGenericPlayerControlBars();
-      removeProviderControlsAfterPlay();
+      // Hide match-provider chrome only after the player is genuinely active.
+      // This keeps the provider's start surface available to the autoplay path.
+      if (playerIsPlaying()) {
+        window.__aramPlaybackActive = true;
+        hideServerRows(buttons);
+        removeGenericPlayerControlBars();
+        removeProviderControlsAfterPlay();
+      }
       sendState();
     }
     function dispatch(command,payload) {
@@ -869,7 +1002,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       window.__aramGetState=()=>{const states=Object.values(window.__aramFrameStates||{});const qualities=[];const servers=new Set();let playing=false;let playerDetected=false;for(const s of states){playing=playing||s.playing===true;playerDetected=playerDetected||s.playerDetected===true;(s.servers||[]).forEach(n=>servers.add(n));(s.qualities||[]).forEach(q=>qualities.push(Object.assign({},q,{frameId:s.frameId})));}return {playing:playing,playerDetected:playerDetected,servers:Array.from(servers),qualities:qualities};};
     }
     scanAndClean();
-    try{new MutationObserver(()=>{if(window.__aramScanPending)return;window.__aramScanPending=true;setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);}).observe(document.documentElement,{childList:true,subtree:true});}catch(_){}
+    try{new MutationObserver(()=>{if(window.__aramScanPending)return;window.__aramScanPending=true;setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);}).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','aria-hidden']});}catch(_){}
     // Use a small number of delayed retries instead of clicking the player
     // every second for 35 seconds. Native code also performs bounded retries.
     setTimeout(()=>{tryAutoplay();scanAndClean();sendState();},800);
