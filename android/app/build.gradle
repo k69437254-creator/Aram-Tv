@@ -15,6 +15,7 @@ if (localPropertiesFile.exists()) {
 
 def flutterVersionCode = localProperties.getProperty('flutter.versionCode') ?: '1'
 def flutterVersionName = localProperties.getProperty('flutter.versionName') ?: '1.0.0'
+def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 
 android {
     namespace = "com.aramtv.app"
@@ -41,9 +42,8 @@ android {
 
     signingConfigs {
         release {
-            def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            if (keystorePath) {
-                storeFile file(keystorePath)
+            if (releaseKeystorePath) {
+                storeFile file(releaseKeystorePath)
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword System.getenv("ANDROID_KEY_PASSWORD")
@@ -53,10 +53,20 @@ android {
 
     buildTypes {
         release {
-            signingConfig = System.getenv("ANDROID_KEYSTORE_PATH") ?
-                signingConfigs.release : signingConfigs.debug
+            // Missing signing data must never fall back to the debug certificate.
+            signingConfig = releaseKeystorePath ? signingConfigs.release : null
             minifyEnabled = false
             shrinkResources = false
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "packageRelease") {
+        doFirst {
+            if (!releaseKeystorePath) {
+                throw new GradleException("Release APK packaging requires the original release keystore; debug signing is not allowed.")
+            }
         }
     }
 }

@@ -69,6 +69,5 @@ dependency_overrides:
 
 flutter:
   uses-material-design: true
-  # لا توجد أصول مجمّعة حالياً: شعارات القنوات تُحمَّل عبر الشبكة (logoUrl)،
-  # والبيانات التجريبية مكتوبة مباشرة في lib/data/local/seed_data.dart.
-  # إن أضفت لاحقاً خطوطاً أو صوراً ثابتة، أضف هنا مجلد assets/ المطابق.
+  assets:
+    - assets/images/aram_tv_logo.jpg

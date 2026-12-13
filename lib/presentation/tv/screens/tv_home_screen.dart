@@ -27,13 +27,25 @@ class TvHomeScreen extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 36),
-            child: Text(
-              AppConstants.appNameAr,
-              style: const TextStyle(
-                fontSize: 34,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
+            child: Row(
+              children: [
+                Image.asset(
+                  'assets/images/aram_tv_logo.jpg',
+                  width: 88,
+                  height: 88,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'ARAM TV',
+                ),
+                const SizedBox(width: 18),
+                Text(
+                  AppConstants.appNameAr,
+                  style: const TextStyle(
+                    fontSize: 34,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 20),

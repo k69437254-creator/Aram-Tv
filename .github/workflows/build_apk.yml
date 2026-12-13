@@ -93,6 +93,9 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
           DEFINES_FILE="$RUNNER_TEMP/anis_fm_build_defines.json"
           export DEFINES_FILE
           trap 'rm -f "$DEFINES_FILE"' EXIT
@@ -129,11 +132,43 @@ jobs:
 
           flutter build apk --release --android-skip-build-dependency-validation --dart-define-from-file="$DEFINES_FILE"
 
+      - name: التحقق من APK وشهادة توقيع الإصدار
+        shell: bash
+        env:
+          EXPECTED_CERT_SHA256: CFEC1D6FFA3A0C734ABDA828DB71EDF2A3EB082B5D3FA3160E014E9311BE6E85
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner -print -quit)"
+          test -x "$APKSIGNER"
+          SIGNATURE_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1)"
+          ACTUAL_CERT_SHA256="$(printf '%s\n' "$SIGNATURE_OUTPUT" | sed -nE 's/.*certificate SHA-256 digest: ([[:xdigit:]]{64}).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          if [[ -z "$ACTUAL_CERT_SHA256" ]]; then
+            echo "Could not extract the APK signing certificate fingerprint."
+            exit 1
+          fi
+          if [[ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "APK signing certificate does not match the previously released certificate."
+            exit 1
+          fi
+          mkdir -p build/verification
+          {
+            echo "APK signature verification: passed (apksigner verify --verbose)"
+            echo "APK signing certificate SHA-256: $ACTUAL_CERT_SHA256"
+            echo "Certificate match: previous release v1.0.2+3"
+          } > build/verification/apk-signing.txt
+          echo "Verified APK signature and matched the previous release certificate SHA-256: $ACTUAL_CERT_SHA256"
+
       - name: رفع APK كمخرجات
         uses: actions/upload-artifact@v4
         with:
           name: aram-tv-test-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/verification/apk-signing.txt
 
       - name: تنظيف مفتاح التوقيع
         if: always()

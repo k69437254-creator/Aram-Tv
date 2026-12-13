@@ -131,6 +131,14 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
               padding: const EdgeInsets.fromLTRB(16, 13, 16, 8),
               child: Row(
                 children: [
+                  Image.asset(
+                    'assets/images/aram_tv_logo.jpg',
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'ARAM TV',
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
