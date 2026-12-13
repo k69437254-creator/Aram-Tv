@@ -36,8 +36,35 @@ void main() {
     expect(player, contains('removeGenericPlayerControlBars();'));
     expect(player, contains("if(command==='server')"));
     expect(player, contains("else if(command==='play'||command==='autoplay')"));
-    expect(player, contains(r"'السيرفر $number'"));
+    expect(player, isNot(contains(r"'السيرفر $number'")));
+    expect(player, isNot(contains('_togglePlayback')));
     expect(player, contains('window.__aramDispatch'));
+  });
+
+  test('phone fullscreen control forces landscape and can restore portrait', () {
+    expect(player, contains('DeviceOrientation.landscapeLeft'));
+    expect(player, contains('DeviceOrientation.landscapeRight'));
+    expect(player, contains('DeviceOrientation.portraitUp'));
+    expect(player, contains('_toggleLandscape'));
+    expect(player, contains('Icons.fullscreen_rounded'));
+    expect(player, contains('Icons.fullscreen_exit_rounded'));
+  });
+
+  test('provider corner tools and provider fullscreen controls are removed safely', () {
+    expect(player, contains('const bottomRight = small'));
+    expect(player, contains('const topLeft = small'));
+    expect(player, contains('const topRight = small'));
+    expect(player, contains('const fullscreen = /fullscreen'));
+    expect(player, contains('if (server || play) continue;'));
+    expect(player, contains('if (!isVisible(element)'));
+  });
+
+  test('Telegram and betting overlays receive repeated cleanup', () {
+    expect(player, contains('setInterval(()=>{'));
+    expect(player, contains('removeFloatingPromoFrames();'));
+    expect(player, contains('removePromotionalOverlays();'));
+    expect(player, contains('removeShareAndUtilityButtons();'));
+    expect(player, contains('depth < 12;'));
   });
 
   test('playback is confirmed only after decoded video time advances', () {

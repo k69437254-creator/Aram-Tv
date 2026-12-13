@@ -31,7 +31,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   Timer? _autoplayTimer;
   Timer? _stateTimer;
   Timer? _playbackHintTimer;
-  Timer? _controlsTimer;
 
   bool _webViewReady = false;
   bool _loading = true;
@@ -41,14 +40,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   // media player. Cross-origin frames can play video without exposing media state.
   bool _playerStateKnown = false;
   bool _showPlaybackHint = false;
-  bool _controlsVisible = false;
   int _autoplayAttempts = 0;
-  List<int> _servers = const [1, 2];
+  bool _isLandscape = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.isTv) _controlsVisible = true;
     unawaited(_preparePlayerSurface());
     // Network rules are initialized in parallel. They never delay WebView creation.
     unawaited(_adFilter.initialize());
@@ -81,21 +78,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
   }
 
-  void _revealControls() {
-    if (widget.isTv || !mounted) return;
-    _controlsTimer?.cancel();
-    if (!_controlsVisible) setState(() => _controlsVisible = true);
-    _controlsTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted) setState(() => _controlsVisible = false);
-    });
-  }
-
   @override
   void dispose() {
     _autoplayTimer?.cancel();
     _stateTimer?.cancel();
     _playbackHintTimer?.cancel();
-    _controlsTimer?.cancel();
     unawaited(_restoreSystemUi());
     super.dispose();
   }
@@ -197,31 +184,16 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     final state = await _readPlayerState();
     if (!mounted || state.isEmpty) return;
 
-    final rawServers = state['servers'];
-    final servers = rawServers is List
-        ? rawServers
-              .map((value) => int.tryParse(value.toString()))
-              .whereType<int>()
-              .where((value) => value == 1 || value == 2)
-              .toSet()
-              .toList()
-        : <int>[];
     final playing = state['playing'] == true;
     final playerStateKnown = state['playerDetected'] == true;
-
-    final nextServers = servers.isEmpty ? const [1, 2] : servers;
-    // State polling runs in the background; avoid rebuilding the platform WebView
-    // every two seconds when nothing has actually changed.
     final stateChanged =
         _playing != playing ||
         _playerStateKnown != playerStateKnown ||
-        _servers.join(',') != nextServers.join(',') ||
         (playing && _showPlaybackHint);
     if (stateChanged && mounted) {
       setState(() {
         _playing = playing;
         _playerStateKnown = playerStateKnown;
-        _servers = nextServers;
         if (playing) _showPlaybackHint = false;
       });
     }
@@ -249,16 +221,25 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
   }
 
-  Future<void> _togglePlayback() async {
-    final wasPlaying = _playing;
-    await _sendCommand(wasPlaying ? 'pause' : 'play');
-    if (!wasPlaying) _startAutoplay();
-  }
-
-  Future<void> _selectServer(int number) async {
-    _revealControls();
-    await _sendCommand('server', {'number': number});
-    _startAutoplay();
+  Future<void> _toggleLandscape() async {
+    final nextLandscape = !_isLandscape;
+    try {
+      await SystemChrome.setPreferredOrientations(
+        nextLandscape
+            ? const [
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ]
+            : const [
+                DeviceOrientation.portraitUp,
+                DeviceOrientation.portraitDown,
+              ],
+      );
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      if (mounted) setState(() => _isLandscape = nextLandscape);
+    } catch (_) {
+      // Preserve playback even when the device launcher rejects orientation.
+    }
   }
 
   Widget _control({
@@ -293,10 +274,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _revealControls(),
-          child: Stack(
+        body: Stack(
             fit: StackFit.expand,
             children: [
               if (_webViewReady)
@@ -456,90 +434,27 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     ),
                   ),
                 ),
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: 10,
-                child: SafeArea(
-                  top: false,
-                  child: Center(
-                    child: IgnorePointer(
-                      ignoring: !_controlsVisible,
-                      child: AnimatedOpacity(
-                        opacity: _controlsVisible ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 180),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: const Color(0xD90B0B0B),
-                            borderRadius: BorderRadius.circular(28),
-                            border: Border.all(color: Colors.white24),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (final number
-                                    in (_servers.isEmpty
-                                        ? const [1, 2]
-                                        : _servers))
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                    ),
-                                    child: TextButton(
-                                      onPressed: () =>
-                                          unawaited(_selectServer(number)),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: Colors.white,
-                                        backgroundColor: const Color(
-                                          0xFF3D176B,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 12,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            22,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        'السيرفر $number',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                const SizedBox(width: 8),
-                                _control(
-                                  icon: _playing
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  tooltip: _playing
-                                      ? 'إيقاف البث'
-                                      : 'تشغيل البث',
-                                  onPressed: _togglePlayback,
-                                  size: 56,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+              if (!widget.isTv)
+                Positioned(
+                  right: 16,
+                  bottom: 14,
+                  child: SafeArea(
+                    top: false,
+                    left: false,
+                    child: _control(
+                      icon: _isLandscape
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      tooltip: _isLandscape
+                          ? 'العودة للوضع العمودي'
+                          : 'ملء الشاشة أفقياً',
+                      onPressed: _toggleLandscape,
+                      size: 52,
                     ),
                   ),
                 ),
-              ),
             ],
           ),
-        ),
       ),
     );
   }
@@ -643,11 +558,19 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         const rect = frame.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
         const src = String(frame.getAttribute('src') || '').toLowerCase();
-        const marker = ((frame.id || '') + ' ' + String(frame.className || '')).toLowerCase();
-        const explicitPromo = /telegram|t\.me|casino|betting|advert|popunder|popup|sponsor|promo|doubleclick|googlesyndication|popads|popcash/i.test(src + ' ' + marker);
+        const marker = [
+          frame.id, String(frame.className || ''),
+          frame.getAttribute('title'), frame.getAttribute('name'),
+          frame.getAttribute('aria-label')
+        ].filter(Boolean).join(' ').toLowerCase();
+        const descriptor = src + ' ' + marker;
+        const explicitPromo = /telegram|t\.me|casino|betting|sportsbook|advert|popunder|popup|sponsor|promo|doubleclick|googlesyndication|popads|popcash|مراهنات|توقعات/i.test(descriptor);
+        const recognizablePlayer = /player|video|stream|live|jwplayer|\.m3u8|\.mpd|\.mp4|\.m4s|\.ts(?:[?#]|$)/i.test(descriptor);
+        if (recognizablePlayer && !explicitPromo) continue;
+
         let floating = false;
         let highLayer = false;
-        for (let node = frame, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
+        for (let node = frame, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
           const style = getComputedStyle(node);
           const z = Number.parseInt(style.zIndex || '0', 10);
           if (style.position === 'fixed' || style.position === 'absolute') floating = true;
@@ -658,9 +581,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           rect.height >= Math.max(100, window.innerHeight * 0.12) &&
           rect.width < window.innerWidth * 0.96 &&
           rect.height < window.innerHeight * 0.96;
-        // Hide clearly promotional frames and medium-sized floating frames above the player.
-        // Full-size stream/player iframes are deliberately excluded.
-        if (mediumOverlay && (explicitPromo || (floating && highLayer))) {
+        // A named promotional iframe is removed directly. Unknown floating
+        // overlays are removed only when layered above the player; stream frames
+        // identified by their URL or player class are protected.
+        if (mediumOverlay &&
+            (explicitPromo || (!recognizablePlayer && floating && highLayer))) {
           hideElement(frame);
         }
       }
@@ -668,7 +593,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     function promotionalRoot(element) {
       let best = element;
       for (let node = element, depth = 0;
-           node && node !== document.body && node !== document.documentElement && depth < 7;
+           node && node !== document.body && node !== document.documentElement && depth < 12;
            node = node.parentElement, depth++) {
         // Never choose a node that contains the actual video, iframe, or canvas.
         // A promotional label can be nested inside the player page itself.
@@ -696,7 +621,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         '[role="dialog"],[role="alertdialog"],[aria-modal="true"],' +
         '[class*="popup" i],[class*="modal" i],[id*="popup" i],[id*="modal" i]';
       for (const element of document.querySelectorAll(selector)) {
-        const text = cleanText(element.innerText || element.textContent);
+        const text = cleanText([element.innerText, element.textContent,
+          element.getAttribute('aria-label'), element.getAttribute('title')].filter(Boolean).join(' '));
         if (!text || text.length > 1100) continue;
         const antiAdblock = antiAdblockText.test(text);
         const promotional = promoText.test(text) || antiAdblockText.test(text);
@@ -721,17 +647,53 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }
     }
     function removeShareAndUtilityButtons() {
-      const selector = 'button,a,[role="button"],[onclick],[class*="share" i],[id*="share" i],[class*="social" i],[class*="embed" i],[class*="source" i]';
+      const selector = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],[class*="share" i],[id*="share" i],[class*="social" i],[id*="social" i],[class*="embed" i],[id*="embed" i],[class*="source" i],[id*="source" i]';
       for (const element of document.querySelectorAll(selector)) {
+        if (!isVisible(element) || isPlayerContainer(element)) continue;
         const label = labelOf(element);
         const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
         const rect = element.getBoundingClientRect();
-        const small = rect.width <= 130 && rect.height <= 85;
-        const share = shareText.test(label) || /share|social/i.test(marker) ||
+        const small = rect.width > 0 && rect.width <= 145 &&
+          rect.height > 0 && rect.height <= 105;
+        const server = serverNumber(element) > 0 ||
+          /(?:server|سيرفر)\s*[12١٢]/i.test(label);
+        const play = /play|pause|تشغيل|إيقاف/i.test(label) ||
+          /play|pause/i.test(marker);
+        const share = shareText.test(label) ||
+          /share|social/i.test(marker) ||
           /(?:t\.me\/share|facebook\.com\/sharer|wa\.me\/|twitter\.com\/intent)/i.test(element.href || '');
-        const utility = toolText.test(label) || (small && /embed|source|refresh|reload/i.test(marker));
-        const play = /play|pause|تشغيل|إيقاف/i.test(label) || /play|pause/i.test(marker);
-        if ((share || utility) && !play && !isPlayerContainer(element)) hideElement(element);
+        const utility = toolText.test(label + ' ' + marker) ||
+          /embed|source|refresh|reload|switch|تحديث|المصدر|تبديل/i.test(label + ' ' + marker);
+        const fullscreen = /fullscreen|full-screen|screenfull|expand|ملء\s*الشاشة|تكبير|شاشة\s*كاملة/i.test(label + ' ' + marker) ||
+          element.matches('.vjs-fullscreen-control,.jw-icon-fullscreen,.plyr__control[data-plyr="fullscreen"],.mejs-fullscreen-button');
+        const topLeft = small && rect.top <= window.innerHeight * 0.42 &&
+          rect.left <= window.innerWidth * 0.25;
+        const topRight = small && rect.top <= window.innerHeight * 0.42 &&
+          rect.right >= window.innerWidth * 0.75;
+        const bottomRight = small && rect.bottom >= window.innerHeight * 0.66 &&
+          rect.right >= window.innerWidth * 0.75;
+        const edgeChrome = topLeft || topRight || bottomRight;
+
+        if (server || play) continue;
+        if (share || utility || fullscreen || edgeChrome) {
+          hideElement(element);
+          const parent = element.parentElement;
+          if (parent && parent !== document.body &&
+              parent !== document.documentElement &&
+              !isPlayerContainer(parent)) {
+            const parentRect = parent.getBoundingClientRect();
+            const parentText = cleanText(parent.innerText || parent.textContent);
+            const parentHasServer = /(?:server|سيرفر)\s*[12١٢]/i.test(parentText);
+            const actions = parent.querySelectorAll(
+              'button,a,[role="button"],[onclick],[tabindex],input[type="button"]'
+            ).length;
+            if (!parentHasServer && parentRect.width > 0 &&
+                parentRect.width <= 190 && parentRect.height > 0 &&
+                parentRect.height <= 130 && actions > 0 && actions <= 4) {
+              hideElement(parent);
+            }
+          }
+        }
       }
     }
     function removeGenericPlayerControlBars() {
@@ -1098,5 +1060,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     setTimeout(()=>{tryAutoplay();scanAndClean();sendState();},800);
     setTimeout(()=>{if(!playerIsPlaying())tryAutoplay();sendState();},2400);
     setInterval(sendState,2400);
+    setInterval(()=>{
+      removeKnownAdContainers();
+      removeFloatingPromoFrames();
+      removePromotionalOverlays();
+      removeShareAndUtilityButtons();
+    },1100);
   })();''';
 }
