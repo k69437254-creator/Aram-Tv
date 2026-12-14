@@ -386,6 +386,45 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     window.__aramMajedUiInstalled = true;
 
     const CHANNEL = 'aram-majed-player-v3';
+
+    // Keep the Sir TV site's own portal navigation inside this same WebView.
+    // Only the supplied site and its observed portal are eligible; other popup
+    // destinations remain blocked by the existing onCreateWindow policy.
+    function routeSirTvPortalInSameWebView() {
+      if (window.top !== window ||
+          !/^(www\.)?tvsiiir\.co$/i.test(location.hostname)) return;
+      const isSirTvPortal = (raw) => {
+        try {
+          const target = new URL(raw, location.href);
+          const host = target.hostname.toLowerCase();
+          return (target.protocol === 'https:' || target.protocol === 'http:') &&
+            (host === 'tvsiiir.co' || host === 'www.tvsiiir.co' ||
+             host === 'w8.siiir.tv');
+        } catch (_) {
+          return false;
+        }
+      };
+      document.addEventListener('click', (event) => {
+        const rawTarget = event.target;
+        const element = rawTarget && rawTarget.nodeType === 1
+          ? rawTarget
+          : rawTarget && rawTarget.parentElement;
+        const anchor = element && element.closest
+          ? element.closest('a[href]')
+          : null;
+        if (!anchor || !isSirTvPortal(anchor.href)) return;
+        anchor.removeAttribute('target');
+        anchor.target = '_self';
+      }, true);
+      window.open = (rawUrl) => {
+        if (isSirTvPortal(rawUrl)) {
+          const target = new URL(rawUrl, location.href);
+          location.assign(target.href);
+        }
+        return null;
+      };
+    }
+    routeSirTvPortalInSameWebView();
     const ARAM_BROADCAST_LOGO_SRC = '__ARAM_BROADCAST_LOGO_SRC__';
     const ARAM_BROADCAST_BANNER_SRC = '__ARAM_BROADCAST_BANNER_SRC__';
     const frameId = Math.random().toString(36).slice(2);
