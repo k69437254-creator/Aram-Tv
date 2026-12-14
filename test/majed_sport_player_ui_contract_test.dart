@@ -27,6 +27,68 @@ void main() {
     expect(player, contains('[aria-label*="تشغيل"]'));
   });
 
+  test('autoplay is gated until the user clicks an explicit play control', () {
+    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('window.__aramUserPlaybackRequested = false;'));
+    expect(player, contains('prototype.play = function (...args)'));
+    expect(player, contains('return Promise.resolve();'));
+    expect(player, contains('function enforceManualPlaybackPolicy()'));
+    expect(player, contains('window.__aramUserPlaybackRequested = true;'));
+  });
+
+  test('source audio is unmuted only after an explicit play click', () {
+    expect(player, contains('function setMediaAudioEnabled()'));
+    expect(player, contains('media.muted = false;'));
+    expect(player, contains('media.volume = 1;'));
+    expect(player, contains('player.setMute(false)'));
+    expect(player, contains('player.setVolume(100)'));
+    expect(player, contains('player.muted(false)'));
+  });
+
+  test('server selection clears playback permission and pauses the previous source', () {
+    expect(player, contains('function pauseMediaForServerChange()'));
+    expect(player, contains('window.__aramUserPlaybackRequested = false;'));
+    expect(player, contains('pauseMediaForServerChange();'));
+  });
+
+  test('same-URL scripted main-frame reloads are blocked, user navigation remains allowed', () {
+    expect(player, contains('_currentMainFrameUrl = url?.toString();'));
+    expect(player, contains('navigationAction.hasGesture != true'));
+    expect(player, contains('navigationAction.isRedirect != true'));
+    expect(player, contains('_allowManualMainFrameReload = true;'));
+  });
+
+  test('player cleanup uses DOM changes instead of recurring polling loops', () {
+    expect(player, isNot(contains('Timer.periodic(const Duration(seconds: 2)')));
+    expect(player, isNot(contains('setInterval(()=>{')));
+    expect(player, contains('new MutationObserver((records)=>'));
+    expect(player, contains('enforceManualPlaybackPolicy();'));
+  });
+
+
+  test('manual playback gate only accepts trusted input and clears across nested frames', () {
+    expect(player, contains('if (event.isTrusted !== true) return;'));
+    expect(player, contains('function clearPlaybackPermission()'));
+    expect(player, contains('function notifyServerSelection()'));
+    expect(player, contains("command:'server-selected'"));
+    expect(player, contains("else if(command==='server-selected') clearPlaybackPermission();"));
+  });
+
+
+  test('early playback gate blocks autoplay before provider page scripts', () {
+    expect(player, contains('source: _manualPlaybackGateScript'));
+    expect(player, contains('injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START'));
+    expect(player, contains('static const String _manualPlaybackGateScript'));
+    expect(player, contains('window.__aramEarlyPlaybackGateInstalled'));
+    expect(player, contains('window.__aramUserPlaybackRequested !== true'));
+  });
+
+  test('anti-adblock retry remains manual and is never clicked by cleanup', () {
+    expect(player, isNot(contains('retry.click()')));
+    expect(player, contains('if (antiAdblock) {'));
+    expect(player, contains('leave that action to the user'));
+  });
+
   test('manual playback controls remain available and automatic activation is disabled', () {
     expect(player, contains('function isPlaybackStartControl(element)'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
@@ -93,12 +155,13 @@ void main() {
     expect(player, isNot(contains('_startAutoplay')));
   });
 
-  test('Telegram and betting overlays receive repeated cleanup', () {
-    expect(player, contains('setInterval(()=>{'));
+  test('Telegram and betting overlays are cleaned on DOM changes', () {
+    expect(player, contains('new MutationObserver((records)=>'));
     expect(player, contains('removeFloatingPromoFrames();'));
     expect(player, contains('removePromotionalOverlays();'));
     expect(player, contains('removeShareAndUtilityButtons();'));
     expect(player, contains('depth < 12;'));
+    expect(player, isNot(contains('setInterval(()=>{')));
   });
 
   test('playback is confirmed only after decoded video time advances', () {

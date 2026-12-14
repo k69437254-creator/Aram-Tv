@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -30,14 +29,12 @@ class MajedSportPlayerScreen extends StatefulWidget {
 class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   final MajedSportAdFilter _adFilter = MajedSportAdFilter.instance;
   InAppWebViewController? _controller;
-  Timer? _stateTimer;
-
   bool _webViewReady = false;
   bool _loading = true;
   bool _failed = false;
-  bool _playing = false;
-  bool _playerStateKnown = false;
   bool _isLandscape = false;
+  String? _currentMainFrameUrl;
+  bool _allowManualMainFrameReload = false;
 
   @override
   void initState() {
@@ -76,7 +73,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
   @override
   void dispose() {
-    _stateTimer?.cancel();
     unawaited(_restoreSystemUi());
     super.dispose();
   }
@@ -109,54 +105,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       await controller.evaluateJavascript(source: _playerDomScript);
     } catch (_) {
       // A frame may be navigating while the helper is installed.
-    }
-  }
-
-  void _startStatePolling() {
-    _stateTimer?.cancel();
-    _stateTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      unawaited(_refreshPlayerState());
-    });
-  }
-
-  Map<String, dynamic> _decodeMap(Object? raw) {
-    try {
-      final value = raw is String ? jsonDecode(raw) : raw;
-      if (value is Map) return Map<String, dynamic>.from(value);
-    } catch (_) {
-      // State is temporarily absent while the provider switches a frame.
-    }
-    return <String, dynamic>{};
-  }
-
-  Future<Map<String, dynamic>> _readPlayerState() async {
-    final controller = _controller;
-    if (controller == null) return <String, dynamic>{};
-    await controller.evaluateJavascript(
-      source: 'window.__aramRefreshState && window.__aramRefreshState();',
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    final raw = await controller.evaluateJavascript(
-      source:
-          'JSON.stringify(window.__aramGetState ? '
-          'window.__aramGetState() : {});',
-    );
-    return _decodeMap(raw);
-  }
-
-  Future<void> _refreshPlayerState() async {
-    if (!mounted || _controller == null) return;
-    final state = await _readPlayerState();
-    if (!mounted || state.isEmpty) return;
-    final playing = state['playing'] == true;
-    final playerStateKnown = state['playerDetected'] == true;
-    final stateChanged =
-        _playing != playing || _playerStateKnown != playerStateKnown;
-    if (stateChanged && mounted) {
-      setState(() {
-        _playing = playing;
-        _playerStateKnown = playerStateKnown;
-      });
     }
   }
 
@@ -229,6 +177,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                   initialUserScripts: UnmodifiableListView<UserScript>([
                     UserScript(
+                      source: _manualPlaybackGateScript,
+                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                      forMainFrameOnly: false,
+                    ),
+                    UserScript(
                       source: _playerDomScript,
                       injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       forMainFrameOnly: false,
@@ -249,20 +202,18 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                   onWebViewCreated: (controller) => _controller = controller,
                   onLoadStart: (controller, url) {
+                    _currentMainFrameUrl = url?.toString();
+                    _allowManualMainFrameReload = false;
                     if (!mounted) return;
                     setState(() {
                       _loading = true;
                       _failed = false;
-                      _playing = false;
-                      _playerStateKnown = false;
                     });
                   },
                   onLoadStop: (controller, url) {
                     if (!mounted) return;
                     setState(() => _loading = false);
                     unawaited(_injectPlayerScript(controller));
-                    _startStatePolling();
-                    unawaited(_refreshPlayerState());
                   },
                   onReceivedError: (controller, request, error) {
                     if (request.isForMainFrame == true && mounted) {
@@ -286,6 +237,15 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                         // contain the actual stream document. Popups remain disabled.
                         if (!navigationAction.isForMainFrame) {
                           return NavigationActionPolicy.ALLOW;
+                        }
+                        if (_allowManualMainFrameReload) {
+                          _allowManualMainFrameReload = false;
+                        } else if (_currentMainFrameUrl == raw &&
+                            navigationAction.hasGesture != true &&
+                            navigationAction.isRedirect != true) {
+                          // Block a script-triggered reload of the same player URL.
+                          // User-initiated navigations and redirects remain allowed.
+                          return NavigationActionPolicy.CANCEL;
                         }
                         if (_adFilter.shouldBlock(uri)) {
                           return NavigationActionPolicy.CANCEL;
@@ -347,6 +307,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                             _failed = false;
                             _loading = true;
                           });
+                          _allowManualMainFrameReload = true;
                           _controller?.reload();
                         },
                         icon: const Icon(Icons.refresh_rounded),
@@ -379,6 +340,185 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       ),
     );
   }
+
+  static const String _manualPlaybackGateScript = r'''(function () {
+    if (window.__aramEarlyPlaybackGateInstalled) return;
+    window.__aramEarlyPlaybackGateInstalled = true;
+    const CHANNEL = 'aram-majed-player-v3';
+    if (typeof window.__aramUserPlaybackRequested !== 'boolean') {
+      window.__aramUserPlaybackRequested = false;
+    }
+
+    function textOf(element) {
+      if (!element) return '';
+      return String([
+        element.innerText, element.textContent,
+        element.getAttribute && element.getAttribute('aria-label'),
+        element.getAttribute && element.getAttribute('title'),
+        element.id, element.className && String(element.className)
+      ].filter(Boolean).join(' ')).replace(/\s+/g, ' ').trim();
+    }
+
+    function isServerControl(element) {
+      const label = textOf(element);
+      return /(?:البث|بث)\s*(?:الرئيسي|الرئيس|الأساسي|الاساسي|الثاني|2|٢)|(?:السيرفر|سيرفر)\s*(?:الأول|الاول|1|١|الثاني|2|٢)|(?:server|stream)\s*[12]\b/i.test(label);
+    }
+
+    function isPlayControl(element) {
+      if (!element || !element.matches) return false;
+      const selectors = [
+        '.vjs-big-play-button', '.vjs-play-control',
+        '.plyr__control--overlaid', '.plyr__control[data-plyr="play"]',
+        '[data-plyr="play"]', '.jw-display', '.jw-display-icon-container',
+        '.jw-icon-display', '.jw-icon-play', '.jw-play-control',
+        '.mejs-overlay-button', '.mejs-playpause-button', '.fp-play',
+        '.ytp-large-play-button', '.ytp-play-button',
+        '[data-testid*="play" i]', '[data-action="play"]',
+        '[aria-label*="play" i]', '[title*="play" i]',
+        '[aria-label*="تشغيل"]', '[title*="تشغيل"]',
+        '[class*="play-button" i]', '[class*="play_button" i]',
+        '[class*="playButton" i]', '[class*="play-icon" i]',
+        '[class*="playIcon" i]', '[class*="start-button" i]',
+        '[class*="startButton" i]', '[id*="play-button" i]',
+        '[id*="play_button" i]', '[id*="playButton" i]'
+      ].join(',');
+      if (element.matches(selectors)) return true;
+      return /(?:اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^\s*play\s*$|^\s*تشغيل\s*$|ابدأ\s*(?:البث|المشاهدة)?)/i.test(textOf(element)) &&
+        textOf(element).length < 180;
+    }
+
+    function pauseMedia() {
+      document.querySelectorAll('video,audio').forEach(media => {
+        try {
+          media.autoplay = false;
+          media.removeAttribute('autoplay');
+          if (!media.paused) media.pause();
+        } catch (_) {}
+      });
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && typeof player.pause === 'function') player.pause();
+        }
+      } catch (_) {}
+      try {
+        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
+          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
+            try { if (player && typeof player.pause === 'function') player.pause(); } catch (_) {}
+          });
+        }
+      } catch (_) {}
+    }
+
+    function enforceManualPolicy() {
+      if (window.__aramUserPlaybackRequested === true) return;
+      document.querySelectorAll('video,audio').forEach(media => {
+        try {
+          media.autoplay = false;
+          media.removeAttribute('autoplay');
+          if (!media.paused) media.pause();
+        } catch (_) {}
+      });
+    }
+
+    function enableAudio() {
+      document.querySelectorAll('video,audio').forEach(media => {
+        try {
+          media.autoplay = false;
+          media.removeAttribute('autoplay');
+          media.defaultMuted = false;
+          media.removeAttribute('muted');
+          media.muted = false;
+          media.volume = 1;
+        } catch (_) {}
+      });
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && typeof player.setMute === 'function') player.setMute(false);
+          if (player && typeof player.setVolume === 'function') player.setVolume(100);
+        }
+      } catch (_) {}
+      try {
+        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
+          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
+            try {
+              if (player && typeof player.muted === 'function') player.muted(false);
+              if (player && typeof player.volume === 'function') player.volume(1);
+            } catch (_) {}
+          });
+        }
+      } catch (_) {}
+    }
+
+    function clearPermissionAndBroadcast() {
+      window.__aramUserPlaybackRequested = false;
+      pauseMedia();
+      enforceManualPolicy();
+      const message = {channel: CHANNEL, type: 'command', command: 'server-selected', payload: null};
+      if (window.top !== window) {
+        try { window.top.postMessage(message, '*'); } catch (_) {}
+      } else {
+        document.querySelectorAll('iframe').forEach(frame => {
+          try { frame.contentWindow.postMessage(message, '*'); } catch (_) {}
+        });
+      }
+    }
+
+    window.addEventListener('message', function (event) {
+      const data = event.data;
+      if (!data || data.channel !== CHANNEL || data.type !== 'command' || data.command !== 'server-selected') return;
+      window.__aramUserPlaybackRequested = false;
+      pauseMedia();
+      enforceManualPolicy();
+      document.querySelectorAll('iframe').forEach(frame => {
+        try { frame.contentWindow.postMessage(data, '*'); } catch (_) {}
+      });
+    });
+
+    const prototype = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+    if (prototype && !prototype.__aramManualPlaybackGate && typeof prototype.play === 'function') {
+      const nativePlay = prototype.play;
+      try {
+        prototype.play = function (...args) {
+          if (window.__aramUserPlaybackRequested !== true) {
+            try { this.autoplay = false; this.removeAttribute('autoplay'); } catch (_) {}
+            return Promise.resolve();
+          }
+          return nativePlay.apply(this, args);
+        };
+        Object.defineProperty(prototype, '__aramManualPlaybackGate', {value: true});
+      } catch (_) {}
+    }
+
+    document.addEventListener('click', function (event) {
+      if (event.isTrusted !== true) return;
+      let node = event.target && event.target.nodeType === 1
+        ? event.target
+        : event.target && event.target.parentElement;
+      let serverTarget = false;
+      let playTarget = false;
+      const clickable = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],[class*="server" i],[id*="server" i]';
+      for (let depth = 0; node && depth < 9; depth++, node = node.parentElement) {
+        if (!serverTarget && node.matches && node.matches(clickable) && isServerControl(node)) serverTarget = true;
+        if (!playTarget && isPlayControl(node)) playTarget = true;
+      }
+      if (serverTarget) {
+        clearPermissionAndBroadcast();
+        return;
+      }
+      if (!playTarget) return;
+      window.__aramUserPlaybackRequested = true;
+      enableAudio();
+      setTimeout(enableAudio, 180);
+      setTimeout(enableAudio, 650);
+    }, true);
+
+    const observer = new MutationObserver(() => enforceManualPolicy());
+    try { observer.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['autoplay']}); } catch (_) {}
+    document.addEventListener('DOMContentLoaded', enforceManualPolicy, {once: true});
+    enforceManualPolicy();
+  })();''';
 
   static const String _playerDomScript = r'''(function () {
     if (window.__aramMajedUiInstalled) return;
@@ -557,14 +697,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if (!root || root === document.body || root === document.documentElement ||
             isPlayerContainer(root)) continue;
 
-        if (antiAdblock && root.dataset && root.dataset.aramRetryClicked !== '1') {
-          const retry = Array.from(root.querySelectorAll(
-            'button,a,[role="button"],input[type="button"]'
-          )).find(button => /إعادة\s*المحاولة|retry|try\s*again/i.test(labelOf(button)));
-          if (retry && !playerIsPlaying()) {
-            root.dataset.aramRetryClicked = '1';
-            try { retry.click(); } catch (_) {}
-          }
+        if (antiAdblock) {
+          // Do not click provider retry controls or hide them automatically.
+          // Some providers reload the player when Retry is clicked; leave that action to the user.
+          continue;
         }
         if (root.dataset) root.dataset.aramPromoChecked = '1';
         hideElement(root);
@@ -617,6 +753,165 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if (node === document.body || node === document.documentElement) break;
       }
       return false;
+    }
+
+    // Preserve permission if the document-start gate already handled a user click.
+    if (typeof window.__aramUserPlaybackRequested !== 'boolean') {
+      window.__aramUserPlaybackRequested = false;
+    }
+
+    function isExplicitPlaybackClick(element) {
+      if (!element || !element.matches) return false;
+      const playSelectors = [
+        '.vjs-big-play-button', '.vjs-play-control',
+        '.plyr__control--overlaid', '.plyr__control[data-plyr="play"]',
+        '[data-plyr="play"]', '.jw-display', '.jw-display-icon-container',
+        '.jw-icon-display', '.mejs-overlay-button', '.mejs-playpause-button',
+        '.fp-play', '.ytp-large-play-button', '.ytp-play-button',
+        '[data-testid*="play" i]', '[data-action="play"]',
+        '[aria-label*="play" i]', '[title*="play" i]',
+        '[aria-label*="تشغيل"]', '[title*="تشغيل"]',
+        '[class*="play-button" i]', '[class*="play_button" i]',
+        '[class*="playButton" i]', '[class*="play-icon" i]',
+        '[class*="playIcon" i]', '[class*="start-button" i]',
+        '[class*="startButton" i]',
+        '[id*="play-button" i]', '[id*="play_button" i]',
+        '[id*="playButton" i]'
+      ].join(',');
+      if (element.matches(playSelectors)) return true;
+      const label = labelOf(element);
+      return /(?:اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^\s*play\s*$|^\s*تشغيل\s*$|ابدأ\s*(?:البث|المشاهدة)?)/i.test(label) &&
+        label.length < 180;
+    }
+
+    function setMediaAudioEnabled() {
+      for (const media of document.querySelectorAll('video,audio')) {
+        try {
+          media.autoplay = false;
+          media.removeAttribute('autoplay');
+          media.defaultMuted = false;
+          media.removeAttribute('muted');
+          media.muted = false;
+          media.volume = 1;
+        } catch (_) {}
+      }
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && typeof player.setMute === 'function') player.setMute(false);
+          if (player && typeof player.setVolume === 'function') player.setVolume(100);
+        }
+      } catch (_) {}
+      try {
+        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
+          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
+            try {
+              if (player && typeof player.muted === 'function') player.muted(false);
+              if (player && typeof player.volume === 'function') player.volume(1);
+            } catch (_) {}
+          });
+        }
+      } catch (_) {}
+    }
+
+    function pauseMediaForServerChange() {
+      for (const media of document.querySelectorAll('video,audio')) {
+        try { media.pause(); } catch (_) {}
+      }
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && typeof player.pause === 'function') player.pause();
+        }
+      } catch (_) {}
+      try {
+        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
+          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
+            try { if (player && typeof player.pause === 'function') player.pause(); } catch (_) {}
+          });
+        }
+      } catch (_) {}
+    }
+
+    function enforceManualPlaybackPolicy() {
+      if (window.__aramUserPlaybackRequested === true) return;
+      for (const media of document.querySelectorAll('video,audio')) {
+        try {
+          media.autoplay = false;
+          media.removeAttribute('autoplay');
+          if (!media.paused) media.pause();
+        } catch (_) {}
+      }
+    }
+
+    function clearPlaybackPermission() {
+      window.__aramUserPlaybackRequested = false;
+      pauseMediaForServerChange();
+      enforceManualPlaybackPolicy();
+    }
+
+    function notifyServerSelection() {
+      clearPlaybackPermission();
+      // Propagate the server change into nested provider frames, where the media
+      // element and its playback gate may live in a different JavaScript window.
+      const message = {channel:CHANNEL,type:'command',command:'server-selected',payload:null};
+      document.querySelectorAll('iframe').forEach(frame => {
+        try { frame.contentWindow.postMessage(message, '*'); } catch (_) {}
+      });
+    }
+
+    function installManualPlaybackGate() {
+      const prototype = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+      if (prototype && !prototype.__aramManualPlaybackGate &&
+          typeof prototype.play === 'function') {
+        const nativePlay = prototype.play;
+        try {
+          prototype.play = function (...args) {
+            if (window.__aramUserPlaybackRequested !== true) {
+              try {
+                this.autoplay = false;
+                this.removeAttribute('autoplay');
+              } catch (_) {}
+              // Resolve quietly instead of causing provider retry loops on NotAllowedError.
+              return Promise.resolve();
+            }
+            return nativePlay.apply(this, args);
+          };
+          Object.defineProperty(prototype, '__aramManualPlaybackGate', {value: true});
+        } catch (_) {}
+      }
+
+      document.addEventListener('click', function (event) {
+        // Ignore script-generated .click() events. Only trusted physical user input
+        // may authorize playback or mute/unmute the source.
+        if (event.isTrusted !== true) return;
+        let node = event.target && event.target.nodeType === 1
+          ? event.target
+          : event.target && event.target.parentElement;
+        let serverTarget = null;
+        let playTarget = null;
+        const clickable = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],[class*="server" i],[id*="server" i]';
+        for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+          if (!serverTarget && node.matches && node.matches(clickable) && serverNumber(node) > 0) {
+            serverTarget = node;
+          }
+          if (!playTarget && isExplicitPlaybackClick(node)) playTarget = node;
+        }
+
+        // A server choice is not a playback request. Pause the previous source,
+        // clear the permission, and let the provider switch without autoplay.
+        if (serverTarget) {
+          notifyServerSelection();
+          return;
+        }
+        if (!playTarget) return;
+
+        // Only a real user click on a play control enables playback and source audio.
+        window.__aramUserPlaybackRequested = true;
+        setMediaAudioEnabled();
+        setTimeout(setMediaAudioEnabled, 180);
+        setTimeout(setMediaAudioEnabled, 650);
+      }, true);
     }
 
     function removeShareAndUtilityButtons() {
@@ -948,11 +1243,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       return Array.from(new Set(values)).sort().join('||').slice(0, 7000);
     }
 
-    function tryAutoplay() {
-      // Script-driven play is intentionally disabled; the visible provider play control
-      // must be activated by the user.
-      return false;
-    }
     function clickServer(number) {
       const buttons=collectServerButtons()[Number(number)] || [];
       if(!buttons.length)return false;
@@ -970,6 +1260,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       else{try{window.top.postMessage({channel:CHANNEL,type:'state',state:state},'*');}catch(_){} }
     }
     function scanAndClean() {
+      enforceManualPlaybackPolicy();
       // Preserve provider server-selection and playback controls at all times.
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
@@ -978,7 +1269,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       sendState();
     }
     function dispatch(command,payload) {
-      if(command==='server') clickServer(payload&&payload.number);
+      if(command==='server') {
+        clearPlaybackPermission();
+        clickServer(payload&&payload.number);
+      }
+      else if(command==='server-selected') clearPlaybackPermission();
       else if(command==='quality')setQuality(payload);
       else if(command==='pause'){
         document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch(_){}});
@@ -1016,6 +1311,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         return {playing:playing,playerDetected:playerDetected,sourceSignature:signature,servers:Array.from(servers),qualities:qualities};
       };
     }
+    installManualPlaybackGate();
+    enforceManualPlaybackPolicy();
     scanAndClean();
     try{
       new MutationObserver((records)=>{
@@ -1033,15 +1330,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if(window.__aramScanPending)return;
         window.__aramScanPending=true;
         setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);
-      }).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','aria-hidden','src','data-src','data-url','data-embed','data-player','data-server','data-video']});
+      }).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','aria-hidden','src','data-src','data-url','data-embed','data-player','data-server','data-video','autoplay','muted']});
     }catch(_){}
     // One delayed DOM cleanup after initial render; never auto-start the stream.
     setTimeout(()=>{scanAndClean();sendState();},800);
-    setInterval(()=>{
-      removeKnownAdContainers();
-      removeFloatingPromoFrames();
-      removePromotionalOverlays();
-      removeShareAndUtilityButtons();
-    },1100);
   })();''';
 }
