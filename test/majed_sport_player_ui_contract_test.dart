@@ -26,7 +26,7 @@ void main() {
     expect(player, contains('isVisible(element) && isPlaybackStartControl(element)'));
   });
 
-  test('provider play controls stay available until playback is active', {
+  test('provider play controls stay available until playback is active', () {
     final start = player.indexOf('function removeProviderControlsAfterPlay()');
     final end = player.indexOf('function collectQualityOptions()', start);
     expect(start, greaterThanOrEqualTo(0));
