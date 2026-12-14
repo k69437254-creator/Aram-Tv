@@ -78,6 +78,39 @@ void main() {
       expect(uri.path, '/player/paris-saint-germain-vs-paris-fc/');
     });
 
+    test('accepts the current yallashot.surf player host', () {
+      const html = """
+        <html><body>
+          <iframe data-src="https://yallashot.surf/player/najm-bn-aknon-vs-mc-alger/"></iframe>
+        </body></html>
+      """;
+
+      final uri = MajedSportService.parsePlayerUri(
+        html,
+        baseUri: Uri.parse('https://majedsport.lat/match/'),
+      );
+
+      expect(uri.host, 'yallashot.surf');
+      expect(uri.path, '/player/najm-bn-aknon-vs-mc-alger/');
+    });
+
+    test('skips an unapproved ad iframe and selects the approved player', () {
+      const html = """
+        <html><body>
+          <iframe src="https://ads.example/promo"></iframe>
+          <iframe data-src="https://yallashot.surf/player/zed-vs-petrojet/"></iframe>
+        </body></html>
+      """;
+
+      final uri = MajedSportService.parsePlayerUri(
+        html,
+        baseUri: Uri.parse('https://majedsport.lat/match/'),
+      );
+
+      expect(uri.host, 'yallashot.surf');
+      expect(uri.path, '/player/zed-vs-petrojet/');
+    });
+
     test('rejects player links on unapproved hosts', () {
       const html = """
         <html><body>

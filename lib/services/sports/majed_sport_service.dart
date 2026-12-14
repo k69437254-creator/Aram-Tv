@@ -66,7 +66,11 @@ class MajedSportService {
   static const _site = 'https://majedsport.lat/';
   static const refreshInterval = Duration(minutes: 1);
   static const _maxBytes = 4 * 1024 * 1024;
-  static const _playerHosts = {'yallashot.cyou', 'www.yallashot.cyou'};
+  static const _playerHosts = {
+    'yallashot.cyou',
+    'www.yallashot.cyou',
+    'yallashot.surf',
+  };
 
   final Map<MajedSportDay, MajedSportFeed> _cache = {};
 
@@ -174,23 +178,32 @@ class MajedSportService {
 
   static Uri parsePlayerUri(String html, {required Uri baseUri}) {
     final document = html_parser.parse(html);
-    final frame = document.querySelector('iframe[data-src], iframe[src]');
-    final dataSrc = frame?.attributes['data-src']?.trim();
-    final src = frame?.attributes['src']?.trim();
-    final raw = dataSrc != null && dataSrc.isNotEmpty ? dataSrc : src;
-
-    if (raw == null || raw.isEmpty) {
+    final frames = document.querySelectorAll('iframe[data-src], iframe[src]');
+    if (frames.isEmpty) {
       throw const FormatException('لم يتم العثور على مشغل للمباراة.');
     }
 
-    final uri = baseUri.resolve(raw);
-    if (uri.scheme != 'https' ||
-        !_playerHosts.contains(uri.host.toLowerCase())) {
-      throw const FormatException(
-        'تغيّر مصدر المشغل أو أصبح من نطاق غير معتمد. لم يتم فتحه لحماية التطبيق.',
-      );
+    // The source may place promotional iframes before the actual player. Only
+    // accept an HTTPS URL on an explicitly approved player host, and continue
+    // scanning if an earlier iframe belongs to an advertisement.
+    for (final frame in frames) {
+      final candidates = <String?>[
+        frame.attributes['data-src']?.trim(),
+        frame.attributes['src']?.trim(),
+      ];
+      for (final raw in candidates) {
+        if (raw == null || raw.isEmpty) continue;
+        final uri = baseUri.resolve(raw);
+        if (uri.scheme == 'https' &&
+            _playerHosts.contains(uri.host.toLowerCase())) {
+          return uri;
+        }
+      }
     }
-    return uri;
+
+    throw const FormatException(
+      'تغيّر مصدر المشغل أو أصبح من نطاق غير معتمد. لم يتم فتحه لحماية التطبيق.',
+    );
   }
 
   static String _titleFromUri(Uri uri) {
