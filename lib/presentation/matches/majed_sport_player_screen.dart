@@ -552,6 +552,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     function serverNumber(element) {
       const raw = cleanText([element.innerText, element.textContent,
         element.getAttribute('aria-label'), element.getAttribute('title')].filter(Boolean).join(' '));
+      // The provider labels its default source "البث الرئيسي", not "Server 1".
+      if (/(?:البث|بث)\s*(?:الرئيسي|الرئيس|الأساسي|الاساسي)|(?:main|primary)\s*(?:broadcast|stream)/i.test(raw)) return 1;
+      if (/(?:البث|بث)\s*(?:الثاني|2|٢)|(?:السيرفر|سيرفر)\s*(?:الثاني|2|٢)|(?:server|stream)\s*2\b/i.test(raw)) return 2;
       const match = raw.match(/(?:server|سيرفر)\s*([12١٢])/i);
       if (!match) return 0;
       const value = match[1].replace('١', '1').replace('٢', '2');
@@ -568,6 +571,25 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if (!seen.has(clickable)) { seen.add(clickable); result[number].push(clickable); }
       }
       return result;
+    }
+    function activateDefaultServerIfNeeded() {
+      // Some provider pages remain black until the "البث الرئيسي" link activates
+      // its target iframe. Click the recognized primary source only once per frame.
+      if (window.__aramDefaultServerActivated || playerIsPlaying() || hasRecognizablePlayer()) return false;
+      const buttons = collectServerButtons()[1] || [];
+      const button = buttons.find(element => isVisible(element));
+      if (!button) return false;
+      window.__aramDefaultServerActivated = true;
+      try {
+        button.click();
+      } catch (_) {
+        window.__aramDefaultServerActivated = false;
+        return false;
+      }
+      // Give the target frame time to navigate, then retry playback inside it.
+      setTimeout(() => { tryAutoplay(); sendState(); }, 700);
+      setTimeout(() => { tryAutoplay(); }, 1500);
+      return true;
     }
     function hideServerRows(buttons) {
       // Hide the actual provider buttons even when their shared wrapper also
@@ -1078,6 +1100,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
 
     function tryAutoplay() {
+      if (activateDefaultServerIfNeeded()) return;
       const videos = Array.from(document.querySelectorAll('video'));
       for (const video of videos) {
         try {

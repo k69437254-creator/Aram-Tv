@@ -115,6 +115,15 @@ void main() {
     expect(player, contains('player.getPosition()'));
   });
 
+  test('Arabic main broadcast source is recognized and activated once when needed', () {
+    expect(player, contains('function activateDefaultServerIfNeeded()'));
+    expect(player, contains('if (activateDefaultServerIfNeeded()) return;'));
+    expect(player, contains('window.__aramDefaultServerActivated'));
+    expect(player, contains('البث الرئيسي'));
+    expect(player, contains(r'(?:البث|بث)\s*(?:الرئيسي|الرئيس|الأساسي|الاساسي)'));
+    expect(player, contains('setTimeout(() => { tryAutoplay(); sendState(); }, 700)'));
+  });
+
   test('promotional cleanup never hides an ancestor containing the player', () {
     expect(player, contains('if (isPlayerContainer(node)) break;'));
     expect(player, contains('isPlayerContainer(root)) continue;'));
