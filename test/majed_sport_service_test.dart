@@ -20,14 +20,52 @@ void main() {
       final matches = MajedSportService.parseMatchList(
         html,
         day: MajedSportDay.today,
+        // 15:00 UTC = 18:00 in Mecca; 16:25 in Cairo is 17:25 in Mecca in winter.
+        nowInMecca: DateTime.utc(2026, 12, 14, 15),
       );
 
-      expect(matches, hasLength(2));
+      expect(matches, hasLength(1));
       expect(matches.first.title, 'الاتفاق × الحزم');
       expect(matches.first.status, MajedSportMatchStatus.live);
-      expect(matches.first.kickoffText, anyOf('04:25 PM', '05:25 PM'));
+      expect(matches.first.kickoffText, '05:25 PM');
       expect(matches.first.league, 'الدوري السعودي');
-      expect(matches.last.status, MajedSportMatchStatus.finished);
+      expect(matches.any((match) => match.status == MajedSportMatchStatus.finished), isFalse);
+    });
+
+    test('a stale live badge becomes upcoming when Mecca kickoff is still in the future', () {
+      const html = '''
+        <div class="AY_Match live">
+          <a href="/watch-match-stale-live/"></a>
+          <span>Team A</span><span>04:25 PM</span><span>جارية الآن</span>
+          <span>League</span>
+        </div>
+      ''';
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+        // 12:00 UTC = 15:00 Mecca, before the 17:25 Mecca kickoff.
+        nowInMecca: DateTime.utc(2026, 12, 14, 12),
+      );
+      expect(matches, hasLength(1));
+      expect(matches.single.status, MajedSportMatchStatus.upcoming);
+      expect(matches.single.kickoffText, '05:25 PM');
+    });
+
+    test('a stale live badge is removed after the maximum match window in Mecca time', () {
+      const html = '''
+        <div class="AY_Match live">
+          <a href="/watch-match-finished-live-badge/"></a>
+          <span>Team A</span><span>04:25 PM</span><span>جارية الآن</span>
+          <span>League</span>
+        </div>
+      ''';
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+        // 17:00 UTC = 20:00 Mecca, 2h35 after the converted kickoff.
+        nowInMecca: DateTime.utc(2026, 12, 14, 17),
+      );
+      expect(matches, isEmpty);
     });
 
     test('preserves literal percent signs in decoded match slugs', () {

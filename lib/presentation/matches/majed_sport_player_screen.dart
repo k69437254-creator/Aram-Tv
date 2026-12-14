@@ -1367,9 +1367,153 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       if(window.top===window){window.__aramFrameStates=window.__aramFrameStates||{};window.__aramFrameStates[frameId]=state;}
       else{try{window.top.postMessage({channel:CHANNEL,type:'state',state:state},'*');}catch(_){} }
     }
+    const __aramLandscapeServerOriginalStyles = new WeakMap();
+    const __aramLandscapeHiddenServers = new Set();
+    const __aramLandscapeMediaElements = new Set();
+    const __aramLandscapeHostElements = new Set();
+
+    function restoreInlineProperty(element, property, saved) {
+      if (saved.value) element.style.setProperty(property, saved.value, saved.priority);
+      else element.style.removeProperty(property);
+    }
+
+    function setLandscapeServerVisibility(element, shouldHide) {
+      if (!element || element === document.body || element === document.documentElement || isPlayerContainer(element)) return;
+      let saved = __aramLandscapeServerOriginalStyles.get(element);
+      if (shouldHide) {
+        if (!saved) {
+          saved = {
+            display: {value: element.style.getPropertyValue('display'), priority: element.style.getPropertyPriority('display')},
+            visibility: {value: element.style.getPropertyValue('visibility'), priority: element.style.getPropertyPriority('visibility')},
+            pointerEvents: {value: element.style.getPropertyValue('pointer-events'), priority: element.style.getPropertyPriority('pointer-events')}
+          };
+          __aramLandscapeServerOriginalStyles.set(element, saved);
+        }
+        element.style.setProperty('display', 'none', 'important');
+        element.style.setProperty('visibility', 'hidden', 'important');
+        element.style.setProperty('pointer-events', 'none', 'important');
+        __aramLandscapeHiddenServers.add(element);
+      } else if (saved) {
+        restoreInlineProperty(element, 'display', saved.display);
+        restoreInlineProperty(element, 'visibility', saved.visibility);
+        restoreInlineProperty(element, 'pointer-events', saved.pointerEvents);
+        __aramLandscapeServerOriginalStyles.delete(element);
+        __aramLandscapeHiddenServers.delete(element);
+      }
+    }
+
+    function isLandscapePlayerSurface(element) {
+      const tag = String(element.tagName || '').toUpperCase();
+      const rect = element.getBoundingClientRect ? element.getBoundingClientRect() : {width:0,height:0};
+      const descriptor = [
+        element.id, String(element.className || ''),
+        element.getAttribute && element.getAttribute('title'),
+        element.getAttribute && element.getAttribute('name'),
+        element.getAttribute && element.getAttribute('src'),
+        element.getAttribute && element.getAttribute('data-src'),
+        element.getAttribute && element.getAttribute('aria-label')
+      ].filter(Boolean).join(' ').toLowerCase();
+      const recognizablePlayer = /player|video|stream|broadcast|yallashot|jwplayer|hls|m3u8|mpd|dash|flowplayer|video-js|plyr/i.test(descriptor);
+      const promotional = /telegram|casino|betting|advert|popunder|popup|sponsor|promo|doubleclick|googlesyndication|popads|popcash|مراهنات|توقعات/i.test(descriptor);
+      if (tag === 'VIDEO' || tag === 'CANVAS') return !promotional || recognizablePlayer;
+      if (promotional && !recognizablePlayer) return false;
+      if (tag === 'IFRAME') {
+        return recognizablePlayer || (
+          rect.width >= Math.max(280, window.innerWidth * 0.42) &&
+          rect.height >= Math.max(150, window.innerHeight * 0.22)
+        );
+      }
+      return recognizablePlayer && !!element.querySelector('video,iframe,canvas');
+    }
+
+    function ensureLandscapePlayerStyles() {
+      if (document.getElementById('__aramLandscapePlayerStyles')) return;
+      const style = document.createElement('style');
+      style.id = '__aramLandscapePlayerStyles';
+      style.textContent = `
+        html.aram-landscape-player-page, html.aram-landscape-player-page body {
+          width:100vw!important;height:100vh!important;min-height:100vh!important;
+          margin:0!important;padding:0!important;overflow:hidden!important;
+        }
+        .aram-landscape-player-host {
+          width:100vw!important;min-width:100vw!important;max-width:none!important;
+          height:100vh!important;min-height:100vh!important;max-height:100vh!important;
+          margin:0!important;padding:0!important;display:flex!important;
+          align-items:center!important;justify-content:center!important;
+          overflow:hidden!important;box-sizing:border-box!important;
+        }
+        .aram-landscape-player-media {
+          width:min(100vw,177.7778vh)!important;
+          height:min(100vh,56.25vw)!important;
+          max-width:100vw!important;max-height:100vh!important;min-width:0!important;
+          margin:0 auto!important;object-fit:contain!important;aspect-ratio:16/9!important;
+          box-sizing:border-box!important;flex:0 0 auto!important;
+        }
+        iframe.aram-landscape-player-media {display:block!important;border:0!important;}
+        video.aram-landscape-player-media,canvas.aram-landscape-player-media {object-fit:contain!important;}
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    function resetLandscapePlayerLayout() {
+      document.documentElement.classList.remove('aram-landscape-player-page');
+      if (document.body) document.body.classList.remove('aram-landscape-player-page');
+      for (const element of __aramLandscapeMediaElements) element.classList.remove('aram-landscape-player-media');
+      for (const element of __aramLandscapeHostElements) element.classList.remove('aram-landscape-player-host');
+      __aramLandscapeMediaElements.clear();
+      __aramLandscapeHostElements.clear();
+      for (const element of Array.from(__aramLandscapeHiddenServers)) setLandscapeServerVisibility(element, false);
+    }
+
+    function updateLandscapePresentation() {
+      const landscape = window.innerWidth > window.innerHeight;
+      if (!landscape) {
+        resetLandscapePlayerLayout();
+        return;
+      }
+      ensureLandscapePlayerStyles();
+      document.documentElement.classList.add('aram-landscape-player-page');
+      if (document.body) document.body.classList.add('aram-landscape-player-page');
+
+      // Hide just the main source button; never hide its parent or player iframe.
+      const serverButtons = collectServerButtons();
+      for (const button of serverButtons[1] || []) {
+        if (serverNumber(button) === 1 && !isPlayerContainer(button)) {
+          setLandscapeServerVisibility(button, true);
+        }
+      }
+
+      const selector = 'video,iframe,canvas,.jwplayer,.video-js,.plyr,.mejs-container,.flowplayer';
+      for (const element of document.querySelectorAll(selector)) {
+        if (!isLandscapePlayerSurface(element)) continue;
+        if (!element.classList.contains('aram-landscape-player-media')) {
+          element.classList.add('aram-landscape-player-media');
+        }
+        __aramLandscapeMediaElements.add(element);
+
+        // Remove max-width constraints from the nearest player-only ancestors,
+        // but stop before broad page containers to avoid changing site navigation.
+        let host = element.parentElement;
+        let bestHost = null;
+        for (let depth = 0; host && host !== document.body && host !== document.documentElement && depth < 4; depth++, host = host.parentElement) {
+          const mediaCount = Array.from(host.querySelectorAll('video,iframe,canvas')).filter(isLandscapePlayerSurface).length;
+          const controlsCount = host.querySelectorAll('button,a,[role="button"]').length;
+          if (mediaCount > 1 || controlsCount > 8) break;
+          bestHost = host;
+          const rect = host.getBoundingClientRect();
+          if (rect.width >= window.innerWidth * 0.98 && rect.height >= window.innerHeight * 0.9) break;
+        }
+        if (bestHost && bestHost !== element) {
+          if (!bestHost.classList.contains('aram-landscape-player-host')) bestHost.classList.add('aram-landscape-player-host');
+          __aramLandscapeHostElements.add(bestHost);
+        }
+      }
+    }
+
     function scanAndClean() {
       enforceManualPlaybackPolicy();
       preserveVideoAspectRatio();
+      updateLandscapePresentation();
       // Preserve provider server-selection and playback controls at all times.
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
@@ -1423,6 +1567,14 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     installManualPlaybackGate();
     enforceManualPlaybackPolicy();
     scanAndClean();
+    if (!window.__aramLandscapePresentationListenersInstalled) {
+      window.__aramLandscapePresentationListenersInstalled = true;
+      window.addEventListener('resize', () => {
+        if (window.__aramLandscapeResizeTimer) clearTimeout(window.__aramLandscapeResizeTimer);
+        window.__aramLandscapeResizeTimer = setTimeout(updateLandscapePresentation, 90);
+      });
+      window.addEventListener('orientationchange', () => setTimeout(updateLandscapePresentation, 120));
+    }
     try{
       new MutationObserver((records)=>{
         const sourceChanged=records.some(record=>{

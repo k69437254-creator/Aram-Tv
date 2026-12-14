@@ -68,6 +68,9 @@ class MajedSportService {
   static const _site = 'https://majedsport.lat/';
   static const refreshInterval = Duration(minutes: 1);
   static const _maxBytes = 4 * 1024 * 1024;
+  // Football coverage, including stoppage/extra-time allowance. A stale
+  // provider 'live' badge must not keep a match listed indefinitely.
+  static const Duration _maximumMatchLiveWindow = Duration(hours: 2, minutes: 30);
   static const _playerHosts = {
     'yallashot.cyou',
     'www.yallashot.cyou',
@@ -130,7 +133,15 @@ class MajedSportService {
     String html, {
     required MajedSportDay day,
     Uri? baseUri,
+    DateTime? nowInMecca,
   }) {
+    _ensureTimeZoneDatabase();
+    final cairo = tz.getLocation('Africa/Cairo');
+    final riyadh = tz.getLocation('Asia/Riyadh');
+    final nowAtMecca = nowInMecca == null
+        ? tz.TZDateTime.now(riyadh)
+        : tz.TZDateTime.from(nowInMecca, riyadh);
+    final nowAtCairo = tz.TZDateTime.from(nowAtMecca, cairo);
     final base = baseUri ?? Uri.parse(_site);
     final document = html_parser.parse(html);
     final seen = <String>{};
@@ -148,20 +159,58 @@ class MajedSportService {
       }
 
       final classes = card.classes.map((value) => value.toLowerCase()).toSet();
-      final status = classes.contains('live')
-          ? MajedSportMatchStatus.live
-          : classes.contains('finished')
-          ? MajedSportMatchStatus.finished
-          : MajedSportMatchStatus.upcoming;
-
       final text = card.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      // The source may serialize AM/PM before the time in right-to-left markup.
       final sourceTime = RegExp(
-        r'\b\d{1,2}:\d{2}\s*(?:AM|PM)(?![A-Za-z])',
+        r'\b\d{1,2}:\d{2}\s*(?:AM|PM)\b|\b(?:AM|PM)\s*\d{1,2}:\d{2}\b',
         caseSensitive: false,
       ).firstMatch(text)?.group(0);
-      final time = sourceTime == null
+      final dayOffset = switch (day) {
+        MajedSportDay.yesterday => -1,
+        MajedSportDay.today => 0,
+        MajedSportDay.tomorrow => 1,
+      };
+      final eventDateInCairo = tz.TZDateTime(
+        cairo,
+        nowAtCairo.year,
+        nowAtCairo.month,
+        nowAtCairo.day + dayOffset,
+      );
+      final kickoffAtMecca = sourceTime == null
           ? null
-          : _kickoffTimeInMecca(sourceTime, day);
+          : _parseEgyptTimeInMecca(sourceTime, dateInCairo: eventDateInCairo);
+      final time = kickoffAtMecca == null
+          ? sourceTime
+          : _formatMeccaTime(kickoffAtMecca);
+
+      final explicitFinished =
+          classes.any((value) => value.contains('finish') || value.contains('ended') || value.contains('complete')) ||
+          RegExp(r'\b(?:finished|ended|full\s*time|completed)\b|انتهت|اكتملت|مكتملة', caseSensitive: false).hasMatch(text);
+      final sourceSaysLive = classes.any((value) => value == 'live' || value.contains('live'));
+
+      final MajedSportMatchStatus status;
+      if (explicitFinished) {
+        status = MajedSportMatchStatus.finished;
+      } else if (kickoffAtMecca != null) {
+        final elapsed = nowAtMecca.difference(kickoffAtMecca);
+        if (elapsed.isNegative) {
+          // The site's live badge can be stale; a kickoff still in the future
+          // in Mecca time is shown as upcoming instead.
+          status = MajedSportMatchStatus.upcoming;
+        } else if (elapsed >= _maximumMatchLiveWindow) {
+          status = MajedSportMatchStatus.finished;
+        } else {
+          status = MajedSportMatchStatus.live;
+        }
+      } else {
+        // If the source provides no time at all, keep its explicit live status;
+        // a missing time is not enough evidence to infer a finished match.
+        status = sourceSaysLive
+            ? MajedSportMatchStatus.live
+            : MajedSportMatchStatus.upcoming;
+      }
+      if (status == MajedSportMatchStatus.finished) continue;
+
       final parts = text.split(',');
       final league = parts.length > 1 ? parts.last.trim() : null;
 
@@ -189,44 +238,22 @@ class MajedSportService {
     _timeZoneDatabaseInitialized = true;
   }
 
-  static String _kickoffTimeInMecca(String sourceTime, MajedSportDay day) {
-    _ensureTimeZoneDatabase();
-    final cairo = tz.getLocation('Africa/Cairo');
-    final nowInCairo = tz.TZDateTime.now(cairo);
-    final dayOffset = switch (day) {
-      MajedSportDay.yesterday => -1,
-      MajedSportDay.today => 0,
-      MajedSportDay.tomorrow => 1,
-    };
-    final eventDay = tz.TZDateTime(
-      cairo,
-      nowInCairo.year,
-      nowInCairo.month,
-      nowInCairo.day + dayOffset,
-    );
-    return convertEgyptTimeToMecca(sourceTime, dateInCairo: eventDay);
-  }
-
-  /// Converts a 12-hour time displayed in Egypt to Mecca using the date's
-  /// real timezone rules, including Egypt's seasonal clock changes.
-  /// Public so the conversion can be covered by deterministic unit tests.
-  static String convertEgyptTimeToMecca(
+  static tz.TZDateTime? _parseEgyptTimeInMecca(
     String sourceTime, {
     required DateTime dateInCairo,
   }) {
     _ensureTimeZoneDatabase();
     final match = RegExp(
-      r'\b(\d{1,2}):(\d{2})\s*(AM|PM)\b',
+      r'\b(\d{1,2}):(\d{2})\s*(AM|PM)\b|\b(AM|PM)\s*(\d{1,2}):(\d{2})\b',
       caseSensitive: false,
     ).firstMatch(sourceTime);
-    if (match == null) return sourceTime;
+    if (match == null) return null;
 
-    final hour12 = int.parse(match.group(1)!);
-    final minute = int.parse(match.group(2)!);
-    if (hour12 < 1 || hour12 > 12 || minute < 0 || minute > 59) {
-      return sourceTime;
-    }
-    final period = match.group(3)!.toUpperCase();
+    final hour12 = int.parse(match.group(1) ?? match.group(5)!);
+    final minute = int.parse(match.group(2) ?? match.group(6)!);
+    final period = (match.group(3) ?? match.group(4)!).toUpperCase();
+    if (hour12 < 1 || hour12 > 12 || minute < 0 || minute > 59) return null;
+
     final hour24 = (hour12 % 12) + (period == 'PM' ? 12 : 0);
     final cairo = tz.getLocation('Africa/Cairo');
     final riyadh = tz.getLocation('Asia/Riyadh');
@@ -238,12 +265,25 @@ class MajedSportService {
       hour24,
       minute,
     );
-    final meccaDateTime = tz.TZDateTime.from(cairoDateTime, riyadh);
-    final displayHour = meccaDateTime.hour % 12 == 0
-        ? 12
-        : meccaDateTime.hour % 12;
-    final displayPeriod = meccaDateTime.hour < 12 ? 'AM' : 'PM';
-    return '${displayHour.toString().padLeft(2, '0')}:${meccaDateTime.minute.toString().padLeft(2, '0')} $displayPeriod';
+    return tz.TZDateTime.from(cairoDateTime, riyadh);
+  }
+
+  static String _formatMeccaTime(DateTime dateTime) {
+    _ensureTimeZoneDatabase();
+    final mecca = tz.TZDateTime.from(dateTime, tz.getLocation('Asia/Riyadh'));
+    final displayHour = mecca.hour % 12 == 0 ? 12 : mecca.hour % 12;
+    final displayPeriod = mecca.hour < 12 ? 'AM' : 'PM';
+    return '${displayHour.toString().padLeft(2, '0')}:${mecca.minute.toString().padLeft(2, '0')} $displayPeriod';
+  }
+
+  /// Converts a 12-hour Egypt time to Mecca using timezone rules for that date.
+  /// Public so seasonal offset and midnight rollover remain testable.
+  static String convertEgyptTimeToMecca(
+    String sourceTime, {
+    required DateTime dateInCairo,
+  }) {
+    final converted = _parseEgyptTimeInMecca(sourceTime, dateInCairo: dateInCairo);
+    return converted == null ? sourceTime : _formatMeccaTime(converted);
   }
 
   static Uri parsePlayerUri(String html, {required Uri baseUri}) {

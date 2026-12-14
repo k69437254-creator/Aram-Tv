@@ -112,6 +112,23 @@ void main() {
     expect(player, contains('_toggleLandscape'));
   });
 
+  test('landscape hides only the main source control and restores it in portrait', () {
+    expect(player, contains('function updateLandscapePresentation()'));
+    expect(player, contains('const serverButtons = collectServerButtons()'));
+    expect(player, contains('setLandscapeServerVisibility(button, true)'));
+    expect(player, contains('resetLandscapePlayerLayout()'));
+    expect(player, contains('isPlayerContainer(button)'));
+    expect(player, contains("window.addEventListener('orientationchange'"));
+  });
+
+  test('landscape player is enlarged without cropping the source aspect ratio', () {
+    expect(player, contains('aram-landscape-player-media'));
+    expect(player, contains('width:min(100vw,177.7778vh)'));
+    expect(player, contains('height:min(100vh,56.25vw)'));
+    expect(player, contains('object-fit:contain!important'));
+    expect(player, contains('aram-landscape-player-host'));
+  });
+
   test('manual playback controls remain available and automatic activation is disabled', () {
     expect(player, contains('function isPlaybackStartControl(element)'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
