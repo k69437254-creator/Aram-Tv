@@ -46,7 +46,10 @@ void main() {
     expect(player, contains('_playerDomScriptWithAssets'));
     expect(player, contains('_loadBroadcastBrandAssets();'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
-    expect(player, contains('onCreateWindow: (controller, action) async => false'));
+    expect(player, contains('onCreateWindow: (controller, action) async {'));
+    expect(player, contains('if (!widget.isSirTvSource || action.hasGesture != true)'));
+    expect(player, contains('_adFilter.shouldBlock(uri)'));
+    expect(player, contains('await controller.loadUrl('));
     expect(player, contains('function setQuality'));
     expect(player, contains('function clickServer'));
     expect(player, contains('function removeKnownAdContainers'));
@@ -59,10 +62,18 @@ void main() {
     expect(adFilter, contains("'w8.siiir.tv'"));
   });
 
-  test('the Sir TV portal link stays in the same WebView while unrelated popups remain blocked', () {
+  test('Sir TV user-selected links stay in the same WebView while automated popups remain blocked', () {
     expect(player, contains('function routeSirTvPortalInSameWebView()'));
-    expect(player, contains("host === 'w8.siiir.tv'"));
+    expect(
+      player,
+      contains(r'const sirTvHostPattern = /^(?:(?:www\.)?tvsiiir\.co|w8\.siiir\.tv)$/i;'),
+    );
+    expect(player, contains('sirTvHostPattern.test(target.hostname)'));
+    expect(player, contains('if (event.isTrusted !== true) return;'));
     expect(player, contains("anchor.target = '_self'"));
-    expect(player, contains('onCreateWindow: (controller, action) async => false'));
+    expect(player, contains('const recentTrustedClick = Date.now() - lastTrustedSirTvClickAt <= 1200;'));
+    expect(player, contains('if (isSirTvPortal(target.href) || (webUrl && recentTrustedClick))'));
+    expect(player, contains('return null;'));
+    expect(player, contains('if (!widget.isSirTvSource || action.hasGesture != true)'));
   });
 }
