@@ -78,4 +78,17 @@ void main() {
       expect(seed, isNot(contains('قائمة رياضية —')));
     },
   );
+
+
+  test('Sir TV uses the same Aram player surface with Sir TV navigation enabled', () {
+    final picker = _source('lib/presentation/matches/aram_source_picker_screen.dart');
+    final player = _source('lib/presentation/matches/majed_sport_player_screen.dart');
+    expect(picker, contains("playerUri: _sirTvUri"));
+    expect(picker, contains("isSirTvSource: true"));
+    expect(picker, contains('builder: (_) => MajedSportPlayerScreen('));
+    expect(player, contains('this.isSirTvSource = false'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('supportZoom: false'));
+    expect(player, contains('safeBrowsingEnabled: true'));
+  });
 }

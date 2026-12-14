@@ -22,6 +22,7 @@ class AramSourcePickerScreen extends StatelessWidget {
           referrerUri: _sirTvUri,
           matchTitle: 'Sir TV',
           isTv: isTv,
+          isSirTvSource: true,
         ),
       ),
     );

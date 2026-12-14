@@ -132,5 +132,14 @@ void main() {
       expect(filter.shouldBlock(Uri.parse('https://stream-adlisted.example.test/segment-001.ts')), isFalse);
       expect(filter.shouldBlock(Uri.parse('https://stream-adlisted.example.test/video.mp4')), isFalse);
     });
+
+    test('protects Sir TV portal hosts from remote blocklist rules', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '||tvsiiir.co^\n||www.tvsiiir.co^\n||w8.siiir.tv^\n',
+      );
+      expect(filter.shouldBlock(Uri.parse('https://tvsiiir.co/')), isFalse);
+      expect(filter.shouldBlock(Uri.parse('https://www.tvsiiir.co/matches-today/')), isFalse);
+      expect(filter.shouldBlock(Uri.parse('https://w8.siiir.tv/')), isFalse);
+    });
   });
 }
