@@ -391,84 +391,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         textOf(element).length < 180;
     }
 
-    const __aramLiveEdgeSeeked = new WeakSet();
-    const __aramLiveEdgePending = new WeakMap();
-    const __aramLiveEdgeEvents = ['loadedmetadata', 'durationchange', 'progress', 'canplay', 'timeupdate'];
-
-    function cancelPendingLiveEdgeSeek(media) {
-      const callback = __aramLiveEdgePending.get(media);
-      if (!callback) return;
-      __aramLiveEdgeEvents.forEach(name => media.removeEventListener(name, callback));
-      __aramLiveEdgePending.delete(media);
-    }
-
-    function queueLiveEdgeSeek(media) {
-      if (!media || __aramLiveEdgePending.has(media)) return;
-      const callback = () => {
-        if (window.__aramUserPlaybackRequested !== true) {
-          cancelPendingLiveEdgeSeek(media);
-          return;
-        }
-        seekMediaToLiveEdge(media);
-      };
-      __aramLiveEdgePending.set(media, callback);
-      __aramLiveEdgeEvents.forEach(name => media.addEventListener(name, callback));
-    }
-
-    function seekMediaToLiveEdge(media) {
-      if (!media || __aramLiveEdgeSeeked.has(media)) return true;
-      const duration = Number(media.duration);
-      const source = String(media.currentSrc || media.src || location.href || '');
-      const sourceClearlyLive = /(^|[^a-z])live([^a-z]|$)/i.test(source);
-      if (Number.isNaN(duration)) {
-        queueLiveEdgeSeek(media);
-        return false;
-      }
-      const appearsLive = duration === Infinity ||
-        (Number.isFinite(duration) && duration > 21600) || sourceClearlyLive;
-      if (!appearsLive) {
-        cancelPendingLiveEdgeSeek(media);
-        return false;
-      }
-      if (!media.seekable || media.seekable.length === 0) {
-        queueLiveEdgeSeek(media);
-        return false;
-      }
-      try {
-        const lastRange = media.seekable.length - 1;
-        const rangeStart = media.seekable.start(lastRange);
-        const rangeEnd = media.seekable.end(lastRange);
-        if (!Number.isFinite(rangeStart) || !Number.isFinite(rangeEnd) || rangeEnd <= rangeStart) {
-          queueLiveEdgeSeek(media);
-          return false;
-        }
-        // Start a little behind the live edge so the latest segment is decodable.
-        const target = Math.max(rangeStart, rangeEnd - 1.2);
-        if (Math.abs((Number(media.currentTime) || 0) - target) > 2.0) {
-          media.currentTime = target;
-        }
-        __aramLiveEdgeSeeked.add(media);
-        cancelPendingLiveEdgeSeek(media);
-        return true;
-      } catch (_) {
-        queueLiveEdgeSeek(media);
-        return false;
-      }
-    }
-
-    function resetLiveEdgeSeekState(media) {
-      if (!media) return;
-      __aramLiveEdgeSeeked.delete(media);
-      cancelPendingLiveEdgeSeek(media);
-    }
-
-    function seekVisibleLiveMedia() {
-      document.querySelectorAll('video,audio').forEach(media => seekMediaToLiveEdge(media));
-    }
+    // Keep the provider's native start position. Do not force a live-edge seek:
+    // some live HLS/DASH sources stall when their playhead is moved by script.
 
     function pauseMedia() {
       document.querySelectorAll('video,audio').forEach(media => {
-        resetLiveEdgeSeekState(media);
         try {
           media.autoplay = false;
           media.removeAttribute('autoplay');
@@ -565,7 +492,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
             try { this.autoplay = false; this.removeAttribute('autoplay'); } catch (_) {}
             return Promise.resolve();
           }
-          seekMediaToLiveEdge(this);
           return nativePlay.apply(this, args);
         };
         Object.defineProperty(prototype, '__aramManualPlaybackGate', {value: true});
@@ -590,7 +516,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }
       if (!playTarget) return;
       window.__aramUserPlaybackRequested = true;
-      seekVisibleLiveMedia();
       enableAudio();
       setTimeout(enableAudio, 180);
       setTimeout(enableAudio, 650);

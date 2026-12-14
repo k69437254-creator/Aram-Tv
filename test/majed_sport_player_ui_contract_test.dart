@@ -89,12 +89,14 @@ void main() {
     expect(player, contains('leave that action to the user'));
   });
 
-  test('live streams seek to the latest seekable segment only after manual play', () {
-    expect(player, contains('function seekMediaToLiveEdge(media)'));
-    expect(player, contains('media.seekable.end(lastRange)'));
-    expect(player, contains('window.__aramUserPlaybackRequested !== true'));
-    expect(player, contains('seekMediaToLiveEdge(this);'));
-    expect(player, contains('function resetLiveEdgeSeekState(media)'));
+  test('manual play preserves the provider start position without a forced live-edge seek', () {
+    expect(player, isNot(contains('function seekMediaToLiveEdge(media)')));
+    expect(player, isNot(contains('media.seekable.end(lastRange)')));
+    expect(player, isNot(contains('media.currentTime = target;')));
+    expect(player, isNot(contains('seekMediaToLiveEdge(this);')));
+    expect(player, isNot(contains('seekVisibleLiveMedia();')));
+    expect(player, contains('return nativePlay.apply(this, args);'));
+    expect(player, contains('window.__aramUserPlaybackRequested = true;'));
   });
 
   test('pinch zoom is disabled in the embedded player WebView', () {
