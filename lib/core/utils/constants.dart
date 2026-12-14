@@ -20,6 +20,8 @@ class Strings {
 
   static const Map<String, Map<String, String>> _dict = {
     'home': {'ar': 'الرئيسية', 'en': 'Home'},
+    'open_channels': {'ar': 'القنوات المفتوحة', 'en': 'Open Channels'},
+    'match_schedule': {'ar': 'جدول المباريات', 'en': 'Match Schedule'},
     'matches': {'ar': 'المباريات', 'en': 'Matches'},
     'majed_sport': {'ar': 'قنوات آرام', 'en': 'Aram Channels'},
     'studio': {'ar': 'الاستوديو', 'en': 'Studio'},

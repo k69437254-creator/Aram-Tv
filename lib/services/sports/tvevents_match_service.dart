@@ -48,10 +48,36 @@ class TvEventsMatch {
       awayTeam: away,
       league: (json['league'] ?? '').toString().trim(),
       kickoffUtc: kickoff.toUtc(),
-      status: (json['status'] ?? 'prematch').toString().toLowerCase(),
+      status: _normalizeStatus((json['status'] ?? 'prematch').toString()),
       tvChannels: List.unmodifiable(channels),
     );
   }
+}
+
+String _normalizeStatus(String raw) {
+  final value = raw.trim().toLowerCase();
+  if (const {
+    'live',
+    'inprogress',
+    'in_progress',
+    '1h',
+    '2h',
+    'ht',
+  }.contains(value))
+    return 'live';
+  if (const {
+    'finished',
+    'ft',
+    'aet',
+    'pen',
+    'full_time',
+    'ended',
+  }.contains(value))
+    return 'finished';
+  if (const {'postponed', 'pst', 'delayed'}.contains(value)) return 'postponed';
+  if (const {'cancelled', 'canceled', 'canc'}.contains(value))
+    return 'cancelled';
+  return 'prematch';
 }
 
 class TvEventsFeed {
@@ -79,44 +105,50 @@ class TvEventsFeed {
 }
 
 class TvEventsMatchService {
-  static const String _cachePayloadKey = 'tvevents_epl_payload_v2';
-  static const String _cacheSavedAtKey = 'tvevents_epl_saved_at_ms_v2';
-  static const String _lastRequestAtKey = 'tvevents_epl_last_request_ms_v2';
-  static const Duration _cacheLifetime = Duration(seconds: 60);
-  static const int _maximumPayloadBytes = 5 * 1024 * 1024;
+  static const String _cachePayloadPrefix = 'tvevents_soccer_all_payload_v3_';
+  static const String _cacheSavedAtPrefix = 'tvevents_soccer_all_saved_at_v3_';
+  static const String _lastRequestAtKey =
+      'tvevents_soccer_all_last_request_ms_v3';
 
-  Future<TvEventsFeed> load({bool refresh = false}) async {
+  // The app checks every 10 seconds. TVEvents states that the feed itself is
+  // refreshed about every 60 seconds and asks clients to wait at least 5 sec
+  // between requests. This cache satisfies the published 1 request / 5 sec limit.
+  static const Duration _cacheLifetime = Duration(seconds: 10);
+  static const Duration _minimumRequestInterval = Duration(seconds: 5);
+  static const int _maximumPayloadBytes = 5 * 1024 * 1024;
+  static const int _maximumMatches = 250;
+
+  Future<TvEventsFeed> load({bool refresh = false, DateTime? day}) async {
+    final requestedDay = day ?? DateTime.now();
+    final date = _dateKey(requestedDay);
     final settings = Hive.box<dynamic>('app_settings');
-    final cached = _readCache(settings);
+    final payloadKey = '$_cachePayloadPrefix$date';
+    final savedAtKey = '$_cacheSavedAtPrefix$date';
+    final cached = _readCache(settings, date);
     final now = DateTime.now();
 
     if (!refresh &&
         cached != null &&
         now.difference(cached.savedAt) < _cacheLifetime) {
-      return TvEventsFeed(
-        matches: cached.matches,
-        generatedAtUtc: cached.generatedAtUtc,
-        savedAt: cached.savedAt,
-        isFromCache: true,
-      );
+      return cached;
     }
 
     final nowMs = now.millisecondsSinceEpoch;
     final lastRequestAt = settings.get(_lastRequestAtKey);
     if (lastRequestAt is int &&
-        nowMs - lastRequestAt < _cacheLifetime.inMilliseconds) {
+        nowMs - lastRequestAt < _minimumRequestInterval.inMilliseconds) {
       if (cached != null) {
         return cached.withCacheWarning(
-          'يُحدّث المصدر بياناته كل دقيقة؛ نعرض آخر نسخة محفوظة.',
+          'نحافظ على حدّ طلبات المصدر؛ ستتم إعادة المحاولة تلقائياً قريباً.',
         );
       }
-      throw const HttpException('حاول تحديث جدول المباريات بعد مرور دقيقة.');
+      throw const HttpException('يرجى الانتظار قليلاً قبل طلب تاريخ آخر.');
     }
 
     await settings.put(_lastRequestAtKey, nowMs);
 
     try {
-      final payload = await _downloadPayload();
+      final payload = await _downloadPayload(date);
       final decoded = jsonDecode(payload);
       if (decoded is! Map<String, dynamic> || decoded['matches'] is! List) {
         throw const FormatException('استجابة جدول المباريات غير صالحة.');
@@ -130,40 +162,48 @@ class TvEventsMatchService {
           ? null
           : DateTime.tryParse(generatedText)?.toUtc();
 
+      final rawMatches = decoded['matches'] as List;
       final matches = <TvEventsMatch>[];
-      for (final value in decoded['matches'] as List) {
+      for (final value in rawMatches) {
         if (value is! Map) continue;
         try {
-          matches.add(TvEventsMatch.fromJson(Map<String, dynamic>.from(value)));
+          final match = TvEventsMatch.fromJson(
+            Map<String, dynamic>.from(value),
+          );
+          if (TvEventsCompetitionFilter.isRelevant(match)) matches.add(match);
         } on FormatException {
-          // Ignore a malformed record without losing the rest of the feed.
+          // Skip a malformed record without discarding valid fixtures.
         }
       }
 
       _sortMatches(matches);
       final savedAt = DateTime.now();
-      await settings.put(_cachePayloadKey, payload);
-      await settings.put(_cacheSavedAtKey, savedAt.millisecondsSinceEpoch);
+      await settings.put(payloadKey, payload);
+      await settings.put(savedAtKey, savedAt.millisecondsSinceEpoch);
+      final warning = rawMatches.length >= _maximumMatches
+          ? 'وصل المصدر إلى الحد الأقصى البالغ 250 مباراة لهذا اليوم؛ قد توجد نتائج إضافية غير معروضة.'
+          : null;
 
       return TvEventsFeed(
         matches: List.unmodifiable(matches),
         generatedAtUtc: generatedAt,
         savedAt: savedAt,
         isFromCache: false,
+        warning: warning,
       );
     } catch (_) {
       if (cached != null) {
         return cached.withCacheWarning(
-          'تعذّر تحديث الجدول؛ نعرض آخر بيانات محفوظة.',
+          'تعذّر تحديث الجدول؛ نعرض آخر بيانات محفوظة لهذا التاريخ.',
         );
       }
       rethrow;
     }
   }
 
-  TvEventsFeed? _readCache(Box<dynamic> settings) {
-    final payload = settings.get(_cachePayloadKey);
-    final savedAtMs = settings.get(_cacheSavedAtKey);
+  TvEventsFeed? _readCache(Box<dynamic> settings, String date) {
+    final payload = settings.get('$_cachePayloadPrefix$date');
+    final savedAtMs = settings.get('$_cacheSavedAtPrefix$date');
     if (payload is! String || savedAtMs is! int) return null;
 
     try {
@@ -171,7 +211,6 @@ class TvEventsMatchService {
       if (decoded is! Map<String, dynamic> || decoded['matches'] is! List) {
         return null;
       }
-
       final meta = decoded['meta'];
       final generatedText = meta is Map
           ? meta['generated_utc']?.toString()
@@ -179,38 +218,45 @@ class TvEventsMatchService {
       final generatedAt = generatedText == null
           ? null
           : DateTime.tryParse(generatedText)?.toUtc();
-
       final matches = <TvEventsMatch>[];
       for (final value in decoded['matches'] as List) {
         if (value is! Map) continue;
         try {
-          matches.add(TvEventsMatch.fromJson(Map<String, dynamic>.from(value)));
+          final match = TvEventsMatch.fromJson(
+            Map<String, dynamic>.from(value),
+          );
+          if (TvEventsCompetitionFilter.isRelevant(match)) matches.add(match);
         } on FormatException {
           continue;
         }
       }
       _sortMatches(matches);
-
+      final savedAt = DateTime.fromMillisecondsSinceEpoch(savedAtMs);
       return TvEventsFeed(
         matches: List.unmodifiable(matches),
         generatedAtUtc: generatedAt,
-        savedAt: DateTime.fromMillisecondsSinceEpoch(savedAtMs),
+        savedAt: savedAt,
         isFromCache: true,
+        warning: (decoded['matches'] as List).length >= _maximumMatches
+            ? 'وصل المصدر إلى الحد الأقصى البالغ 250 مباراة لهذا اليوم؛ قد توجد نتائج إضافية غير معروضة.'
+            : null,
       );
     } catch (_) {
       return null;
     }
   }
 
-  Future<String> _downloadPayload() async {
+  Future<String> _downloadPayload(String date) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..maxConnectionsPerHost = 1;
-
     try {
-      final uri = Uri.https('tvevents.org', '/api/v1/matches', const {
+      // No league parameter: request all soccer competitions for this day.
+      // The API's date calendar is America/New_York; the UI offers a calendar
+      // date and the response timestamps are converted to the device timezone.
+      final uri = Uri.https('tvevents.org', '/api/v1/matches', {
         'sport': 'soccer',
-        'league': 'Premier League',
+        'date': date,
         'limit': '250',
       });
       final request = await client
@@ -220,9 +266,8 @@ class TvEventsMatchService {
         ..set(HttpHeaders.acceptHeader, 'application/json')
         ..set(
           HttpHeaders.userAgentHeader,
-          'AramTV-MatchGuide/1.0 (TVEvents.org attribution)',
+          'AramTV-MatchSchedule/1.0 (TVEvents.org attribution)',
         );
-
       final response = await request.close().timeout(
         const Duration(seconds: 15),
       );
@@ -232,7 +277,6 @@ class TvEventsMatchService {
           uri: uri,
         );
       }
-
       final bytes = <int>[];
       await for (final chunk in response.timeout(const Duration(seconds: 15))) {
         if (bytes.length + chunk.length > _maximumPayloadBytes) {
@@ -246,13 +290,38 @@ class TvEventsMatchService {
     }
   }
 
+  // TVEvents documents its date parameter in America/New_York. Convert
+  // local calendar noon to that calendar before formatting the request date;
+  // this avoids using Iraq's date boundary as the provider's date boundary.
+  static String _dateKey(DateTime value) {
+    final localNoon = DateTime(value.year, value.month, value.day, 12);
+    final utc = localNoon.toUtc();
+    final eastern = utc.add(
+      Duration(hours: _isUsEasternDaylightTime(utc) ? -4 : -5),
+    );
+    return '${eastern.year.toString().padLeft(4, '0')}-'
+        '${eastern.month.toString().padLeft(2, '0')}-'
+        '${eastern.day.toString().padLeft(2, '0')}';
+  }
+
+  static bool _isUsEasternDaylightTime(DateTime utc) {
+    final year = utc.year;
+    final daylightStart = _nthSundayUtc(year, DateTime.march, 2, 7);
+    final standardStart = _nthSundayUtc(year, DateTime.november, 1, 6);
+    return !utc.isBefore(daylightStart) && utc.isBefore(standardStart);
+  }
+
+  static DateTime _nthSundayUtc(int year, int month, int occurrence, int hour) {
+    final firstDay = DateTime.utc(year, month, 1, hour);
+    final daysUntilSunday = (DateTime.sunday - firstDay.weekday + 7) % 7;
+    return firstDay.add(Duration(days: daysUntilSunday + 7 * (occurrence - 1)));
+  }
+
   static void _sortMatches(List<TvEventsMatch> matches) {
     matches.sort((a, b) {
       final rank = _statusRank(a.status).compareTo(_statusRank(b.status));
       if (rank != 0) return rank;
-      if (a.status == 'finished') {
-        return b.kickoffUtc.compareTo(a.kickoffUtc);
-      }
+      if (a.status == 'finished') return b.kickoffUtc.compareTo(a.kickoffUtc);
       return a.kickoffUtc.compareTo(b.kickoffUtc);
     });
   }
@@ -273,58 +342,125 @@ class TvEventsMatchService {
   }
 }
 
-/// Strict filter: only the 2026/27 English Premier League first team is accepted.
+/// Arabic labels for the competitions returned by TVEvents' all-soccer feed.
+/// This filter validates records only; it never limits the schedule to one league.
 class TvEventsCompetitionFilter {
   TvEventsCompetitionFilter._();
 
-  static const Set<String> _allowedLeagueKeys = {
-    'premierleague',
-    'englishpremierleague',
-    'englandpremierleague',
-    'premierleagueengland',
-    'premierleagueeng',
-    'englishpremierleagueengland',
-    'epl',
+  static const Map<String, String> _arabicLabels = {
+    'premierleague2': 'الدوري الإنجليزي للشباب',
+    'premierleague': 'الدوري الإنجليزي الممتاز',
+    'englishpremierleague': 'الدوري الإنجليزي الممتاز',
+    'epl': 'الدوري الإنجليزي الممتاز',
+    'championship': 'دوري البطولة الإنجليزية',
+    'eflchampionship': 'دوري البطولة الإنجليزية',
+    'laligahypermotion': 'دوري الدرجة الثانية الإسباني',
+    'laliga2': 'دوري الدرجة الثانية الإسباني',
+    'segundadivision': 'دوري الدرجة الثانية الإسباني',
+    'laliga': 'الدوري الإسباني',
+    'spanishlaliga': 'الدوري الإسباني',
+    'primera': 'الدوري الإسباني',
+    'serieb': 'دوري الدرجة الثانية الإيطالي',
+    'seriea': 'الدوري الإيطالي',
+    'italianseriea': 'الدوري الإيطالي',
+    'ligue2': 'دوري الدرجة الثانية الفرنسي',
+    'ligue1': 'الدوري الفرنسي',
+    'frenchligue1': 'الدوري الفرنسي',
+    'bundesliga': 'الدوري الألماني',
+    'germanbundesliga': 'الدوري الألماني',
+    '2bundesliga': 'دوري الدرجة الثانية الألماني',
+    'bundesliga2': 'دوري الدرجة الثانية الألماني',
+    'eredivisie': 'الدوري الهولندي',
+    'dutcheredivisie': 'الدوري الهولندي',
+    'primeiraliga': 'الدوري البرتغالي',
+    'ligaportugal': 'الدوري البرتغالي',
+    'portugueseprimeiraliga': 'الدوري البرتغالي',
+    'uefachampionsleague': 'دوري أبطال أوروبا',
+    'championsleague': 'دوري أبطال أوروبا',
+    'ucl': 'دوري أبطال أوروبا',
+    'uefaeuropaleague': 'الدوري الأوروبي',
+    'europaleague': 'الدوري الأوروبي',
+    'uel': 'الدوري الأوروبي',
+    'uefaeuropaconferenceleague': 'دوري المؤتمر الأوروبي',
+    'europaconferenceleague': 'دوري المؤتمر الأوروبي',
+    'uecl': 'دوري المؤتمر الأوروبي',
+    'saudiproleague': 'دوري روشن السعودي',
+    'saudipremierleague': 'دوري روشن السعودي',
+    'roshnleague': 'دوري روشن السعودي',
+    'scottishpremiership': 'الدوري الاسكتلندي الممتاز',
+    'turkishsuperlig': 'الدوري التركي الممتاز',
+    'superlig': 'الدوري التركي الممتاز',
+    'belgianproleague': 'الدوري البلجيكي',
+    'jupilerproleague': 'الدوري البلجيكي',
+    'greeksuperleague': 'الدوري اليوناني',
+    'majorleaguesoccer': 'الدوري الأمريكي',
+    'mls': 'الدوري الأمريكي',
+    'brasileirao': 'الدوري البرازيلي',
+    'brazilianseriea': 'الدوري البرازيلي',
+    'ligamx': 'الدوري المكسيكي',
+    'j1league': 'الدوري الياباني',
+    'chinesesuperleague': 'الدوري الصيني',
+    'fifaworldcup': 'كأس العالم',
+    'worldcup': 'كأس العالم',
+    'afcon': 'كأس أمم أفريقيا',
+    'asiancup': 'كأس آسيا',
+    'copaamerica': 'كوبا أمريكا',
+    'euro': 'بطولة أمم أوروبا',
+    'facup': 'كأس الاتحاد الإنجليزي',
+    'eflcup': 'كأس رابطة الأندية الإنجليزية',
+    'carabaocup': 'كأس رابطة الأندية الإنجليزية',
+    'copadelrey': 'كأس ملك إسبانيا',
+    'coppaitalia': 'كأس إيطاليا',
+    'coupedefrance': 'كأس فرنسا',
+    'dfbpokal': 'كأس ألمانيا',
   };
 
-  static bool isRelevant(TvEventsMatch match) {
-    final leagueKey = _normalizeLeague(match.league);
-    if (!_allowedLeagueKeys.contains(leagueKey)) return false;
+  static bool isRelevant(TvEventsMatch match) =>
+      match.homeTeam.trim().isNotEmpty && match.awayTeam.trim().isNotEmpty;
 
-    // Defend against mislabelled fixtures (for example, Iraqi league matches
-    // accidentally returned with a Premier League label).
-    return TvEventsTeamNames.isPremierLeagueClub(match.homeTeam) &&
-        TvEventsTeamNames.isPremierLeagueClub(match.awayTeam);
+  static String arabicLabel(String rawLeague) {
+    final key = _normalizeLeague(rawLeague);
+    if (key.isEmpty) return 'بطولة غير محددة';
+    final exact = _arabicLabels[key];
+    if (exact != null) return exact;
+    // Provider competition labels sometimes append sponsor/season text.
+    // Prefix matching keeps those variants in the same league group.
+    final aliases = _arabicLabels.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length));
+    for (final entry in aliases) {
+      if (entry.key.length >= 6 && key.startsWith(entry.key))
+        return entry.value;
+    }
+    return TvEventsTeamNames.arabicFallback(rawLeague);
   }
 
-  static String arabicLabel(String rawLeague) => 'الدوري الإنجليزي الممتاز';
-
-  static String _normalizeLeague(String raw) {
-    return raw
-        .toLowerCase()
-        .replaceAll('á', 'a')
-        .replaceAll('à', 'a')
-        .replaceAll('ä', 'a')
-        .replaceAll('â', 'a')
-        .replaceAll('é', 'e')
-        .replaceAll('è', 'e')
-        .replaceAll('ë', 'e')
-        .replaceAll('ê', 'e')
-        .replaceAll('í', 'i')
-        .replaceAll('ì', 'i')
-        .replaceAll('ï', 'i')
-        .replaceAll('î', 'i')
-        .replaceAll('ó', 'o')
-        .replaceAll('ò', 'o')
-        .replaceAll('ö', 'o')
-        .replaceAll('ô', 'o')
-        .replaceAll('ú', 'u')
-        .replaceAll('ù', 'u')
-        .replaceAll('ü', 'u')
-        .replaceAll('û', 'u')
-        .replaceAll('ñ', 'n')
-        .replaceAll(RegExp(r'[^a-z0-9]'), '');
-  }
+  static String _normalizeLeague(String raw) => raw
+      .toLowerCase()
+      .replaceAll('á', 'a')
+      .replaceAll('à', 'a')
+      .replaceAll('ä', 'a')
+      .replaceAll('â', 'a')
+      .replaceAll('ã', 'a')
+      .replaceAll('é', 'e')
+      .replaceAll('è', 'e')
+      .replaceAll('ë', 'e')
+      .replaceAll('ê', 'e')
+      .replaceAll('í', 'i')
+      .replaceAll('ì', 'i')
+      .replaceAll('ï', 'i')
+      .replaceAll('î', 'i')
+      .replaceAll('ó', 'o')
+      .replaceAll('ò', 'o')
+      .replaceAll('ö', 'o')
+      .replaceAll('ô', 'o')
+      .replaceAll('õ', 'o')
+      .replaceAll('ú', 'u')
+      .replaceAll('ù', 'u')
+      .replaceAll('ü', 'u')
+      .replaceAll('û', 'u')
+      .replaceAll('ñ', 'n')
+      .replaceAll('ç', 'c')
+      .replaceAll(RegExp(r'[^a-z0-9]'), '');
 }
 
 /// Arabic display names plus bilingual search terms for common European clubs.
@@ -484,51 +620,68 @@ class TvEventsTeamNames {
     'alittihad': 'الاتحاد',
     'alahli': 'الأهلي',
     'alain': 'العين',
+    'nice': 'نيس',
+    'rennes': 'رين',
+    'lens': 'لانس',
+    'strasbourg': 'ستراسبورغ',
+    'nantes': 'نانت',
+    'toulouse': 'تولوز',
+    'brest': 'بريست',
+    'auxerre': 'أوكسير',
+    'angers': 'أنجيه',
+    'lehavre': 'لو هافر',
+    'lorient': 'لوريان',
+    'montpellier': 'مونبلييه',
+    'saintetienne': 'سانت إتيان',
+    'como': 'كومو',
+    'cagliari': 'كالياري',
+    'genoa': 'جنوى',
+    'torino': 'تورينو',
+    'udinese': 'أودينيزي',
+    'sassuolo': 'ساسولو',
+    'parma': 'بارما',
+    'lecce': 'ليتشي',
+    'hellasverona': 'هيلاس فيرونا',
+    'verona': 'فيرونا',
+    'cremonese': 'كريمونيزي',
+    'pisa': 'بيزا',
+    'freiburg': 'فرايبورغ',
+    'mainz': 'ماينز',
+    'werderbremen': 'فيردر بريمن',
+    'augsburg': 'أوغسبورغ',
+    'heidenheim': 'هايدنهايم',
+    'bochum': 'بوخوم',
+    'cologne': 'كولن',
+    'koln': 'كولن',
+    'schalke': 'شالكه',
+    'borussiamonchengladbach': 'بوروسيا مونشنغلادباخ',
+    'monchengladbach': 'مونشنغلادباخ',
+    'azalkmaar': 'ألكمار',
+    'fctwente': 'تفينتي',
+    'utrecht': 'أوتريخت',
+    'goaheadeagles': 'غو أهيد إيغلز',
+    'sportingbraga': 'سبورتينغ براغا',
+    'alshabab': 'الشباب',
+    'alqadsiah': 'القادسية',
+    'alettifaq': 'الاتفاق',
+    'alshababriyadh': 'الشباب',
+    'altaawoun': 'التعاون',
+    'alwahda': 'الوحدة',
+    'damac': 'ضمك',
+    'alraed': 'الرائد',
+    'alriyadh': 'الرياض',
+    'alorobah': 'العروبة',
+    'neom': 'نيوم',
+    'intermilan': 'إنتر ميلان',
+    'parissaintgermainfc': 'باريس سان جيرمان',
+    'manchesterunitedfc': 'مانشستر يونايتد',
+    'manchestercityfc': 'مانشستر سيتي',
+    'tottenhamhotspurfc': 'توتنهام',
+    'wolverhamptonwanderersfc': 'ولفرهامبتون',
+    'westhamunitedfc': 'وست هام يونايتد',
+    'brightonandhovealbionfc': 'برايتون',
+    'nottinghamforestfc': 'نوتنغهام فورست',
   };
-
-  /// Normalized aliases of the 20 official first-team clubs for 2026/27.
-  /// This is deliberately an allow-list: lower divisions, U21/U18 and Iraqi
-  /// teams cannot slip into the guide even if the source league label is wrong.
-  static const Set<String> _premierLeagueClubKeys = {
-    'bournemouth',
-    'afcbournemouth',
-    'arsenal',
-    'astonvilla',
-    'brentford',
-    'brighton',
-    'brightonandhovealbion',
-    'brightonhovealbion',
-    'chelsea',
-    'coventry',
-    'coventrycity',
-    'crystalpalace',
-    'everton',
-    'fulham',
-    'hull',
-    'hullcity',
-    'ipswich',
-    'ipswichtown',
-    'leeds',
-    'leedsunited',
-    'liverpool',
-    'mancity',
-    'manchestercity',
-    'manutd',
-    'manunited',
-    'manchesterunited',
-    'newcastle',
-    'newcastleunited',
-    'forest',
-    'nottmforest',
-    'nottinghamforest',
-    'sunderland',
-    'spurs',
-    'tottenham',
-    'tottenhamhotspur',
-  };
-
-  static bool isPremierLeagueClub(String raw) =>
-      _premierLeagueClubKeys.contains(_latinKey(raw));
 
   static String arabicName(String raw) {
     final trimmed = raw.trim();
@@ -536,7 +689,14 @@ class TvEventsTeamNames {
     if (RegExp(r'[\u0600-\u06FF]').hasMatch(trimmed)) return trimmed;
     final key = _latinKey(trimmed);
     final known = _knownNames[key];
-    return known ?? trimmed;
+    return known ?? _transliterate(trimmed);
+  }
+
+  static String arabicFallback(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'غير محدد';
+    if (RegExp(r'[\u0600-\u06FF]').hasMatch(trimmed)) return trimmed;
+    return _transliterate(trimmed);
   }
 
   static List<String> searchTerms(String raw) => <String>[raw, arabicName(raw)];
@@ -550,6 +710,9 @@ class TvEventsTeamNames {
         .replaceAll('&', 'and')
         .replaceAll('ى', 'ي')
         .replaceAll('ة', 'ه')
+        .replaceAll('ؤ', 'و')
+        .replaceAll('ئ', 'ي')
+        .replaceAll('ٱ', 'ا')
         .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
         .replaceAll('á', 'a')
         .replaceAll('é', 'e')
@@ -558,6 +721,114 @@ class TvEventsTeamNames {
         .replaceAll('ú', 'u')
         .replaceAll('ñ', 'n')
         .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]'), '');
+  }
+
+  static String _transliterate(String raw) {
+    final value = raw
+        .toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('à', 'a')
+        .replaceAll('ä', 'a')
+        .replaceAll('â', 'a')
+        .replaceAll('ã', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('è', 'e')
+        .replaceAll('ë', 'e')
+        .replaceAll('ê', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ì', 'i')
+        .replaceAll('ï', 'i')
+        .replaceAll('î', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ò', 'o')
+        .replaceAll('ö', 'o')
+        .replaceAll('ô', 'o')
+        .replaceAll('õ', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll('ù', 'u')
+        .replaceAll('ü', 'u')
+        .replaceAll('û', 'u')
+        .replaceAll('ñ', 'n')
+        .replaceAll('ç', 'c')
+        .replaceAll('&', ' and ')
+        .trim();
+    const digraphs = <String, String>{
+      'sh': 'ش',
+      'ch': 'تش',
+      'th': 'ث',
+      'kh': 'خ',
+      'gh': 'غ',
+      'ph': 'ف',
+      'zh': 'ژ',
+      'oo': 'و',
+      'ee': 'ي',
+      'ea': 'ي',
+      'ou': 'و',
+      'ai': 'اي',
+      'ow': 'او',
+      'tion': 'شن',
+    };
+    const letters = <String, String>{
+      'a': 'ا',
+      'b': 'ب',
+      'c': 'ك',
+      'd': 'د',
+      'e': 'ي',
+      'f': 'ف',
+      'g': 'ج',
+      'h': 'ه',
+      'i': 'ي',
+      'j': 'ج',
+      'k': 'ك',
+      'l': 'ل',
+      'm': 'م',
+      'n': 'ن',
+      'o': 'و',
+      'p': 'ب',
+      'q': 'ق',
+      'r': 'ر',
+      's': 'س',
+      't': 'ت',
+      'u': 'و',
+      'v': 'ڤ',
+      'w': 'و',
+      'x': 'كس',
+      'y': 'ي',
+      'z': 'ز',
+    };
+    final output = StringBuffer();
+    var index = 0;
+    while (index < value.length) {
+      String? replacement;
+      var consumed = 0;
+      for (final length in [4, 2]) {
+        if (index + length <= value.length) {
+          final part = value.substring(index, index + length);
+          if (digraphs.containsKey(part)) {
+            replacement = digraphs[part];
+            consumed = length;
+            break;
+          }
+        }
+      }
+      if (replacement != null) {
+        output.write(replacement);
+        index += consumed;
+        continue;
+      }
+      final character = value[index];
+      if (letters.containsKey(character)) {
+        output.write(letters[character]);
+      } else if (RegExp(r'[0-9]').hasMatch(character)) {
+        output.write(character);
+      } else if (character.trim().isEmpty || '-/.'.contains(character)) {
+        output.write(' ');
+      } else if (character.codeUnitAt(0) > 127) {
+        output.write(character);
+      }
+      index++;
+    }
+    return output.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   static String _latinKey(String raw) {
@@ -589,7 +860,6 @@ class TvEventsTeamNames {
     value = value.replaceAll(RegExp(r'\b(?:football club|fc|cf|afc)\b'), ' ');
     return value.replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
-
 }
 
 /// Matches broadcaster labels to specific channels in the local library.

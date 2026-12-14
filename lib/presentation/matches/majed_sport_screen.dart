@@ -129,7 +129,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
       appBar: widget.isTv
           ? null
           : AppBar(
-              title: const Text('جدول المباريات'),
+              title: const Text('قنوات آرام'),
               actions: [
                 IconButton(
                   tooltip: 'تحديث المباريات',
@@ -238,7 +238,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'جدول المباريات',
+                  'قنوات آرام',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 27,
@@ -283,7 +283,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
               ),
               const SizedBox(height: 12),
               const Text(
-                'لم نتمكن من تحميل جدول المباريات.',
+                'لم نتمكن من تحميل قنوات آرام.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.textPrimary),
               ),

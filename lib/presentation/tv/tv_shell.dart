@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_theme.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
@@ -19,19 +20,10 @@ class _TvShellState extends State<TvShell> {
   int _index = 0;
   bool _railExpanded = false;
 
-  static const _screens = [
-    TvHomeScreen(),
-    MatchGuideScreen(isTv: true),
-    MajedSportScreen(isTv: true),
-    TvEpgScreen(),
-    TvPairingScreen(),
-    AnnouncementsScreen(),
-    TvSettingsScreen(),
-  ];
   static const _items = [
-    (icon: Icons.live_tv_rounded, label: 'القنوات'),
-    (icon: Icons.sports_soccer_rounded, label: 'المباريات'),
     (icon: Icons.live_tv_rounded, label: 'قنوات آرام'),
+    (icon: Icons.tv_rounded, label: 'القنوات المفتوحة'),
+    (icon: Icons.sports_soccer_rounded, label: 'جدول المباريات'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
     (icon: Icons.campaign_rounded, label: 'الإعلانات'),
@@ -40,6 +32,15 @@ class _TvShellState extends State<TvShell> {
 
   @override
   Widget build(BuildContext context) {
+    final screens = <Widget>[
+      const MajedSportScreen(isTv: true),
+      const TvHomeScreen(),
+      MatchGuideScreen(isTv: true, isActive: _index == 2),
+      const TvEpgScreen(),
+      const TvPairingScreen(),
+      const AnnouncementsScreen(),
+      const TvSettingsScreen(),
+    ];
     return Scaffold(
       backgroundColor: AppColors.backgroundDeep,
       body: FocusTraversalGroup(
@@ -59,7 +60,11 @@ class _TvShellState extends State<TvShell> {
                     const SizedBox(height: 28),
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 20),
-                      child: Icon(Icons.satellite_alt, color: AppColors.accentPrimary, size: 30),
+                      child: Icon(
+                        Icons.satellite_alt,
+                        color: AppColors.accentPrimary,
+                        size: 30,
+                      ),
                     ),
                     const SizedBox(height: 30),
                     for (var i = 0; i < _items.length; i++) _railItem(i),
@@ -68,7 +73,7 @@ class _TvShellState extends State<TvShell> {
               ),
             ),
             Expanded(
-              child: IndexedStack(index: _index, children: _screens),
+              child: IndexedStack(index: _index, children: screens),
             ),
           ],
         ),
@@ -81,32 +86,48 @@ class _TvShellState extends State<TvShell> {
     final active = i == _index;
     return Focus(
       onKeyEvent: (node, event) => KeyEventResult.ignored,
-      child: Builder(builder: (ctx) {
-        return InkWell(
-          onTap: () => setState(() => _index = i),
-          child: Container(
-            margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-            decoration: BoxDecoration(
-              color: active ? AppColors.accentPrimary.withOpacity(0.16) : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
-              border: active ? Border.all(color: AppColors.accentPrimary) : null,
-            ),
-            child: Row(
-              children: [
-                Icon(item.icon, color: active ? AppColors.accentPrimary : AppColors.textMuted),
-                if (_railExpanded) ...[
-                  const SizedBox(width: 12),
-                  Text(item.label,
+      child: Builder(
+        builder: (ctx) {
+          return InkWell(
+            onTap: () => setState(() => _index = i),
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              decoration: BoxDecoration(
+                color: active
+                    ? AppColors.accentPrimary.withOpacity(0.16)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+                border: active
+                    ? Border.all(color: AppColors.accentPrimary)
+                    : null,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    item.icon,
+                    color: active
+                        ? AppColors.accentPrimary
+                        : AppColors.textMuted,
+                  ),
+                  if (_railExpanded) ...[
+                    const SizedBox(width: 12),
+                    Text(
+                      item.label,
                       style: TextStyle(
-                          color: active ? AppColors.accentPrimary : AppColors.textMuted,
-                          fontSize: 15)),
+                        color: active
+                            ? AppColors.accentPrimary
+                            : AppColors.textMuted,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        );
-      }),
+          );
+        },
+      ),
     );
   }
 }

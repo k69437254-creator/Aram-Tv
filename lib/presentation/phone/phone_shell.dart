@@ -19,18 +19,10 @@ class PhoneShell extends StatefulWidget {
 class _PhoneShellState extends State<PhoneShell> {
   int _index = 0;
 
-  static const _screens = [
-    PhoneHomeScreen(),
-    MatchGuideScreen(),
-    MajedSportScreen(),
-    PhoneSettingsScreen(),
-    AnnouncementsScreen(),
-  ];
-
   static const _items = [
-    (icon: Icons.live_tv_rounded, labelKey: 'home'),
-    (icon: Icons.sports_soccer_rounded, labelKey: 'matches'),
     (icon: Icons.live_tv_rounded, labelKey: 'majed_sport'),
+    (icon: Icons.tv_rounded, labelKey: 'open_channels'),
+    (icon: Icons.sports_soccer_rounded, labelKey: 'match_schedule'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
   ];
@@ -43,12 +35,19 @@ class _PhoneShellState extends State<PhoneShell> {
 
   @override
   Widget build(BuildContext context) {
+    final screens = <Widget>[
+      const MajedSportScreen(),
+      const PhoneHomeScreen(),
+      MatchGuideScreen(isActive: _index == 2),
+      const PhoneSettingsScreen(),
+      const AnnouncementsScreen(),
+    ];
     return Scaffold(
       extendBody: true,
       body: Stack(
         children: [
           Positioned.fill(
-            child: IndexedStack(index: _index, children: _screens),
+            child: IndexedStack(index: _index, children: screens),
           ),
           if (_index != 0)
             PositionedDirectional(
@@ -72,7 +71,7 @@ class _PhoneShellState extends State<PhoneShell> {
                     ],
                   ),
                   child: IconButton(
-                    tooltip: 'الرجوع إلى الرئيسية',
+                    tooltip: 'الرجوع إلى قنوات آرام',
                     onPressed: () => _selectTab(0),
                     icon: const Icon(Icons.arrow_back_rounded, size: 21),
                   ),

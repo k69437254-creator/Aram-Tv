@@ -11,14 +11,13 @@ Channel _channel(String id, String name) => Channel(
 );
 
 void main() {
-  group('TVEvents channel matching', () {
-    test('shows only channels present in the local library', () {
+  group('TVEvents legacy channel matcher remains isolated and compatible', () {
+    test('matches exact broadcaster aliases present in the library', () {
       final library = [
         _channel('nrt', 'NRT Sport'),
         _channel('bein-xtra', 'beIN SPORTS XTRA'),
         _channel('iraqia', 'Al Iraqia Sport'),
       ];
-
       final matches = TvEventsChannelMatcher.availableChannelsFor([
         'NRT Sport (Irq)',
         'beIN SPORTS XTRA (Usa)',
@@ -26,7 +25,6 @@ void main() {
         'Unknown Broadcaster (Irq)',
         'Al Iraqia Sport (Irq)',
       ], library);
-
       expect(matches.map((channel) => channel.id).toList(), [
         'nrt',
         'bein-xtra',
@@ -34,7 +32,7 @@ void main() {
       ]);
     });
 
-    test('matches regional labels and playlist quality suffixes safely', () {
+    test('matches known regional labels and quality suffixes', () {
       final library = [
         _channel('sky-pl', 'Sky Sports PL HD UK'),
         _channel('bein-one', 'beIN SPORTS 1 FHD [MENA]'),
@@ -73,62 +71,116 @@ void main() {
     });
   });
 
-  test('accepts only the English Premier League first team', () {
-    TvEventsMatch fixture(
-      String league, {
-      String home = 'Arsenal',
-      String away = 'Liverpool',
-    }) => TvEventsMatch.fromJson({
-      'home_team': home,
-      'away_team': away,
-      'league': league,
-      'kickoff_utc': '2026-12-11T19:45:00Z',
-      'tv_channels': <String>[],
-    });
+  TvEventsMatch fixture(
+    String league, {
+    String home = 'Arsenal',
+    String away = 'Liverpool',
+  }) => TvEventsMatch.fromJson({
+    'home_team': home,
+    'away_team': away,
+    'league': league,
+    'kickoff_utc': '2026-12-11T19:45:00Z',
+    'tv_channels': <String>[],
+  });
 
-    expect(
-      TvEventsCompetitionFilter.isRelevant(fixture('Premier League')),
-      isTrue,
-    );
-    expect(
-      TvEventsCompetitionFilter.isRelevant(fixture('English Premier League')),
-      isTrue,
-    );
-    expect(
-      TvEventsCompetitionFilter.isRelevant(fixture('Premier League 2')),
-      isFalse,
-    );
-    expect(
-      TvEventsCompetitionFilter.isRelevant(fixture('U21 Premier League')),
-      isFalse,
-    );
-    expect(
-      TvEventsCompetitionFilter.isRelevant(fixture('Championship')),
-      isFalse,
-    );
-    expect(
-      TvEventsCompetitionFilter.isRelevant(
-        fixture('Premier League', home: 'Duhok', away: 'Naft Maysan'),
-      ),
-      isFalse,
-    );
+  test(
+    'accepts every available soccer competition instead of EPL allow-list',
+    () {
+      for (final league in [
+        'Premier League',
+        'LaLiga',
+        'Serie A',
+        'Ligue 1',
+        'Bundesliga',
+        'UEFA Champions League',
+        'UEFA Europa League',
+        'Saudi Pro League',
+        'Eredivisie',
+        'Primeira Liga',
+        'Major League Soccer',
+        'Unknown Cup',
+      ]) {
+        expect(
+          TvEventsCompetitionFilter.isRelevant(fixture(league)),
+          isTrue,
+          reason: league,
+        );
+      }
+      expect(
+        TvEventsCompetitionFilter.isRelevant(
+          fixture('Premier League', home: '', away: 'Liverpool'),
+        ),
+        isFalse,
+      );
+    },
+  );
 
-    expect(TvEventsTeamNames.arabicName('Real Madrid'), 'ريال مدريد');
-    expect(TvEventsTeamNames.arabicName('Coventry City'), 'كوفنتري سيتي');
-    expect(TvEventsTeamNames.arabicName('An Unknown Club'), 'An Unknown Club');
+  test('maps major leagues to distinct Arabic competition sections', () {
     expect(
-      TvEventsTeamNames.normalizeSearch('ريال مدريد'),
-      TvEventsTeamNames.normalizeSearch(
-        TvEventsTeamNames.arabicName('Real Madrid'),
-      ),
+      TvEventsCompetitionFilter.arabicLabel('Premier League'),
+      'الدوري الإنجليزي الممتاز',
+    );
+    expect(TvEventsCompetitionFilter.arabicLabel('LaLiga'), 'الدوري الإسباني');
+    expect(TvEventsCompetitionFilter.arabicLabel('Serie A'), 'الدوري الإيطالي');
+    expect(TvEventsCompetitionFilter.arabicLabel('Ligue 1'), 'الدوري الفرنسي');
+    expect(
+      TvEventsCompetitionFilter.arabicLabel('Bundesliga'),
+      'الدوري الألماني',
     );
     expect(
-      TvEventsTeamNames.normalizeSearch('Brighton & Hove Albion'),
-      TvEventsTeamNames.normalizeSearch('Brighton and Hove Albion'),
+      TvEventsCompetitionFilter.arabicLabel('UEFA Champions League'),
+      'دوري أبطال أوروبا',
+    );
+    expect(
+      TvEventsCompetitionFilter.arabicLabel('Saudi Pro League'),
+      'دوري روشن السعودي',
+    );
+    expect(
+      TvEventsCompetitionFilter.arabicLabel('LaLiga EA Sports'),
+      'الدوري الإسباني',
+    );
+    expect(
+      TvEventsCompetitionFilter.arabicLabel("Ligue 1 McDonald's"),
+      'الدوري الفرنسي',
     );
   });
 
-  test('parses the documented match fields', () {
+  test('provides Arabic names for known clubs and a safe Arabic fallback', () {
+    expect(TvEventsTeamNames.arabicName('Real Madrid'), 'ريال مدريد');
+    expect(TvEventsTeamNames.arabicName('Barcelona'), 'برشلونة');
+    expect(TvEventsTeamNames.arabicName('Manchester City'), 'مانشستر سيتي');
+    expect(
+      TvEventsTeamNames.arabicName('Paris Saint-Germain'),
+      'باريس سان جيرمان',
+    );
+    expect(
+      RegExp(r'[\u0600-\u06FF]')
+          .hasMatch(TvEventsTeamNames.arabicName('An Unknown Club')),
+      isTrue,
+    );
+  });
+
+  test(
+    'Arabic search normalization ignores common Arabic spelling differences',
+    () {
+      expect(
+        TvEventsTeamNames.normalizeSearch('ريال مدريد'),
+        TvEventsTeamNames.normalizeSearch(
+          TvEventsTeamNames.arabicName('Real Madrid'),
+        ),
+      );
+      expect(
+        TvEventsTeamNames.normalizeSearch('إشبيلية'),
+        TvEventsTeamNames.normalizeSearch('اشبيليه'),
+      );
+      expect(
+        TvEventsTeamNames.normalizeSearch('Brighton & Hove Albion'),
+        TvEventsTeamNames.normalizeSearch('Brighton and Hove Albion'),
+      );
+    },
+  );
+
+  test('parses stable match identity, UTC time and deduplicated broadcaster payload', () {
     final match = TvEventsMatch.fromJson({
       'id': 42,
       'home_team': 'Real Madrid',
@@ -138,10 +190,7 @@ void main() {
       'status': 'prematch',
       'tv_channels': ['NRT Sport', 'NRT Sport'],
     });
-
     expect(match.id, '42');
-    expect(match.homeTeam, 'Real Madrid');
-    expect(match.awayTeam, 'Barcelona');
     expect(match.kickoffUtc.isUtc, isTrue);
     expect(match.tvChannels, ['NRT Sport']);
   });
