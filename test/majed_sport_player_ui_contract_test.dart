@@ -218,9 +218,26 @@ void main() {
     expect(player, contains('new MutationObserver((records)=>'));
     expect(player, contains('removeFloatingPromoFrames();'));
     expect(player, contains('removePromotionalOverlays();'));
+    expect(player, contains('removeBettingTelegramOverlays();'));
     expect(player, contains('removeShareAndUtilityButtons();'));
     expect(player, contains('depth < 12;'));
+    expect(player, contains('function isBettingTelegramMutationTarget(target)'));
+    expect(player, contains('const shouldRescan = records.some(record => {'));
+    expect(player, contains("if (name !== 'style' && name !== 'href') return true;"));
+    expect(player, contains('return isBettingTelegramMutationTarget(record.target);'));
     expect(player, isNot(contains('setInterval(()=>{')));
+  });
+
+  test('Telegram betting promo cards are removed without hiding the player', () {
+    expect(player, contains('function removeBettingTelegramOverlays()'));
+    expect(player, contains('a[href*="t.me/" i]'));
+    expect(player, contains('a[href*="telegram.me/" i]'));
+    expect(player, contains('615\\s*ألف'));
+    expect(player, contains('نسبة\\s*نجاح\\s*95'));
+    expect(player, contains('if (isPlayerContainer(node)) break;'));
+    expect(player, contains('hideElement(overlay);'));
+    expect(player, contains('removeBettingTelegramOverlays();'));
+    expect(player, contains("'style','href'"));
   });
 
   test('playback is confirmed only after decoded video time advances', () {

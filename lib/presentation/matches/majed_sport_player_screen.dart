@@ -526,6 +526,60 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         hideElement(root);
       }
     }
+    // Remove only the identifiable Telegram/betting card layered over the player.
+    // The real video/player container and all of its controls are hard boundaries.
+    function removeBettingTelegramOverlays() {
+      const telegramSelector =
+        'a[href*="t.me/" i],a[href*="telegram.me/" i],a[href^="tg:" i]';
+      const bettingTerms = /مراهنات|المراهنة|1xbet|melbet|linebet|sports?\s*betting|betting|casino/i;
+      const promoSignature = /615\s*ألف|نسبة\s*نجاح\s*95\s*%|قناة\s*المراهنات|انضم.{0,35}(?:مشترك|الآن)/i;
+      const candidates = document.querySelectorAll(
+        'body div,body section,body aside,body article,body [role="dialog"],body [aria-modal="true"]'
+      );
+
+      for (const candidate of candidates) {
+        if (!candidate || isPlayerContainer(candidate)) continue;
+        if (candidate.dataset && candidate.dataset.aramBettingPromoHidden === '1') continue;
+
+        const text = cleanText(candidate.innerText || candidate.textContent || '');
+        if (!text || text.length > 1600 || !bettingTerms.test(text)) continue;
+
+        const hasTelegramLink = candidate.matches(telegramSelector) ||
+          !!candidate.querySelector(telegramSelector);
+        const hasPromoSignature = promoSignature.test(text);
+        if (!hasTelegramLink && !hasPromoSignature) continue;
+
+        let overlay = null;
+        for (let node = candidate, depth = 0;
+             node && node !== document.body && node !== document.documentElement && depth < 8;
+             node = node.parentElement, depth++) {
+          // Never climb into, select, or hide an ancestor containing the player.
+          if (isPlayerContainer(node)) break;
+          if (node.dataset && node.dataset.aramBettingPromoHidden === '1') break;
+
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          const marker = ((node.id || '') + ' ' + String(node.className || '')).toLowerCase();
+          const roleDialog = node.matches('dialog,[role="dialog"],[aria-modal="true"]');
+          const zIndex = Number.parseInt(style.zIndex || '0', 10);
+          const overlayLike = style.position === 'fixed' || style.position === 'absolute' ||
+            roleDialog || (Number.isFinite(zIndex) && zIndex >= 10) ||
+            /popup|modal|overlay|advert|banner|promo|sponsor|telegram|betting/i.test(marker);
+          const cardSized = rect.width >= Math.max(140, window.innerWidth * 0.28) &&
+            rect.width <= window.innerWidth * 1.03 &&
+            rect.height >= 75 && rect.height <= window.innerHeight * 0.88;
+
+          if (overlayLike && cardSized) overlay = node;
+          if (node.parentElement && isPlayerContainer(node.parentElement)) break;
+        }
+
+        if (!overlay || overlay === document.body || overlay === document.documentElement ||
+            isPlayerContainer(overlay)) continue;
+        if (overlay.dataset) overlay.dataset.aramBettingPromoHidden = '1';
+        hideElement(overlay);
+      }
+    }
+
     function isPlaybackStartControl(element) {
       if (!element || !element.matches) return false;
       const label = labelOf(element);
@@ -1241,6 +1295,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       removeKnownAdContainers();
       removeFloatingPromoFrames();
       removePromotionalOverlays();
+      removeBettingTelegramOverlays();
       sendState();
     }
     function dispatch(command,payload) {
@@ -1296,8 +1351,42 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       });
       window.addEventListener('orientationchange', () => setTimeout(updateLandscapePresentation, 120));
     }
+    // Only re-run the full DOM cleanup for style/href changes that are plausibly
+    // part of the targeted betting/Telegram card. Player-control style updates
+    // are common during playback and must not trigger repeated whole-page scans.
+    function isBettingTelegramMutationTarget(target) {
+      if (!target || target.nodeType !== 1) return false;
+      const telegramSelector =
+        'a[href*="t.me/" i],a[href*="telegram.me/" i],a[href^="tg:" i]';
+      const bettingTerms = /مراهنات|المراهنة|1xbet|melbet|linebet|sports?\s*betting|betting|casino/i;
+      const promoSignature = /615\s*ألف|نسبة\s*نجاح\s*95\s*%|قناة\s*المراهنات|انضم.{0,35}(?:مشترك|الآن)/i;
+      if (target.matches && target.matches(telegramSelector)) return true;
+
+      for (let node = target, depth = 0;
+           node && node !== document.body && node !== document.documentElement && depth < 8;
+           node = node.parentElement, depth++) {
+        const text = cleanText(node.innerText || node.textContent || '');
+        if (text && text.length <= 1600 && bettingTerms.test(text)) {
+          const hasTelegramLink = (node.matches && node.matches(telegramSelector)) ||
+            !!node.querySelector(telegramSelector);
+          if (hasTelegramLink || promoSignature.test(text)) return true;
+        }
+        // Do not search into or above a video/player container. The overlay card
+        // itself is checked before this boundary is applied.
+        if (isPlayerContainer(node)) break;
+      }
+      return false;
+    }
+
     try{
       new MutationObserver((records)=>{
+        const shouldRescan = records.some(record => {
+          if (record.type !== 'attributes') return true;
+          const name = String(record.attributeName || '').toLowerCase();
+          if (name !== 'style' && name !== 'href') return true;
+          return isBettingTelegramMutationTarget(record.target);
+        });
+        if (!shouldRescan) return;
         const sourceChanged=records.some(record=>{
           const name=String(record.attributeName||'').toLowerCase();
           return record.type==='attributes' &&
@@ -1312,7 +1401,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if(window.__aramScanPending)return;
         window.__aramScanPending=true;
         setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);
-      }).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','aria-hidden','src','data-src','data-url','data-embed','data-player','data-server','data-video','autoplay','muted']});
+      }).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','aria-hidden','src','data-src','data-url','data-embed','data-player','data-server','data-video','autoplay','muted','style','href']});
     }catch(_){}
     // One delayed DOM cleanup after initial render; never auto-start the stream.
     setTimeout(()=>{scanAndClean();sendState();},800);
