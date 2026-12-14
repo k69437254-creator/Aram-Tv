@@ -24,7 +24,7 @@ void main() {
   test('custom player overlays include common play-button selectors', () {
     expect(player, contains('.ytp-large-play-button'));
     expect(player, contains('[class*="playButton" i]'));
-    expect(player, contains('isVisible(element) && isPlaybackStartControl(element)'));
+    expect(player, contains('[aria-label*="تشغيل"]'));
   });
 
   test('manual playback controls remain available and automatic activation is disabled', () {
