@@ -177,11 +177,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                   initialUserScripts: UnmodifiableListView<UserScript>([
                     UserScript(
-                      source: _manualPlaybackGateScript,
-                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                      forMainFrameOnly: false,
-                    ),
-                    UserScript(
                       source: _playerDomScript,
                       injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       forMainFrameOnly: false,
@@ -344,206 +339,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       ),
     );
   }
-
-  static const String _manualPlaybackGateScript = r'''(function () {
-    if (window.__aramEarlyPlaybackGateInstalled) return;
-    window.__aramEarlyPlaybackGateInstalled = true;
-    const CHANNEL = 'aram-majed-player-v3';
-    if (typeof window.__aramUserPlaybackRequested !== 'boolean') {
-      window.__aramUserPlaybackRequested = false;
-    }
-
-    function textOf(element) {
-      if (!element) return '';
-      return String([
-        element.innerText, element.textContent,
-        element.getAttribute && element.getAttribute('aria-label'),
-        element.getAttribute && element.getAttribute('title'),
-        element.id, element.className && String(element.className)
-      ].filter(Boolean).join(' ')).replace(/\s+/g, ' ').trim();
-    }
-
-    function isServerControl(element) {
-      const label = textOf(element);
-      return /(?:البث|بث)\s*(?:الرئيسي|الرئيس|الأساسي|الاساسي|الثاني|2|٢)|(?:السيرفر|سيرفر)\s*(?:الأول|الاول|1|١|الثاني|2|٢)|(?:server|stream)\s*[12]\b/i.test(label);
-    }
-
-    function isPlayControl(element) {
-      if (!element || !element.matches) return false;
-      const selectors = [
-        '.vjs-big-play-button', '.vjs-play-control',
-        '.plyr__control--overlaid', '.plyr__control[data-plyr="play"]',
-        '[data-plyr="play"]', '.jw-display', '.jw-display-icon-container',
-        '.jw-icon-display', '.jw-icon-play', '.jw-play-control',
-        '.mejs-overlay-button', '.mejs-playpause-button', '.fp-play',
-        '.ytp-large-play-button', '.ytp-play-button',
-        '[data-testid*="play" i]', '[data-action="play"]',
-        '[aria-label*="play" i]', '[title*="play" i]',
-        '[aria-label*="تشغيل"]', '[title*="تشغيل"]',
-        '[class*="play-button" i]', '[class*="play_button" i]',
-        '[class*="playButton" i]', '[class*="play-icon" i]',
-        '[class*="playIcon" i]', '[class*="start-button" i]',
-        '[class*="startButton" i]', '[id*="play-button" i]',
-        '[id*="play_button" i]', '[id*="playButton" i]'
-      ].join(',');
-      if (element.matches(selectors)) return true;
-      return /(?:اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^\s*play\s*$|^\s*تشغيل\s*$|ابدأ\s*(?:البث|المشاهدة)?)/i.test(textOf(element)) &&
-        textOf(element).length < 180;
-    }
-
-    // A trusted tap anywhere inside the actual player surface is a manual
-    // gesture too. Some providers use custom play buttons without known labels.
-    // This never auto-starts playback: it only grants permission after user input.
-    function isPlayerSurfaceClick(element) {
-      if (!element || !element.matches) return false;
-      if (element.matches('video,audio,canvas')) return true;
-      try {
-        return !!element.closest(
-          'video,audio,canvas,.jwplayer,.jwplayer-container,.video-js,.plyr,' +
-          '.mejs-container,.flowplayer,[class*="player-control" i],' +
-          '[class*="video-control" i],[id*="player" i],[id*="video-player" i]'
-        );
-      } catch (_) {
-        return false;
-      }
-    }
-
-    // Keep the provider's native start position. Do not force a live-edge seek:
-    // some live HLS/DASH sources stall when their playhead is moved by script.
-
-    function pauseMedia() {
-      document.querySelectorAll('video,audio').forEach(media => {
-        try {
-          media.autoplay = false;
-          media.removeAttribute('autoplay');
-          if (!media.paused) media.pause();
-        } catch (_) {}
-      });
-      try {
-        if (typeof window.jwplayer === 'function') {
-          const player = window.jwplayer();
-          if (player && typeof player.pause === 'function') player.pause();
-        }
-      } catch (_) {}
-      try {
-        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
-          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
-            try { if (player && typeof player.pause === 'function') player.pause(); } catch (_) {}
-          });
-        }
-      } catch (_) {}
-    }
-
-    function enforceManualPolicy() {
-      if (window.__aramUserPlaybackRequested === true) return;
-      document.querySelectorAll('video,audio').forEach(media => {
-        try {
-          media.autoplay = false;
-          media.removeAttribute('autoplay');
-          if (!media.paused) media.pause();
-        } catch (_) {}
-      });
-    }
-
-    function enableAudio() {
-      document.querySelectorAll('video,audio').forEach(media => {
-        try {
-          media.autoplay = false;
-          media.removeAttribute('autoplay');
-          media.defaultMuted = false;
-          media.removeAttribute('muted');
-          media.muted = false;
-          media.volume = 1;
-        } catch (_) {}
-      });
-      try {
-        if (typeof window.jwplayer === 'function') {
-          const player = window.jwplayer();
-          if (player && typeof player.setMute === 'function') player.setMute(false);
-          if (player && typeof player.setVolume === 'function') player.setVolume(100);
-        }
-      } catch (_) {}
-      try {
-        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
-          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
-            try {
-              if (player && typeof player.muted === 'function') player.muted(false);
-              if (player && typeof player.volume === 'function') player.volume(1);
-            } catch (_) {}
-          });
-        }
-      } catch (_) {}
-    }
-
-    function clearPermissionAndBroadcast() {
-      window.__aramUserPlaybackRequested = false;
-      pauseMedia();
-      enforceManualPolicy();
-      const message = {channel: CHANNEL, type: 'command', command: 'server-selected', payload: null};
-      if (window.top !== window) {
-        try { window.top.postMessage(message, '*'); } catch (_) {}
-      } else {
-        document.querySelectorAll('iframe').forEach(frame => {
-          try { frame.contentWindow.postMessage(message, '*'); } catch (_) {}
-        });
-      }
-    }
-
-    window.addEventListener('message', function (event) {
-      const data = event.data;
-      if (!data || data.channel !== CHANNEL || data.type !== 'command' || data.command !== 'server-selected') return;
-      window.__aramUserPlaybackRequested = false;
-      pauseMedia();
-      enforceManualPolicy();
-      document.querySelectorAll('iframe').forEach(frame => {
-        try { frame.contentWindow.postMessage(data, '*'); } catch (_) {}
-      });
-    });
-
-    const prototype = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
-    if (prototype && !prototype.__aramManualPlaybackGate && typeof prototype.play === 'function') {
-      const nativePlay = prototype.play;
-      try {
-        prototype.play = function (...args) {
-          if (window.__aramUserPlaybackRequested !== true) {
-            try { this.autoplay = false; this.removeAttribute('autoplay'); } catch (_) {}
-            return Promise.resolve();
-          }
-          return nativePlay.apply(this, args);
-        };
-        Object.defineProperty(prototype, '__aramManualPlaybackGate', {value: true});
-      } catch (_) {}
-    }
-
-    document.addEventListener('click', function (event) {
-      if (event.isTrusted !== true) return;
-      let node = event.target && event.target.nodeType === 1
-        ? event.target
-        : event.target && event.target.parentElement;
-      let serverTarget = false;
-      let playTarget = false;
-      const clickable = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],[class*="server" i],[id*="server" i]';
-      for (let depth = 0; node && depth < 9; depth++, node = node.parentElement) {
-        if (!serverTarget && node.matches && node.matches(clickable) && isServerControl(node)) serverTarget = true;
-        if (!playTarget && isPlayControl(node)) playTarget = true;
-        if (!playTarget && isPlayerSurfaceClick(node)) playTarget = true;
-      }
-      if (serverTarget) {
-        clearPermissionAndBroadcast();
-        return;
-      }
-      if (!playTarget) return;
-      window.__aramUserPlaybackRequested = true;
-      enableAudio();
-      setTimeout(enableAudio, 180);
-      setTimeout(enableAudio, 650);
-    }, true);
-
-    const observer = new MutationObserver(() => enforceManualPolicy());
-    try { observer.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['autoplay']}); } catch (_) {}
-    document.addEventListener('DOMContentLoaded', enforceManualPolicy, {once: true});
-    enforceManualPolicy();
-  })();''';
 
   static const String _playerDomScript = r'''(function () {
     if (window.__aramMajedUiInstalled) return;
@@ -780,11 +575,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       return false;
     }
 
-    // Preserve permission if the document-start gate already handled a user click.
-    if (typeof window.__aramUserPlaybackRequested !== 'boolean') {
-      window.__aramUserPlaybackRequested = false;
-    }
-
     function isExplicitPlaybackClick(element) {
       if (!element || !element.matches) return false;
       const playSelectors = [
@@ -875,86 +665,58 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       } catch (_) {}
     }
 
-    function enforceManualPlaybackPolicy() {
-      if (window.__aramUserPlaybackRequested === true) return;
-      for (const media of document.querySelectorAll('video,audio')) {
-        try {
-          media.autoplay = false;
-          media.removeAttribute('autoplay');
-          if (!media.paused) media.pause();
-        } catch (_) {}
-      }
-    }
-
-    function clearPlaybackPermission() {
-      window.__aramUserPlaybackRequested = false;
-      pauseMediaForServerChange();
-      enforceManualPlaybackPolicy();
-    }
-
     function notifyServerSelection() {
-      clearPlaybackPermission();
-      // Propagate the server change into nested provider frames, where the media
-      // element and its playback gate may live in a different JavaScript window.
+      // Stop only the previous source. The selected provider remains responsible
+      // for its native start control; no JavaScript play permission is required.
+      pauseMediaForServerChange();
       const message = {channel:CHANNEL,type:'command',command:'server-selected',payload:null};
       document.querySelectorAll('iframe').forEach(frame => {
         try { frame.contentWindow.postMessage(message, '*'); } catch (_) {}
       });
     }
 
-    function installManualPlaybackGate() {
-      const prototype = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
-      if (prototype && !prototype.__aramManualPlaybackGate &&
-          typeof prototype.play === 'function') {
-        const nativePlay = prototype.play;
-        try {
-          prototype.play = function (...args) {
-            if (window.__aramUserPlaybackRequested !== true) {
-              try {
-                this.autoplay = false;
-                this.removeAttribute('autoplay');
-              } catch (_) {}
-              // Resolve quietly instead of causing provider retry loops on NotAllowedError.
-              return Promise.resolve();
-            }
-            return nativePlay.apply(this, args);
-          };
-          Object.defineProperty(prototype, '__aramManualPlaybackGate', {value: true});
-        } catch (_) {}
-      }
+    function installManualPlaybackAudioHandler() {
+      let lastMediaGestureAt = 0;
+      let lastServerGestureAt = 0;
 
-      document.addEventListener('click', function (event) {
-        // Ignore script-generated .click() events. Only trusted physical user input
-        // may authorize playback or mute/unmute the source.
+      function handleTrustedPlayerGesture(event) {
         if (event.isTrusted !== true) return;
         let node = event.target && event.target.nodeType === 1
           ? event.target
           : event.target && event.target.parentElement;
-        let serverTarget = null;
-        let playTarget = null;
+        let serverTarget = false;
+        let playbackTarget = false;
         const clickable = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],[class*="server" i],[id*="server" i]';
+
         for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
           if (!serverTarget && node.matches && node.matches(clickable) && serverNumber(node) > 0) {
-            serverTarget = node;
+            serverTarget = true;
           }
-          if (!playTarget && isExplicitPlaybackClick(node)) playTarget = node;
-          if (!playTarget && isPlayerSurfaceClick(node)) playTarget = node;
+          if (!playbackTarget && isExplicitPlaybackClick(node)) playbackTarget = true;
+          if (!playbackTarget && isPlayerSurfaceClick(node)) playbackTarget = true;
         }
 
-        // A server choice is not a playback request. Pause the previous source,
-        // clear the permission, and let the provider switch without autoplay.
+        const now = Date.now();
         if (serverTarget) {
-          notifyServerSelection();
+          if (now - lastServerGestureAt >= 250) {
+            lastServerGestureAt = now;
+            notifyServerSelection();
+          }
           return;
         }
-        if (!playTarget) return;
-
-        // Only a real user click on a play control enables playback and source audio.
-        window.__aramUserPlaybackRequested = true;
+        if (!playbackTarget || now - lastMediaGestureAt < 180) return;
+        lastMediaGestureAt = now;
         setMediaAudioEnabled();
         setTimeout(setMediaAudioEnabled, 180);
         setTimeout(setMediaAudioEnabled, 650);
-      }, true);
+      }
+
+      // Capture the real gesture before provider pointer/touch handlers run.
+      // Playback itself is never intercepted; Android WebView enforces the
+      // mediaPlaybackRequiresUserGesture setting natively.
+      for (const eventName of ['pointerdown', 'touchstart', 'mousedown', 'click']) {
+        document.addEventListener(eventName, handleTrustedPlayerGesture, true);
+      }
     }
 
     function isPreferredFitFullscreenControl(element) {
@@ -1472,7 +1234,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
 
     function scanAndClean() {
-      enforceManualPlaybackPolicy();
       preserveVideoAspectRatio();
       updateLandscapePresentation();
       // Preserve provider server-selection and playback controls at all times.
@@ -1484,10 +1245,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
     function dispatch(command,payload) {
       if(command==='server') {
-        clearPlaybackPermission();
+        pauseMediaForServerChange();
         clickServer(payload&&payload.number);
       }
-      else if(command==='server-selected') clearPlaybackPermission();
+      else if(command==='server-selected') pauseMediaForServerChange();
       else if(command==='quality')setQuality(payload);
       else if(command==='pause'){
         document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch(_){}});
@@ -1525,8 +1286,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         return {playing:playing,playerDetected:playerDetected,sourceSignature:signature,servers:Array.from(servers),qualities:qualities};
       };
     }
-    installManualPlaybackGate();
-    enforceManualPlaybackPolicy();
+    installManualPlaybackAudioHandler();
     scanAndClean();
     if (!window.__aramLandscapePresentationListenersInstalled) {
       window.__aramLandscapePresentationListenersInstalled = true;

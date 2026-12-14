@@ -27,13 +27,13 @@ void main() {
     expect(player, contains('[aria-label*="تشغيل"]'));
   });
 
-  test('autoplay is gated until the user clicks an explicit play control', () {
+  test('WebView native gesture policy is used without intercepting media play', () {
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
-    expect(player, contains('window.__aramUserPlaybackRequested = false;'));
-    expect(player, contains('prototype.play = function (...args)'));
-    expect(player, contains('return Promise.resolve();'));
-    expect(player, contains('function enforceManualPlaybackPolicy()'));
-    expect(player, contains('window.__aramUserPlaybackRequested = true;'));
+    expect(player, isNot(contains('prototype.play = function (...args)')));
+    expect(player, isNot(contains('window.__aramUserPlaybackRequested')));
+    expect(player, isNot(contains('function enforceManualPlaybackPolicy()')));
+    expect(player, isNot(contains('function enforceManualPolicy()')));
+    expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
   test('source audio is unmuted only after an explicit play click', () {
@@ -45,10 +45,12 @@ void main() {
     expect(player, contains('player.muted(false)'));
   });
 
-  test('server selection clears playback permission and pauses the previous source', () {
+  test('server selection pauses only the previous source without a JavaScript play gate', () {
     expect(player, contains('function pauseMediaForServerChange()'));
-    expect(player, contains('window.__aramUserPlaybackRequested = false;'));
+    expect(player, contains('function notifyServerSelection()'));
     expect(player, contains('pauseMediaForServerChange();'));
+    expect(player, contains("command:'server-selected'"));
+    expect(player, isNot(contains('window.__aramUserPlaybackRequested')));
   });
 
   test('same-URL scripted main-frame reloads are blocked, user navigation remains allowed', () {
@@ -62,25 +64,27 @@ void main() {
     expect(player, isNot(contains('Timer.periodic(const Duration(seconds: 2)')));
     expect(player, isNot(contains('setInterval(()=>{')));
     expect(player, contains('new MutationObserver((records)=>'));
-    expect(player, contains('enforceManualPlaybackPolicy();'));
+    expect(player, contains('installManualPlaybackAudioHandler();'));
+    expect(player, isNot(contains('enforceManualPlaybackPolicy();')));
   });
 
 
-  test('manual playback gate only accepts trusted input and clears across nested frames', () {
+  test('trusted player gestures are captured before provider pointer and touch handlers', () {
     expect(player, contains('if (event.isTrusted !== true) return;'));
-    expect(player, contains('function clearPlaybackPermission()'));
+    expect(player, contains("['pointerdown', 'touchstart', 'mousedown', 'click']"));
     expect(player, contains('function notifyServerSelection()'));
     expect(player, contains("command:'server-selected'"));
-    expect(player, contains("else if(command==='server-selected') clearPlaybackPermission();"));
+    expect(player, contains('if (serverTarget)'));
+    expect(player, contains('if (!playbackTarget || now - lastMediaGestureAt < 180) return;'));
   });
 
 
-  test('early playback gate blocks autoplay before provider page scripts', () {
-    expect(player, contains('source: _manualPlaybackGateScript'));
-    expect(player, contains('injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START'));
-    expect(player, contains('static const String _manualPlaybackGateScript'));
-    expect(player, contains('window.__aramEarlyPlaybackGateInstalled'));
-    expect(player, contains('window.__aramUserPlaybackRequested !== true'));
+  test('media autoplay is restricted by native WebView policy instead of an early JS gate', () {
+    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, isNot(contains('_manualPlaybackGateScript')));
+    expect(player, isNot(contains('UserScriptInjectionTime.AT_DOCUMENT_START')));
+    expect(player, contains('source: _playerDomScript'));
+    expect(player, contains('injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END'));
   });
 
   test('anti-adblock retry remains manual and is never clicked by cleanup', () {
@@ -95,17 +99,18 @@ void main() {
     expect(player, isNot(contains('media.currentTime = target;')));
     expect(player, isNot(contains('seekMediaToLiveEdge(this);')));
     expect(player, isNot(contains('seekVisibleLiveMedia();')));
-    expect(player, contains('return nativePlay.apply(this, args);'));
-    expect(player, contains('window.__aramUserPlaybackRequested = true;'));
+    expect(player, isNot(contains('prototype.play = function (...args)')));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
   test('custom provider play surfaces accept a trusted manual tap', () {
     expect(player, contains('function isPlayerSurfaceClick(element)'));
     expect(
-      RegExp(r'if \(!playTarget && isPlayerSurfaceClick\(node\)\)')
+      RegExp(r'if \(!playbackTarget && isPlayerSurfaceClick\(node\)\)')
           .allMatches(player)
           .length,
-      2,
+      1,
     );
     expect(player, contains('if (event.isTrusted !== true) return;'));
     expect(player, contains('serverTarget')); // Server selection remains a separate, higher-priority action.
