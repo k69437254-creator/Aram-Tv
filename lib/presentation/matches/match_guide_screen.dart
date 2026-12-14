@@ -552,7 +552,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
             ),
           ),
           Text(
-            '${_selectedLeagueKey == null ? total : visibleCount} مباراة',
+            '${visibleCount} مباراة',
             style: const TextStyle(
               color: AppColors.accentGold,
               fontSize: 11,

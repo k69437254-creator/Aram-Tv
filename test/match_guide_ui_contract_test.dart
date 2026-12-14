@@ -5,6 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
+  test('feed summary displays the currently filtered match count', () {
+    final screen = _read('lib/presentation/matches/match_guide_screen.dart');
+    expect(screen, contains(r"'${visibleCount} مباراة',"));
+    expect(screen, isNot(contains('? total : visibleCount')));
+  });
+
   test(
     'match schedule hides broadcasters, provider notes and source footer',
     () {
