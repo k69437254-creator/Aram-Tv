@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:hive/hive.dart';
+import 'package:html/parser.dart' as html_parser;
 
 import '../../data/models/models.dart';
 
@@ -14,6 +15,9 @@ class TvEventsMatch {
     required this.kickoffUtc,
     required this.status,
     required this.tvChannels,
+    this.country = '',
+    this.matchPageUrl,
+    this.scoreText,
   });
 
   final String id;
@@ -23,6 +27,9 @@ class TvEventsMatch {
   final DateTime kickoffUtc;
   final String status;
   final List<String> tvChannels;
+  final String country;
+  final String? matchPageUrl;
+  final String? scoreText;
 
   factory TvEventsMatch.fromJson(Map<String, dynamic> json) {
     final home = (json['home_team'] ?? '').toString().trim();
@@ -32,6 +39,11 @@ class TvEventsMatch {
     if (home.isEmpty || away.isEmpty || kickoff == null) {
       throw const FormatException('Invalid TVEvents match record.');
     }
+
+    final rawScore = json['score'];
+    final scoreText = rawScore is Map ? _extractScore(rawScore) : null;
+    final matchPageUrl = (json['match_url'] ?? '').toString().trim();
+    final country = (json['country'] ?? '').toString().trim();
 
     final rawChannels = json['tv_channels'];
     final channels = rawChannels is List
@@ -50,8 +62,30 @@ class TvEventsMatch {
       kickoffUtc: kickoff.toUtc(),
       status: _normalizeStatus((json['status'] ?? 'prematch').toString()),
       tvChannels: List.unmodifiable(channels),
+      country: country,
+      matchPageUrl: matchPageUrl.isEmpty ? null : matchPageUrl,
+      scoreText: scoreText,
     );
   }
+}
+
+String? _extractScore(Map score) {
+  final finalScore = (score['final'] ?? '').toString().trim();
+  if (finalScore.isNotEmpty && finalScore.toLowerCase() != 'null') {
+    return finalScore;
+  }
+  final live = score['live'];
+  if (live is String &&
+      live.trim().isNotEmpty &&
+      live.toLowerCase() != 'null') {
+    return live.trim();
+  }
+  if (live is Map) {
+    final home = (live['home'] ?? live['home_score'] ?? '').toString().trim();
+    final away = (live['away'] ?? live['away_score'] ?? '').toString().trim();
+    if (home.isNotEmpty && away.isNotEmpty) return '$home:$away';
+  }
+  return null;
 }
 
 String _normalizeStatus(String raw) {
@@ -95,13 +129,26 @@ class TvEventsFeed {
   final bool isFromCache;
   final String? warning;
 
-  TvEventsFeed withCacheWarning(String message) => TvEventsFeed(
+  TvEventsFeed asCached() => TvEventsFeed(
     matches: matches,
     generatedAtUtc: generatedAtUtc,
     savedAt: savedAt,
     isFromCache: true,
-    warning: message,
+    warning: null,
   );
+}
+
+class TvEventsTeamLogos {
+  const TvEventsTeamLogos({this.homeUrl, this.awayUrl});
+  final String? homeUrl;
+  final String? awayUrl;
+}
+
+class _TeamLogoCandidate {
+  const _TeamLogoCandidate(this.url, this.altKey, this.fileKey);
+  final String url;
+  final String altKey;
+  final String fileKey;
 }
 
 class TvEventsMatchService {
@@ -117,6 +164,151 @@ class TvEventsMatchService {
   static const Duration _minimumRequestInterval = Duration(seconds: 5);
   static const int _maximumPayloadBytes = 5 * 1024 * 1024;
   static const int _maximumMatches = 250;
+  static final HttpClient _logoClient = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8)
+    ..maxConnectionsPerHost = 2;
+
+  final Map<String, Future<TvEventsTeamLogos>> _teamLogoRequests = {};
+  final Map<String, TvEventsTeamLogos> _teamLogoMemory = {};
+
+  Future<TvEventsTeamLogos> teamLogosFor(TvEventsMatch match) {
+    final cached = _teamLogoMemory[match.id];
+    if (cached != null) return Future.value(cached);
+    return _teamLogoRequests.putIfAbsent(match.id, () async {
+      try {
+        final logos = await _resolveTeamLogos(match);
+        _teamLogoMemory[match.id] = logos;
+        return logos;
+      } catch (_) {
+        const empty = TvEventsTeamLogos();
+        _teamLogoMemory[match.id] = empty;
+        return empty;
+      }
+    });
+  }
+
+  Future<TvEventsTeamLogos> _resolveTeamLogos(TvEventsMatch match) async {
+    final homeKey = TvEventsTeamNames.normalizeTeamKey(match.homeTeam);
+    final awayKey = TvEventsTeamNames.normalizeTeamKey(match.awayTeam);
+    final settings = Hive.box<dynamic>('app_settings');
+    final homeCached = _cachedTeamLogo(settings, homeKey);
+    final awayCached = _cachedTeamLogo(settings, awayKey);
+    if (homeCached != null && awayCached != null) {
+      return TvEventsTeamLogos(homeUrl: homeCached, awayUrl: awayCached);
+    }
+    final rawPage = match.matchPageUrl;
+    final pageUri = rawPage == null ? null : Uri.tryParse(rawPage);
+    if (pageUri == null ||
+        pageUri.scheme != 'https' ||
+        !{
+          'tvevents.org',
+          'www.tvevents.org',
+        }.contains(pageUri.host.toLowerCase()) ||
+        !pageUri.path.startsWith('/Soccer.php/')) {
+      return TvEventsTeamLogos(homeUrl: homeCached, awayUrl: awayCached);
+    }
+    final scraped = await _scrapeTeamLogoUrls(pageUri, match);
+    final homeUrl = homeCached ?? scraped[homeKey];
+    final awayUrl = awayCached ?? scraped[awayKey];
+    if (homeUrl != null)
+      await settings.put('tvevents_team_logo_v1_$homeKey', homeUrl);
+    if (awayUrl != null)
+      await settings.put('tvevents_team_logo_v1_$awayKey', awayUrl);
+    return TvEventsTeamLogos(homeUrl: homeUrl, awayUrl: awayUrl);
+  }
+
+  String? _cachedTeamLogo(Box<dynamic> settings, String teamKey) {
+    if (teamKey.isEmpty) return null;
+    final value = settings.get('tvevents_team_logo_v1_$teamKey');
+    if (value is! String) return null;
+    final uri = Uri.tryParse(value);
+    return uri != null && _isTrustedLogoUri(uri) ? value : null;
+  }
+
+  Future<Map<String, String>> _scrapeTeamLogoUrls(
+    Uri pageUri,
+    TvEventsMatch match,
+  ) async {
+    try {
+      final request = await _logoClient
+          .getUrl(pageUri)
+          .timeout(const Duration(seconds: 8));
+      request.followRedirects = true;
+      request.maxRedirects = 3;
+      request.headers
+        ..set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml')
+        ..set(HttpHeaders.userAgentHeader, 'AramTV-TeamBadge/1.0');
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>();
+        return const {};
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+        if (bytes.length + chunk.length > 2 * 1024 * 1024) return const {};
+        bytes.addAll(chunk);
+      }
+      final document = html_parser.parse(
+        utf8.decode(bytes, allowMalformed: true),
+      );
+      final candidates = <_TeamLogoCandidate>[];
+      for (final image in document.querySelectorAll('img')) {
+        final raw =
+            image.attributes['src'] ?? image.attributes['data-src'] ?? '';
+        if (raw.isEmpty) continue;
+        final uri = pageUri.resolve(raw);
+        if (!_isTrustedLogoUri(uri)) continue;
+        final altKey = TvEventsTeamNames.normalizeTeamKey(
+          image.attributes['alt'] ?? '',
+        );
+        final file = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
+        final stem = file.contains('.')
+            ? file.substring(0, file.lastIndexOf('.'))
+            : file;
+        final fileKey = TvEventsTeamNames.normalizeTeamKey(
+          stem.split('_').last,
+        );
+        candidates.add(_TeamLogoCandidate(uri.toString(), altKey, fileKey));
+      }
+      bool matches(String candidate, String team) =>
+          candidate.isNotEmpty &&
+          (candidate == team ||
+              (candidate.length >= 4 && team.contains(candidate)) ||
+              (team.length >= 4 && candidate.contains(team)));
+      final homeKey = TvEventsTeamNames.normalizeTeamKey(match.homeTeam);
+      final awayKey = TvEventsTeamNames.normalizeTeamKey(match.awayTeam);
+      String? homeUrl;
+      String? awayUrl;
+      for (final candidate in candidates) {
+        if (homeUrl == null &&
+            (matches(candidate.altKey, homeKey) ||
+                matches(candidate.fileKey, homeKey))) {
+          homeUrl = candidate.url;
+        }
+        if (awayUrl == null &&
+            (matches(candidate.altKey, awayKey) ||
+                matches(candidate.fileKey, awayKey))) {
+          awayUrl = candidate.url;
+        }
+      }
+      if (homeUrl != null && awayUrl != null) {
+        return {homeKey: homeUrl, awayKey: awayUrl};
+      }
+      return {
+        if (homeUrl != null) homeKey: homeUrl,
+        if (awayUrl != null) awayKey: awayUrl,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static bool _isTrustedLogoUri(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.host.toLowerCase() == 'img.tvevents.org' &&
+      uri.path.startsWith('/image/');
 
   Future<TvEventsFeed> load({bool refresh = false, DateTime? day}) async {
     final requestedDay = day ?? DateTime.now();
@@ -138,9 +330,7 @@ class TvEventsMatchService {
     if (lastRequestAt is int &&
         nowMs - lastRequestAt < _minimumRequestInterval.inMilliseconds) {
       if (cached != null) {
-        return cached.withCacheWarning(
-          'نحافظ على حدّ طلبات المصدر؛ ستتم إعادة المحاولة تلقائياً قريباً.',
-        );
+        return cached.asCached();
       }
       throw const HttpException('يرجى الانتظار قليلاً قبل طلب تاريخ آخر.');
     }
@@ -193,9 +383,7 @@ class TvEventsMatchService {
       );
     } catch (_) {
       if (cached != null) {
-        return cached.withCacheWarning(
-          'تعذّر تحديث الجدول؛ نعرض آخر بيانات محفوظة لهذا التاريخ.',
-        );
+        return cached.asCached();
       }
       rethrow;
     }
@@ -342,8 +530,7 @@ class TvEventsMatchService {
   }
 }
 
-/// Arabic labels for the competitions returned by TVEvents' all-soccer feed.
-/// This filter validates records only; it never limits the schedule to one league.
+/// Arabic labels and allow-list for the seven selected domestic leagues.
 class TvEventsCompetitionFilter {
   TvEventsCompetitionFilter._();
 
@@ -415,10 +602,84 @@ class TvEventsCompetitionFilter {
     'dfbpokal': 'كأس ألمانيا',
   };
 
+  static const List<String> majorLeagueOrder = [
+    'laliga',
+    'premierleague',
+    'seriea',
+    'bundesliga',
+    'ligue1',
+    'primeiraliga',
+    'eredivisie',
+  ];
+
+  static const Map<String, String> majorLeagueLabels = {
+    'laliga': 'الدوري الإسباني',
+    'premierleague': 'الدوري الإنجليزي الممتاز',
+    'seriea': 'الدوري الإيطالي',
+    'bundesliga': 'الدوري الألماني',
+    'ligue1': 'الدوري الفرنسي',
+    'primeiraliga': 'الدوري البرتغالي',
+    'eredivisie': 'الدوري الهولندي',
+  };
+
+  static const Map<String, List<String>> _majorAliases = {
+    'laliga': ['laliga', 'spanishlaliga'],
+    'premierleague': ['premierleague', 'englishpremierleague', 'epl'],
+    'seriea': ['italianseriea', 'seriea'],
+    'bundesliga': ['germanbundesliga', 'bundesliga'],
+    'ligue1': ['frenchligue1', 'ligue1'],
+    'primeiraliga': ['portugueseprimeiraliga', 'primeiraliga', 'ligaportugal'],
+    'eredivisie': ['dutcheredivisie', 'eredivisie'],
+  };
+
+  static String? majorLeagueKey(String rawLeague) {
+    final key = _normalizeLeague(rawLeague);
+    if (key.isEmpty) return null;
+    for (final excluded in const [
+      'premierleague2',
+      'laliga2',
+      'laligahypermotion',
+      'segundadivision',
+      'serieb',
+      'seriec',
+      'ligue2',
+      '2bundesliga',
+      'bundesliga2',
+      'ligaportugal2',
+      'primeiraliga2',
+    ]) {
+      if (key.startsWith(excluded)) return null;
+    }
+    if (const [
+      'women',
+      'womens',
+      'feminine',
+      'femenina',
+      'youth',
+      'reserve',
+      'u18',
+      'u19',
+      'u20',
+      'u21',
+      'u23',
+    ].any((marker) => key.contains(marker)))
+      return null;
+    for (final leagueKey in majorLeagueOrder) {
+      for (final alias in _majorAliases[leagueKey]!) {
+        if (key == alias || key.startsWith(alias)) return leagueKey;
+      }
+    }
+    return null;
+  }
+
   static bool isRelevant(TvEventsMatch match) =>
-      match.homeTeam.trim().isNotEmpty && match.awayTeam.trim().isNotEmpty;
+      match.homeTeam.trim().isNotEmpty &&
+      match.awayTeam.trim().isNotEmpty &&
+      majorLeagueKey(match.league) != null;
 
   static String arabicLabel(String rawLeague) {
+    final majorKey = majorLeagueKey(rawLeague);
+    if (majorKey != null) return majorLeagueLabels[majorKey]!;
     final key = _normalizeLeague(rawLeague);
     if (key.isEmpty) return 'بطولة غير محددة';
     final exact = _arabicLabels[key];
@@ -830,6 +1091,8 @@ class TvEventsTeamNames {
     }
     return output.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
+
+  static String normalizeTeamKey(String raw) => _latinKey(raw);
 
   static String _latinKey(String raw) {
     var value = raw

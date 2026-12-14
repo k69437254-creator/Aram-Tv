@@ -83,37 +83,54 @@ void main() {
     'tv_channels': <String>[],
   });
 
-  test(
-    'accepts every available soccer competition instead of EPL allow-list',
-    () {
-      for (final league in [
-        'Premier League',
-        'LaLiga',
-        'Serie A',
-        'Ligue 1',
-        'Bundesliga',
-        'UEFA Champions League',
-        'UEFA Europa League',
-        'Saudi Pro League',
-        'Eredivisie',
-        'Primeira Liga',
-        'Major League Soccer',
-        'Unknown Cup',
-      ]) {
-        expect(
-          TvEventsCompetitionFilter.isRelevant(fixture(league)),
-          isTrue,
-          reason: league,
-        );
-      }
-      // Invalid match records are rejected by fromJson before the
-      // competition filter receives a typed TvEventsMatch.
+  test('accepts the seven selected major domestic soccer leagues only', () {
+    const expected = <String, String>{
+      'English Premier League': 'premierleague',
+      'LaLiga EA Sports': 'laliga',
+      'Italian Serie A': 'seriea',
+      'German Bundesliga': 'bundesliga',
+      'French Ligue 1': 'ligue1',
+      'Portuguese Primeira Liga': 'primeiraliga',
+      'Dutch Eredivisie': 'eredivisie',
+    };
+    for (final entry in expected.entries) {
+      final match = fixture(entry.key);
       expect(
-        () => fixture('Premier League', home: '', away: 'Liverpool'),
-        throwsA(isA<FormatException>()),
+        TvEventsCompetitionFilter.isRelevant(match),
+        isTrue,
+        reason: entry.key,
       );
-    },
-  );
+      expect(TvEventsCompetitionFilter.majorLeagueKey(entry.key), entry.value);
+    }
+
+    for (final league in [
+      'UEFA Champions League',
+      'UEFA Europa League',
+      'Saudi Pro League',
+      'EFL Championship',
+      'Ligue 2',
+      'Serie B',
+      'Major League Soccer',
+      'J1 League',
+      'Unknown Cup',
+    ]) {
+      expect(
+        TvEventsCompetitionFilter.majorLeagueKey(league),
+        isNull,
+        reason: league,
+      );
+      expect(
+        TvEventsCompetitionFilter.isRelevant(fixture(league)),
+        isFalse,
+        reason: league,
+      );
+    }
+
+    expect(
+      () => fixture('English Premier League', home: '', away: 'Liverpool'),
+      throwsA(isA<FormatException>()),
+    );
+  });
 
   test('maps major leagues to distinct Arabic competition sections', () {
     expect(
@@ -187,11 +204,17 @@ void main() {
       'away_team': 'Barcelona',
       'league': 'LaLiga',
       'kickoff_utc': '2026-12-11T19:45:00Z',
-      'status': 'prematch',
       'tv_channels': ['NRT Sport', 'NRT Sport'],
+      'country': 'Spain',
+      'match_url':
+          'https://tvevents.org/Soccer.php/Real-Madrid---Barcelona/42/',
+      'score': {'final': '2:1', 'live': null},
     });
     expect(match.id, '42');
     expect(match.kickoffUtc.isUtc, isTrue);
     expect(match.tvChannels, ['NRT Sport']);
+    expect(match.country, 'Spain');
+    expect(match.matchPageUrl, contains('/Soccer.php/'));
+    expect(match.scoreText, '2:1');
   });
 }
