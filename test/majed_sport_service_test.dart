@@ -68,6 +68,25 @@ void main() {
       expect(matches, isEmpty);
     });
 
+    test('extracts kickoff time when adjacent HTML spans have no whitespace', () {
+      const html = '''
+        <div class="AY_Match live">
+          <a href="/watch-match-adjacent-time-spans/"></a>
+          <span>Team A</span><span>04:25 PM</span><span>0 - 0</span>
+          <span>جارية الآن</span><span>League</span>
+        </div>
+      ''';
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+        // 12:00 UTC = 15:00 Mecca; this kickoff is 17:25 Mecca in winter.
+        nowInMecca: DateTime.utc(2026, 12, 14, 12),
+      );
+      expect(matches, hasLength(1));
+      expect(matches.single.kickoffText, '05:25 PM');
+      expect(matches.single.status, MajedSportMatchStatus.upcoming);
+    });
+
     test('preserves literal percent signs in decoded match slugs', () {
       const html = '''
         <div class="AY_Match live">

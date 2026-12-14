@@ -160,11 +160,12 @@ class MajedSportService {
 
       final classes = card.classes.map((value) => value.toLowerCase()).toSet();
       final text = card.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      // The source may serialize AM/PM before the time in right-to-left markup.
+      // The source often emits adjacent HTML spans without spaces, e.g.
+      // Team A04:25 PM0 - 0. Word boundaries can therefore hide a valid time.
       final sourceTime = RegExp(
-        r'\b\d{1,2}:\d{2}\s*(?:AM|PM)\b|\b(?:AM|PM)\s*\d{1,2}:\d{2}\b',
+        r'\d{1,2}:\d{2}\s*(?:AM|PM)|(?:AM|PM)\s*\d{1,2}:\d{2}',
         caseSensitive: false,
-      ).firstMatch(text)?.group(0);
+      ).firstMatch(text)?.group(0)?.trim();
       final dayOffset = switch (day) {
         MajedSportDay.yesterday => -1,
         MajedSportDay.today => 0,
