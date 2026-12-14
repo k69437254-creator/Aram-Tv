@@ -30,22 +30,13 @@ class MajedSportPlayerScreen extends StatefulWidget {
 class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   final MajedSportAdFilter _adFilter = MajedSportAdFilter.instance;
   InAppWebViewController? _controller;
-  Timer? _autoplayTimer;
   Timer? _stateTimer;
-  Timer? _playbackHintTimer;
-  Timer? _sourceRecoveryTimer;
-  DateTime? _lastSourceRecoveryAt;
-  String? _lastSourceSignature;
 
   bool _webViewReady = false;
   bool _loading = true;
   bool _failed = false;
   bool _playing = false;
-  // Only show a delayed-start warning when the page exposes a recognizable
-  // media player. Cross-origin frames can play video without exposing media state.
   bool _playerStateKnown = false;
-  bool _showPlaybackHint = false;
-  int _autoplayAttempts = 0;
   bool _isLandscape = false;
 
   @override
@@ -85,10 +76,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
   @override
   void dispose() {
-    _autoplayTimer?.cancel();
     _stateTimer?.cancel();
-    _playbackHintTimer?.cancel();
-    _sourceRecoveryTimer?.cancel();
     unawaited(_restoreSystemUi());
     super.dispose();
   }
@@ -124,35 +112,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
   }
 
-  void _startAutoplay() {
-    _autoplayTimer?.cancel();
-    _autoplayAttempts = 0;
-    if (mounted) {
-      setState(() {
-        _playerStateKnown = false;
-        _showPlaybackHint = false;
-      });
-    }
-    _autoplayTimer = Timer.periodic(const Duration(milliseconds: 1100), (
-      timer,
-    ) {
-      if (!mounted || _playing || _autoplayAttempts >= 24) {
-        timer.cancel();
-        return;
-      }
-      _autoplayAttempts++;
-      unawaited(_sendCommand('autoplay'));
-    });
-    _playbackHintTimer?.cancel();
-    _playbackHintTimer = Timer(const Duration(seconds: 18), () {
-      // Avoid a false warning for providers whose cross-origin frame does not
-      // expose media state to the embedding WebView.
-      if (mounted && !_playing && _playerStateKnown) {
-        setState(() => _showPlaybackHint = true);
-      }
-    });
-  }
-
   void _startStatePolling() {
     _stateTimer?.cancel();
     _stateTimer = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -185,87 +144,19 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     return _decodeMap(raw);
   }
 
-  void _observeSourceSignature(String signature) {
-    final previous = _lastSourceSignature;
-    _lastSourceSignature = signature;
-    if (previous == null || previous == signature) return;
-
-    // Coalesce rapid iframe swaps and cap recovery to one run every 3 seconds.
-    // The player page is never force-reloaded; only its script/autoplay path is
-    // re-armed so server selection and signed stream URLs remain intact.
-    if (_sourceRecoveryTimer?.isActive == true) return;
-    var delay = const Duration(milliseconds: 500);
-    final lastRecovery = _lastSourceRecoveryAt;
-    if (lastRecovery != null) {
-      final allowedAt = lastRecovery.add(const Duration(seconds: 3));
-      if (allowedAt.isAfter(DateTime.now())) {
-        delay = allowedAt.difference(DateTime.now());
-      }
-    }
-    _sourceRecoveryTimer = Timer(delay, () {
-      _sourceRecoveryTimer = null;
-      if (!mounted) return;
-      final controller = _controller;
-      if (controller == null) return;
-
-      _lastSourceRecoveryAt = DateTime.now();
-      setState(() {
-        _playing = false;
-        _playerStateKnown = false;
-        _showPlaybackHint = false;
-      });
-      unawaited(_injectPlayerScript(controller));
-      _startAutoplay();
-      unawaited(_sendCommand('autoplay'));
-      Future<void>.delayed(const Duration(milliseconds: 900), () {
-        if (mounted) unawaited(_sendCommand('autoplay'));
-      });
-    });
-  }
-
   Future<void> _refreshPlayerState() async {
     if (!mounted || _controller == null) return;
     final state = await _readPlayerState();
     if (!mounted || state.isEmpty) return;
-    final signature = state['sourceSignature'];
-    if (signature is String && signature.isNotEmpty) {
-      _observeSourceSignature(signature);
-    }
-
     final playing = state['playing'] == true;
     final playerStateKnown = state['playerDetected'] == true;
     final stateChanged =
-        _playing != playing ||
-        _playerStateKnown != playerStateKnown ||
-        (playing && _showPlaybackHint);
+        _playing != playing || _playerStateKnown != playerStateKnown;
     if (stateChanged && mounted) {
       setState(() {
         _playing = playing;
         _playerStateKnown = playerStateKnown;
-        if (playing) _showPlaybackHint = false;
       });
-    }
-    if (playing) {
-      _autoplayTimer?.cancel();
-      _playbackHintTimer?.cancel();
-    }
-  }
-
-  Future<void> _sendCommand(String command, [Object? payload]) async {
-    final controller = _controller;
-    if (controller == null) return;
-    final encodedCommand = jsonEncode(command);
-    final encodedPayload = jsonEncode(payload);
-    try {
-      await controller.evaluateJavascript(
-        source:
-            'window.__aramDispatch && '
-            'window.__aramDispatch($encodedCommand, $encodedPayload);',
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await _refreshPlayerState();
-    } catch (_) {
-      // The provider can replace its iframe during server selection.
     }
   }
 
@@ -347,7 +238,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     javaScriptEnabled: true,
                     javaScriptCanOpenWindowsAutomatically: false,
                     supportMultipleWindows: false,
-                    mediaPlaybackRequiresUserGesture: false,
+                    mediaPlaybackRequiresUserGesture: true,
                     allowsInlineMediaPlayback: true,
                     isElementFullscreenEnabled: true,
                     thirdPartyCookiesEnabled: true,
@@ -364,14 +255,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       _failed = false;
                       _playing = false;
                       _playerStateKnown = false;
-                      _showPlaybackHint = false;
                     });
                   },
                   onLoadStop: (controller, url) {
                     if (!mounted) return;
                     setState(() => _loading = false);
                     unawaited(_injectPlayerScript(controller));
-                    _startAutoplay();
                     _startStatePolling();
                     unawaited(_refreshPlayerState());
                   },
@@ -466,27 +355,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     ],
                   ),
                 ),
-              if (_showPlaybackHint && !_playing && !_loading)
-                Positioned(
-                  left: 18,
-                  right: 18,
-                  bottom: 82,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0xD9101724),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.white24),
-                    ),
-                    child: const Padding(
-                      padding: EdgeInsets.all(10),
-                      child: Text(
-                        'تأخر بدء الفيديو. استخدم اختيار السيرفر لإعادة المحاولة.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white70, fontSize: 12),
-                      ),
-                    ),
-                  ),
-                ),
               if (!widget.isTv)
                 Positioned(
                   right: 16,
@@ -571,25 +439,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         if (!seen.has(clickable)) { seen.add(clickable); result[number].push(clickable); }
       }
       return result;
-    }
-    function activateDefaultServerIfNeeded() {
-      // Some provider pages remain black until the "البث الرئيسي" link activates
-      // its target iframe. Click the recognized primary source only once per frame.
-      if (window.__aramDefaultServerActivated || playerIsPlaying() || hasRecognizablePlayer()) return false;
-      const buttons = collectServerButtons()[1] || [];
-      const button = buttons.find(element => isVisible(element));
-      if (!button) return false;
-      window.__aramDefaultServerActivated = true;
-      try {
-        button.click();
-      } catch (_) {
-        window.__aramDefaultServerActivated = false;
-        return false;
-      }
-      // Give the target frame time to navigate, then retry playback inside it.
-      setTimeout(() => { tryAutoplay(); sendState(); }, 700);
-      setTimeout(() => { tryAutoplay(); }, 1500);
-      return true;
     }
     function hideServerRows(buttons) {
       // Hide the actual provider buttons even when their shared wrapper also
@@ -1100,68 +949,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
 
     function tryAutoplay() {
-      if (activateDefaultServerIfNeeded()) return;
-      const videos = Array.from(document.querySelectorAll('video'));
-      for (const video of videos) {
-        try {
-          video.autoplay = true;
-          video.playsInline = true;
-          video.setAttribute('playsinline', '');
-          if (video.paused && !video.ended && video.readyState >= 1) {
-            const promise = video.play();
-            if (promise && promise.catch) promise.catch(() => {});
-          }
-        } catch (_) {}
-      }
-      try {
-        if (typeof window.jwplayer === 'function') {
-          const player = window.jwplayer();
-          if (player && player.play) player.play();
-        }
-      } catch (_) {}
-      try {
-        if (window.videojs && window.videojs.getPlayers) {
-          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
-            if (player && player.play) player.play();
-          });
-        }
-      } catch (_) {}
-
-      if (!playerIsPlaying()) {
-        const selectors = '.vjs-big-play-button,.plyr__control--overlaid,.jw-display,' +
-          '.play-button,.play-btn,.video-play,.btn-play,' +
-          '.ytp-large-play-button,.ytp-play-button,' +
-          '[data-testid*="play" i],[data-action="play"],' +
-          '[class*="play-button" i],[class*="play_button" i],' +
-          '[class*="playButton" i],[class*="play-icon" i],[class*="playIcon" i],' +
-          '[class*="start-button" i],[class*="startButton" i],' +
-          '[aria-label*="play" i],[title*="play" i],' +
-          '[aria-label*="تشغيل"],[title*="تشغيل"]';
-        const nodes = Array.from(document.querySelectorAll(selectors));
-        // Click only a visible target that looks like a playback control. This
-        // includes providers that render the play icon as a custom class/SVG.
-        const start = nodes.find(element =>
-          isVisible(element) && isPlaybackStartControl(element)) ||
-          Array.from(document.querySelectorAll(
-            'button,a,[role="button"],[onclick],[tabindex],div,span'
-          )).find(element => {
-            const label = labelOf(element);
-            return isVisible(element) &&
-              /اضغط\s*لتشغيل\s*البث|تشغيل\s*البث|watch\s*now|^play$|^تشغيل$/i.test(label) &&
-              label.length < 150;
-          });
-        if (start && Date.now() - (window.__aramPlayClickAt || 0) > 5000) {
-          window.__aramPlayClickAt = Date.now();
-          try { start.click(); } catch (_) {}
-        }
-      }
-
-      const playing = playerIsPlaying();
-      if (playing) {
-        window.__aramPlaybackActive = true;
-        removeProviderControlsAfterPlay();
-      }
-      return playing;
+      // Script-driven play is intentionally disabled; the visible provider play control
+      // must be activated by the user.
+      return false;
     }
     function clickServer(number) {
       const buttons=collectServerButtons()[Number(number)] || [];
@@ -1171,7 +961,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     function localState() {
       const buttons=collectServerButtons();
       const playing=playerIsPlaying();
-      if(playing){window.__aramPlaybackActive=true;removeProviderControlsAfterPlay();}
       return {frameId:frameId,playing:playing,playerDetected:hasRecognizablePlayer(),sourceSignature:sourceSignature(),servers:[1,2].filter(n=>buttons[n].length>0),qualities:collectQualityOptions()};
     }
     function sendState() {
@@ -1181,55 +970,16 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       else{try{window.top.postMessage({channel:CHANNEL,type:'state',state:state},'*');}catch(_){} }
     }
     function scanAndClean() {
-      const buttons = collectServerButtons();
+      // Preserve provider server-selection and playback controls at all times.
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
       removeFloatingPromoFrames();
       removePromotionalOverlays();
-      // Hide match-provider chrome only after the player is genuinely active.
-      // This keeps the provider's start surface available to the autoplay path.
-      if (playerIsPlaying()) {
-        window.__aramPlaybackActive = true;
-        hideServerRows(buttons);
-        removeGenericPlayerControlBars();
-        removeProviderControlsAfterPlay();
-      }
       sendState();
     }
-    function scheduleAutoplayRecovery() {
-      if (window.__aramAutoplayRecoveryTimer) {
-        clearInterval(window.__aramAutoplayRecoveryTimer);
-      }
-      let attempts = 0;
-      window.__aramAutoplayRecoveryTimer = setInterval(() => {
-        if (playerIsPlaying() || attempts >= 22) {
-          clearInterval(window.__aramAutoplayRecoveryTimer);
-          window.__aramAutoplayRecoveryTimer = null;
-          return;
-        }
-        attempts++;
-        tryAutoplay();
-      }, 1100);
-    }
-
-    document.addEventListener('click', function(event) {
-      const target = event.target && event.target.closest
-        ? event.target.closest('button,a,[role="button"],[onclick],[tabindex]')
-        : null;
-      if (!target || !serverNumber(target)) return;
-      scheduleAutoplayRecovery();
-      setTimeout(tryAutoplay, 450);
-      setTimeout(tryAutoplay, 1250);
-    }, true);
-
     function dispatch(command,payload) {
-      if(command==='server'){
-        clickServer(payload&&payload.number);
-        scheduleAutoplayRecovery();
-        setTimeout(tryAutoplay,750);
-      }
+      if(command==='server') clickServer(payload&&payload.number);
       else if(command==='quality')setQuality(payload);
-      else if(command==='play'||command==='autoplay')tryAutoplay();
       else if(command==='pause'){
         document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch(_){}});
         try{if(typeof window.jwplayer==='function'){const p=window.jwplayer();if(p&&p.pause)p.pause();}}catch(_){}
@@ -1278,19 +1028,15 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         });
         if(sourceChanged){
           if(window.__aramSourceChangeTimer)clearTimeout(window.__aramSourceChangeTimer);
-          window.__aramSourceChangeTimer=setTimeout(()=>{tryAutoplay();sendState();},500);
+          window.__aramSourceChangeTimer=setTimeout(()=>{sendState();},500);
         }
         if(window.__aramScanPending)return;
         window.__aramScanPending=true;
         setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);
       }).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','aria-hidden','src','data-src','data-url','data-embed','data-player','data-server','data-video']});
     }catch(_){}
-    // Use a small number of delayed retries instead of clicking the player
-    // every second for 35 seconds. Native code also performs bounded retries.
-    setTimeout(()=>{tryAutoplay();scanAndClean();sendState();},800);
-    setTimeout(()=>{if(!playerIsPlaying())tryAutoplay();sendState();},2400);
-    scheduleAutoplayRecovery();
-    setInterval(sendState,2400);
+    // One delayed DOM cleanup after initial render; never auto-start the stream.
+    setTimeout(()=>{scanAndClean();sendState();},800);
     setInterval(()=>{
       removeKnownAdContainers();
       removeFloatingPromoFrames();
