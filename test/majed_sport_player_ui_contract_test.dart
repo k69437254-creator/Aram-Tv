@@ -33,7 +33,7 @@ void main() {
     expect(end, greaterThan(start));
     final cleanup = player.substring(start, end);
     expect(cleanup, contains('if (!playerIsPlaying()) return;'));
-    expect(player, contains('const start = nodes.find(isVisible)'));
+    expect(player, contains('const start = nodes.find(element =>'));
     expect(player.contains('nodes.find(el=>el&&'), isFalse);
   });
 
