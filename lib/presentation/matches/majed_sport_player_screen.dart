@@ -391,6 +391,23 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         textOf(element).length < 180;
     }
 
+    // A trusted tap anywhere inside the actual player surface is a manual
+    // gesture too. Some providers use custom play buttons without known labels.
+    // This never auto-starts playback: it only grants permission after user input.
+    function isPlayerSurfaceClick(element) {
+      if (!element || !element.matches) return false;
+      if (element.matches('video,audio,canvas')) return true;
+      try {
+        return !!element.closest(
+          'video,audio,canvas,.jwplayer,.jwplayer-container,.video-js,.plyr,' +
+          '.mejs-container,.flowplayer,[class*="player-control" i],' +
+          '[class*="video-control" i],[id*="player" i],[id*="video-player" i]'
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
     // Keep the provider's native start position. Do not force a live-edge seek:
     // some live HLS/DASH sources stall when their playhead is moved by script.
 
@@ -509,6 +526,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       for (let depth = 0; node && depth < 9; depth++, node = node.parentElement) {
         if (!serverTarget && node.matches && node.matches(clickable) && isServerControl(node)) serverTarget = true;
         if (!playTarget && isPlayControl(node)) playTarget = true;
+        if (!playTarget && isPlayerSurfaceClick(node)) playTarget = true;
       }
       if (serverTarget) {
         clearPermissionAndBroadcast();
@@ -791,6 +809,23 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         label.length < 180;
     }
 
+    // A trusted tap anywhere inside the actual player surface is a manual
+    // gesture too. Some providers use custom play buttons without known labels.
+    // This never auto-starts playback: it only grants permission after user input.
+    function isPlayerSurfaceClick(element) {
+      if (!element || !element.matches) return false;
+      if (element.matches('video,audio,canvas')) return true;
+      try {
+        return !!element.closest(
+          'video,audio,canvas,.jwplayer,.jwplayer-container,.video-js,.plyr,' +
+          '.mejs-container,.flowplayer,[class*="player-control" i],' +
+          '[class*="video-control" i],[id*="player" i],[id*="video-player" i]'
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
     function setMediaAudioEnabled() {
       for (const media of document.querySelectorAll('video,audio')) {
         try {
@@ -903,6 +938,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
             serverTarget = node;
           }
           if (!playTarget && isExplicitPlaybackClick(node)) playTarget = node;
+          if (!playTarget && isPlayerSurfaceClick(node)) playTarget = node;
         }
 
         // A server choice is not a playback request. Pause the previous source,

@@ -99,6 +99,18 @@ void main() {
     expect(player, contains('window.__aramUserPlaybackRequested = true;'));
   });
 
+  test('custom provider play surfaces accept a trusted manual tap', () {
+    expect(player, contains('function isPlayerSurfaceClick(element)'));
+    expect(
+      RegExp(r'if \(!playTarget && isPlayerSurfaceClick\(node\)\)')
+          .allMatches(player)
+          .length,
+      2,
+    );
+    expect(player, contains('if (event.isTrusted !== true) return;'));
+    expect(player, contains('serverTarget')); // Server selection remains a separate, higher-priority action.
+  });
+
   test('pinch zoom is disabled in the embedded player WebView', () {
     expect(player, contains('supportZoom: false'));
     expect(player, contains('builtInZoomControls: false'));
