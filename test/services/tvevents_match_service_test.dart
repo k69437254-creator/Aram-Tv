@@ -106,11 +106,11 @@ void main() {
           reason: league,
         );
       }
+      // Invalid match records are rejected by fromJson before the
+      // competition filter receives a typed TvEventsMatch.
       expect(
-        TvEventsCompetitionFilter.isRelevant(
-          fixture('Premier League', home: '', away: 'Liverpool'),
-        ),
-        isFalse,
+        () => fixture('Premier League', home: '', away: 'Liverpool'),
+        throwsA(isA<FormatException>()),
       );
     },
   );
