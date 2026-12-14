@@ -192,6 +192,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     javaScriptCanOpenWindowsAutomatically: false,
                     supportMultipleWindows: false,
                     mediaPlaybackRequiresUserGesture: true,
+                    supportZoom: false,
+                    builtInZoomControls: false,
+                    displayZoomControls: false,
+                    enableViewportScale: false,
                     allowsInlineMediaPlayback: true,
                     isElementFullscreenEnabled: true,
                     thirdPartyCookiesEnabled: true,
@@ -387,8 +391,84 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         textOf(element).length < 180;
     }
 
+    const __aramLiveEdgeSeeked = new WeakSet();
+    const __aramLiveEdgePending = new WeakMap();
+    const __aramLiveEdgeEvents = ['loadedmetadata', 'durationchange', 'progress', 'canplay', 'timeupdate'];
+
+    function cancelPendingLiveEdgeSeek(media) {
+      const callback = __aramLiveEdgePending.get(media);
+      if (!callback) return;
+      __aramLiveEdgeEvents.forEach(name => media.removeEventListener(name, callback));
+      __aramLiveEdgePending.delete(media);
+    }
+
+    function queueLiveEdgeSeek(media) {
+      if (!media || __aramLiveEdgePending.has(media)) return;
+      const callback = () => {
+        if (window.__aramUserPlaybackRequested !== true) {
+          cancelPendingLiveEdgeSeek(media);
+          return;
+        }
+        seekMediaToLiveEdge(media);
+      };
+      __aramLiveEdgePending.set(media, callback);
+      __aramLiveEdgeEvents.forEach(name => media.addEventListener(name, callback));
+    }
+
+    function seekMediaToLiveEdge(media) {
+      if (!media || __aramLiveEdgeSeeked.has(media)) return true;
+      const duration = Number(media.duration);
+      const source = String(media.currentSrc || media.src || location.href || '');
+      const sourceClearlyLive = /(^|[^a-z])live([^a-z]|$)/i.test(source);
+      if (Number.isNaN(duration)) {
+        queueLiveEdgeSeek(media);
+        return false;
+      }
+      const appearsLive = duration === Infinity ||
+        (Number.isFinite(duration) && duration > 21600) || sourceClearlyLive;
+      if (!appearsLive) {
+        cancelPendingLiveEdgeSeek(media);
+        return false;
+      }
+      if (!media.seekable || media.seekable.length === 0) {
+        queueLiveEdgeSeek(media);
+        return false;
+      }
+      try {
+        const lastRange = media.seekable.length - 1;
+        const rangeStart = media.seekable.start(lastRange);
+        const rangeEnd = media.seekable.end(lastRange);
+        if (!Number.isFinite(rangeStart) || !Number.isFinite(rangeEnd) || rangeEnd <= rangeStart) {
+          queueLiveEdgeSeek(media);
+          return false;
+        }
+        // Start a little behind the live edge so the latest segment is decodable.
+        const target = Math.max(rangeStart, rangeEnd - 1.2);
+        if (Math.abs((Number(media.currentTime) || 0) - target) > 2.0) {
+          media.currentTime = target;
+        }
+        __aramLiveEdgeSeeked.add(media);
+        cancelPendingLiveEdgeSeek(media);
+        return true;
+      } catch (_) {
+        queueLiveEdgeSeek(media);
+        return false;
+      }
+    }
+
+    function resetLiveEdgeSeekState(media) {
+      if (!media) return;
+      __aramLiveEdgeSeeked.delete(media);
+      cancelPendingLiveEdgeSeek(media);
+    }
+
+    function seekVisibleLiveMedia() {
+      document.querySelectorAll('video,audio').forEach(media => seekMediaToLiveEdge(media));
+    }
+
     function pauseMedia() {
       document.querySelectorAll('video,audio').forEach(media => {
+        resetLiveEdgeSeekState(media);
         try {
           media.autoplay = false;
           media.removeAttribute('autoplay');
@@ -485,6 +565,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
             try { this.autoplay = false; this.removeAttribute('autoplay'); } catch (_) {}
             return Promise.resolve();
           }
+          seekMediaToLiveEdge(this);
           return nativePlay.apply(this, args);
         };
         Object.defineProperty(prototype, '__aramManualPlaybackGate', {value: true});
@@ -509,6 +590,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }
       if (!playTarget) return;
       window.__aramUserPlaybackRequested = true;
+      seekVisibleLiveMedia();
       enableAudio();
       setTimeout(enableAudio, 180);
       setTimeout(enableAudio, 650);
@@ -914,12 +996,38 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }, true);
     }
 
+    function isPreferredFitFullscreenControl(element) {
+      const label = labelOf(element);
+      const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
+      return /ملء\s*الشاشة\s*بدون\s*تقطيع|fit.{0,30}(?:screen|fullscreen|contain)|(?:screen|fullscreen).{0,30}(?:fit|contain)|aspect.{0,20}fit/i.test(label + ' ' + marker);
+    }
+
+    function preserveVideoAspectRatio() {
+      for (const video of document.querySelectorAll('video')) {
+        try {
+          if (video.style.getPropertyValue('object-fit') !== 'contain' ||
+              video.style.getPropertyPriority('object-fit') !== 'important') {
+            video.style.setProperty('object-fit', 'contain', 'important');
+          }
+        } catch (_) {}
+      }
+    }
+
     function removeShareAndUtilityButtons() {
       const selector = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"],' +
         '[class*="share" i],[id*="share" i],[class*="social" i],[id*="social" i],' +
         '[class*="embed" i],[id*="embed" i],[class*="source" i],[id*="source" i]';
+      let keptPreferredFitFullscreen = false;
       for (const element of document.querySelectorAll(selector)) {
         if (!isVisible(element) || isPlayerContainer(element)) continue;
+        if (isPreferredFitFullscreenControl(element)) {
+          if (!keptPreferredFitFullscreen) {
+            keptPreferredFitFullscreen = true;
+            continue;
+          }
+          hideElement(element);
+          continue;
+        }
         const label = labelOf(element);
         const marker = ((element.id || '') + ' ' + String(element.className || '')).toLowerCase();
         const rect = element.getBoundingClientRect();
@@ -1261,6 +1369,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
     function scanAndClean() {
       enforceManualPlaybackPolicy();
+      preserveVideoAspectRatio();
       // Preserve provider server-selection and playback controls at all times.
       removeShareAndUtilityButtons();
       removeKnownAdContainers();

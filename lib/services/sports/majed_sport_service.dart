@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:html/parser.dart' as html_parser;
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 enum MajedSportDay { yesterday, today, tomorrow }
 
@@ -153,10 +155,13 @@ class MajedSportService {
           : MajedSportMatchStatus.upcoming;
 
       final text = card.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      final time = RegExp(
+      final sourceTime = RegExp(
         r'\b\d{1,2}:\d{2}\s*(?:AM|PM)(?![A-Za-z])',
         caseSensitive: false,
       ).firstMatch(text)?.group(0);
+      final time = sourceTime == null
+          ? null
+          : _kickoffTimeInMecca(sourceTime, day);
       final parts = text.split(',');
       final league = parts.length > 1 ? parts.last.trim() : null;
 
@@ -174,6 +179,71 @@ class MajedSportService {
     }
 
     return List.unmodifiable(result);
+  }
+
+  static bool _timeZoneDatabaseInitialized = false;
+
+  static void _ensureTimeZoneDatabase() {
+    if (_timeZoneDatabaseInitialized) return;
+    tzdata.initializeTimeZones();
+    _timeZoneDatabaseInitialized = true;
+  }
+
+  static String _kickoffTimeInMecca(String sourceTime, MajedSportDay day) {
+    _ensureTimeZoneDatabase();
+    final cairo = tz.getLocation('Africa/Cairo');
+    final nowInCairo = tz.TZDateTime.now(cairo);
+    final dayOffset = switch (day) {
+      MajedSportDay.yesterday => -1,
+      MajedSportDay.today => 0,
+      MajedSportDay.tomorrow => 1,
+    };
+    final eventDay = tz.TZDateTime(
+      cairo,
+      nowInCairo.year,
+      nowInCairo.month,
+      nowInCairo.day + dayOffset,
+    );
+    return convertEgyptTimeToMecca(sourceTime, dateInCairo: eventDay);
+  }
+
+  /// Converts a 12-hour time displayed in Egypt to Mecca using the date's
+  /// real timezone rules, including Egypt's seasonal clock changes.
+  /// Public so the conversion can be covered by deterministic unit tests.
+  static String convertEgyptTimeToMecca(
+    String sourceTime, {
+    required DateTime dateInCairo,
+  }) {
+    _ensureTimeZoneDatabase();
+    final match = RegExp(
+      r'\b(\d{1,2}):(\d{2})\s*(AM|PM)\b',
+      caseSensitive: false,
+    ).firstMatch(sourceTime);
+    if (match == null) return sourceTime;
+
+    final hour12 = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    if (hour12 < 1 || hour12 > 12 || minute < 0 || minute > 59) {
+      return sourceTime;
+    }
+    final period = match.group(3)!.toUpperCase();
+    final hour24 = (hour12 % 12) + (period == 'PM' ? 12 : 0);
+    final cairo = tz.getLocation('Africa/Cairo');
+    final riyadh = tz.getLocation('Asia/Riyadh');
+    final cairoDateTime = tz.TZDateTime(
+      cairo,
+      dateInCairo.year,
+      dateInCairo.month,
+      dateInCairo.day,
+      hour24,
+      minute,
+    );
+    final meccaDateTime = tz.TZDateTime.from(cairoDateTime, riyadh);
+    final displayHour = meccaDateTime.hour % 12 == 0
+        ? 12
+        : meccaDateTime.hour % 12;
+    final displayPeriod = meccaDateTime.hour < 12 ? 'AM' : 'PM';
+    return '${displayHour.toString().padLeft(2, '0')}:${meccaDateTime.minute.toString().padLeft(2, '0')} $displayPeriod';
   }
 
   static Uri parsePlayerUri(String html, {required Uri baseUri}) {

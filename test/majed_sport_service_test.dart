@@ -25,7 +25,7 @@ void main() {
       expect(matches, hasLength(2));
       expect(matches.first.title, 'الاتفاق × الحزم');
       expect(matches.first.status, MajedSportMatchStatus.live);
-      expect(matches.first.kickoffText, '04:25 PM');
+      expect(matches.first.kickoffText, anyOf('04:25 PM', '05:25 PM'));
       expect(matches.first.league, 'الدوري السعودي');
       expect(matches.last.status, MajedSportMatchStatus.finished);
     });
@@ -124,6 +124,30 @@ void main() {
           baseUri: Uri.parse('https://majedsport.lat/match/'),
         ),
         throwsFormatException,
+      );
+    });
+
+    test('converts Egypt kickoff times to Mecca with seasonal timezone rules', () {
+      expect(
+        MajedSportService.convertEgyptTimeToMecca(
+          '04:25 PM',
+          dateInCairo: DateTime(2026, 12, 14),
+        ),
+        '05:25 PM',
+      );
+      expect(
+        MajedSportService.convertEgyptTimeToMecca(
+          '04:25 PM',
+          dateInCairo: DateTime(2026, 6, 14),
+        ),
+        '04:25 PM',
+      );
+      expect(
+        MajedSportService.convertEgyptTimeToMecca(
+          '11:30 PM',
+          dateInCairo: DateTime(2026, 12, 14),
+        ),
+        '12:30 AM',
       );
     });
 

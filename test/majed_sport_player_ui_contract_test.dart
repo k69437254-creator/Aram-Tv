@@ -89,6 +89,29 @@ void main() {
     expect(player, contains('leave that action to the user'));
   });
 
+  test('live streams seek to the latest seekable segment only after manual play', () {
+    expect(player, contains('function seekMediaToLiveEdge(media)'));
+    expect(player, contains('media.seekable.end(lastRange)'));
+    expect(player, contains('window.__aramUserPlaybackRequested !== true'));
+    expect(player, contains('seekMediaToLiveEdge(this);'));
+    expect(player, contains('function resetLiveEdgeSeekState(media)'));
+  });
+
+  test('pinch zoom is disabled in the embedded player WebView', () {
+    expect(player, contains('supportZoom: false'));
+    expect(player, contains('builtInZoomControls: false'));
+    expect(player, contains('displayZoomControls: false'));
+    expect(player, contains('enableViewportScale: false'));
+  });
+
+  test('one provider fit-fullscreen control is retained along with the outer Aram control', () {
+    expect(player, contains('function isPreferredFitFullscreenControl(element)'));
+    expect(player, contains(r'ملء\s*الشاشة\s*بدون\s*تقطيع'));
+    expect(player, contains('let keptPreferredFitFullscreen = false;'));
+    expect(player, contains('preserveVideoAspectRatio();'));
+    expect(player, contains('_toggleLandscape'));
+  });
+
   test('manual playback controls remain available and automatic activation is disabled', () {
     expect(player, contains('function isPlaybackStartControl(element)'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
