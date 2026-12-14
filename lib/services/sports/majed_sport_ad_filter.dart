@@ -34,6 +34,8 @@ class MajedSportAdFilter {
     'www.majedsport.lat',
     'yallashot.cyou',
     'www.yallashot.cyou',
+    'yallashot.surf',
+    'www.yallashot.surf',
   };
 
   static const Set<String> _builtInBlockedDomains = {

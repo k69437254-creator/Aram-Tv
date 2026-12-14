@@ -57,7 +57,7 @@ void main() {
 
     test('keeps official match and player hosts allowed even if a remote list flags them', () {
       final filter = MajedSportAdFilter.forTesting(
-        filterText: '||majedsport.lat^\n||yallashot.cyou^\n',
+        filterText: '||majedsport.lat^\n||yallashot.cyou^\n||yallashot.surf^\n',
       );
       expect(
         filter.shouldBlock(Uri.parse('https://majedsport.lat/matches-today/')),
@@ -68,11 +68,19 @@ void main() {
         isFalse,
       );
       expect(
+        filter.shouldBlock(Uri.parse('https://yallashot.surf/player/match/')),
+        isFalse,
+      );
+      expect(
         filter.shouldBlockEmbeddedDocument(Uri.parse('https://yallashot.cyou/player/match/')),
         isFalse,
       );
       expect(
         filter.shouldBlockPlayerSubresource(Uri.parse('https://yallashot.cyou/assets/player.js')),
+        isFalse,
+      );
+      expect(
+        filter.shouldBlockPlayerSubresource(Uri.parse('https://yallashot.surf/assets/player.js')),
         isFalse,
       );
     });

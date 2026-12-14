@@ -14,11 +14,13 @@ class MajedSportPlayerScreen extends StatefulWidget {
     super.key,
     required this.playerUri,
     required this.matchTitle,
+    required this.referrerUri,
     this.isTv = false,
   });
 
   final Uri playerUri;
   final String matchTitle;
+  final Uri referrerUri;
   final bool isTv;
 
   @override
@@ -31,6 +33,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   Timer? _autoplayTimer;
   Timer? _stateTimer;
   Timer? _playbackHintTimer;
+  Timer? _sourceRecoveryTimer;
+  DateTime? _lastSourceRecoveryAt;
+  String? _lastSourceSignature;
 
   bool _webViewReady = false;
   bool _loading = true;
@@ -83,6 +88,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     _autoplayTimer?.cancel();
     _stateTimer?.cancel();
     _playbackHintTimer?.cancel();
+    _sourceRecoveryTimer?.cancel();
     unawaited(_restoreSystemUi());
     super.dispose();
   }
@@ -179,10 +185,52 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     return _decodeMap(raw);
   }
 
+  void _observeSourceSignature(String signature) {
+    final previous = _lastSourceSignature;
+    _lastSourceSignature = signature;
+    if (previous == null || previous == signature) return;
+
+    // Coalesce rapid iframe swaps and cap recovery to one run every 3 seconds.
+    // The player page is never force-reloaded; only its script/autoplay path is
+    // re-armed so server selection and signed stream URLs remain intact.
+    if (_sourceRecoveryTimer?.isActive == true) return;
+    var delay = const Duration(milliseconds: 500);
+    final lastRecovery = _lastSourceRecoveryAt;
+    if (lastRecovery != null) {
+      final allowedAt = lastRecovery.add(const Duration(seconds: 3));
+      if (allowedAt.isAfter(DateTime.now())) {
+        delay = allowedAt.difference(DateTime.now());
+      }
+    }
+    _sourceRecoveryTimer = Timer(delay, () {
+      _sourceRecoveryTimer = null;
+      if (!mounted) return;
+      final controller = _controller;
+      if (controller == null) return;
+
+      _lastSourceRecoveryAt = DateTime.now();
+      setState(() {
+        _playing = false;
+        _playerStateKnown = false;
+        _showPlaybackHint = false;
+      });
+      unawaited(_injectPlayerScript(controller));
+      _startAutoplay();
+      unawaited(_sendCommand('autoplay'));
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) unawaited(_sendCommand('autoplay'));
+      });
+    });
+  }
+
   Future<void> _refreshPlayerState() async {
     if (!mounted || _controller == null) return;
     final state = await _readPlayerState();
     if (!mounted || state.isEmpty) return;
+    final signature = state['sourceSignature'];
+    if (signature is String && signature.isNotEmpty) {
+      _observeSourceSignature(signature);
+    }
 
     final playing = state['playing'] == true;
     final playerStateKnown = state['playerDetected'] == true;
@@ -282,6 +330,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   key: const ValueKey<String>('majed-player-webview'),
                   initialUrlRequest: URLRequest(
                     url: WebUri(widget.playerUri.toString()),
+                    // Some providers reject direct player navigation unless the
+                    // original match page is retained as the HTTP Referer.
+                    headers: <String, String>{
+                      'Referer': widget.referrerUri.toString(),
+                    },
                   ),
                   initialUserScripts: UnmodifiableListView<UserScript>([
                     UserScript(
@@ -655,10 +708,16 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         '.plyr__control--overlaid', '.plyr__control[data-plyr="play"]',
         '[data-plyr="play"]', '.jw-display', '.jw-display-icon-container',
         '.jw-icon-display', '.mejs-overlay-button', '.mejs-playpause-button',
-        '.fp-play', '[aria-label*="play" i]', '[title*="play" i]',
+        '.fp-play', '.ytp-large-play-button', '.ytp-play-button',
+        '[data-testid*="play" i]', '[data-action="play"]',
+        '[aria-label*="play" i]', '[title*="play" i]',
         '[aria-label*="تشغيل"]', '[title*="تشغيل"]',
         '[class*="play-button" i]', '[class*="play_button" i]',
-        '[id*="play-button" i]', '[id*="play_button" i]'
+        '[class*="playButton" i]', '[class*="play-icon" i]',
+        '[class*="playIcon" i]', '[class*="start-button" i]',
+        '[class*="startButton" i]',
+        '[id*="play-button" i]', '[id*="play_button" i]',
+        '[id*="playButton" i]'
       ].join(',');
       if (element.matches(startSelectors)) return true;
       if (/(?:\bplay\b|\bstart\b|\bwatch\b|تشغيل|ابدأ|مشاهدة)/i.test(label)) return true;
@@ -983,6 +1042,41 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       } catch (_) {}
       return false;
     }
+
+    // A stable fingerprint of the active page and player-bearing frames/media.
+    // It intentionally excludes obvious promotional frames so ad rotations
+    // do not continually restart playback.
+    function sourceSignature() {
+      const values = ['page:' + String(location.href || '').split('#')[0]];
+      const promo = /telegram|casino|betting|advert|popunder|popup|sponsor|promo|doubleclick|googlesyndication|popads|popcash|مراهنات|توقعات/i;
+      function add(kind, raw) {
+        if (!raw) return;
+        try {
+          const url = new URL(raw, document.baseURI);
+          if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
+          values.push(kind + ':' + url.href);
+        } catch (_) {}
+      }
+      for (const frame of document.querySelectorAll('iframe[src],iframe[data-src]')) {
+        const raw = frame.getAttribute('src') || frame.getAttribute('data-src') || '';
+        const rect = frame.getBoundingClientRect();
+        const marker = [raw, frame.id, String(frame.className || ''),
+          frame.getAttribute('title'), frame.getAttribute('name')].filter(Boolean).join(' ');
+        const playerLike = /player|video|stream|live|match|embed|broadcast|yallashot|jwplayer|hls|m3u8|mpd|dash/i.test(marker) ||
+          (rect.width >= Math.max(140, window.innerWidth * 0.40) &&
+           rect.height >= Math.max(90, window.innerHeight * 0.18));
+        if (!raw || raw === 'about:blank' || !playerLike || promo.test(marker)) continue;
+        add('frame', raw);
+      }
+      for (const media of document.querySelectorAll('video,audio')) {
+        add('media', media.currentSrc || media.src || '');
+      }
+      for (const source of document.querySelectorAll('video source[src],audio source[src]')) {
+        add('source', source.getAttribute('src') || '');
+      }
+      return Array.from(new Set(values)).sort().join('||').slice(0, 7000);
+    }
+
     function tryAutoplay() {
       const videos = Array.from(document.querySelectorAll('video'));
       for (const video of videos) {
@@ -1013,12 +1107,18 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       if (!playerIsPlaying()) {
         const selectors = '.vjs-big-play-button,.plyr__control--overlaid,.jw-display,' +
           '.play-button,.play-btn,.video-play,.btn-play,' +
+          '.ytp-large-play-button,.ytp-play-button,' +
+          '[data-testid*="play" i],[data-action="play"],' +
+          '[class*="play-button" i],[class*="play_button" i],' +
+          '[class*="playButton" i],[class*="play-icon" i],[class*="playIcon" i],' +
+          '[class*="start-button" i],[class*="startButton" i],' +
           '[aria-label*="play" i],[title*="play" i],' +
           '[aria-label*="تشغيل"],[title*="تشغيل"]';
         const nodes = Array.from(document.querySelectorAll(selectors));
-        // Only click a visible play target. A hidden play button is never
-        // selected ahead of the provider's visible "press to play" surface.
-        const start = nodes.find(isVisible) ||
+        // Click only a visible target that looks like a playback control. This
+        // includes providers that render the play icon as a custom class/SVG.
+        const start = nodes.find(element =>
+          isVisible(element) && isPlaybackStartControl(element)) ||
           Array.from(document.querySelectorAll(
             'button,a,[role="button"],[onclick],[tabindex],div,span'
           )).find(element => {
@@ -1049,10 +1149,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       const buttons=collectServerButtons();
       const playing=playerIsPlaying();
       if(playing){window.__aramPlaybackActive=true;removeProviderControlsAfterPlay();}
-      return {frameId:frameId,playing:playing,playerDetected:hasRecognizablePlayer(),servers:[1,2].filter(n=>buttons[n].length>0),qualities:collectQualityOptions()};
+      return {frameId:frameId,playing:playing,playerDetected:hasRecognizablePlayer(),sourceSignature:sourceSignature(),servers:[1,2].filter(n=>buttons[n].length>0),qualities:collectQualityOptions()};
     }
     function sendState() {
       const state=localState();
+      state.sentAt=Date.now();
       if(window.top===window){window.__aramFrameStates=window.__aramFrameStates||{};window.__aramFrameStates[frameId]=state;}
       else{try{window.top.postMessage({channel:CHANNEL,type:'state',state:state},'*');}catch(_){} }
     }
@@ -1128,10 +1229,39 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       window.__aramFrameStates=window.__aramFrameStates||{};
       window.__aramDispatch=(command,payload)=>window.postMessage({channel:CHANNEL,type:'command',command:command,payload:payload||null},'*');
       window.__aramRefreshState=()=>{scanAndClean();document.querySelectorAll('iframe').forEach(f=>{try{f.contentWindow.postMessage({channel:CHANNEL,type:'refresh-state'},'*');}catch(_){}});};
-      window.__aramGetState=()=>{const states=Object.values(window.__aramFrameStates||{});const qualities=[];const servers=new Set();let playing=false;let playerDetected=false;for(const s of states){playing=playing||s.playing===true;playerDetected=playerDetected||s.playerDetected===true;(s.servers||[]).forEach(n=>servers.add(n));(s.qualities||[]).forEach(q=>qualities.push(Object.assign({},q,{frameId:s.frameId})));}return {playing:playing,playerDetected:playerDetected,servers:Array.from(servers),qualities:qualities};};
+      window.__aramGetState=()=>{
+        const now=Date.now();
+        const states=Object.values(window.__aramFrameStates||{}).filter(s=>s&&Number(s.sentAt||0)>0&&now-Number(s.sentAt)<=10000);
+        const qualities=[];const servers=new Set();let playing=false;let playerDetected=false;
+        for(const s of states){
+          playing=playing||s.playing===true;
+          playerDetected=playerDetected||s.playerDetected===true;
+          (s.servers||[]).forEach(n=>servers.add(n));
+          (s.qualities||[]).forEach(q=>qualities.push(Object.assign({},q,{frameId:s.frameId})));
+        }
+        const signature=states.map(s=>String(s.frameId||'')+':'+String(s.sourceSignature||'')).sort().join('||').slice(0,12000);
+        return {playing:playing,playerDetected:playerDetected,sourceSignature:signature,servers:Array.from(servers),qualities:qualities};
+      };
     }
     scanAndClean();
-    try{new MutationObserver(()=>{if(window.__aramScanPending)return;window.__aramScanPending=true;setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);}).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','aria-hidden']});}catch(_){}
+    try{
+      new MutationObserver((records)=>{
+        const sourceChanged=records.some(record=>{
+          const name=String(record.attributeName||'').toLowerCase();
+          return record.type==='attributes' &&
+            /^(?:src|data-src|data-url|data-embed|data-player|data-server|data-video)$/.test(name) &&
+            record.target && record.target.matches &&
+            record.target.matches('iframe,video,audio,source');
+        });
+        if(sourceChanged){
+          if(window.__aramSourceChangeTimer)clearTimeout(window.__aramSourceChangeTimer);
+          window.__aramSourceChangeTimer=setTimeout(()=>{tryAutoplay();sendState();},500);
+        }
+        if(window.__aramScanPending)return;
+        window.__aramScanPending=true;
+        setTimeout(()=>{window.__aramScanPending=false;scanAndClean();},260);
+      }).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','aria-hidden','src','data-src','data-url','data-embed','data-player','data-server','data-video']});
+    }catch(_){}
     // Use a small number of delayed retries instead of clicking the player
     // every second for 35 seconds. Native code also performs bounded retries.
     setTimeout(()=>{tryAutoplay();scanAndClean();sendState();},800);

@@ -101,6 +101,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
           builder: (_) => MajedSportPlayerScreen(
             playerUri: playerUri,
             matchTitle: match.title,
+            referrerUri: match.pageUri,
             isTv: widget.isTv,
           ),
         ),

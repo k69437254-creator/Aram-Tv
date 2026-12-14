@@ -6,7 +6,27 @@ void main() {
   final player = File('lib/presentation/matches/majed_sport_player_screen.dart')
       .readAsStringSync();
 
-  test('provider play controls stay available until playback is active', () {
+  test('initial embedded player request preserves the original match referrer', () {
+    expect(player, contains('required this.referrerUri'));
+    expect(player, contains("'Referer': widget.referrerUri.toString()"));
+  });
+
+  test('source/player changes trigger bounded recovery and fresh state detection', () {
+    expect(player, contains('function sourceSignature()'));
+    expect(player, contains('sourceSignature:sourceSignature()'));
+    expect(player, contains('_observeSourceSignature(signature)'));
+    expect(player, contains('data-src'));
+    expect(player, contains('data-player'));
+    expect(player, contains('const states=Object.values(window.__aramFrameStates||{}).filter'));
+  });
+
+  test('custom player overlays include common play-button selectors', () {
+    expect(player, contains('.ytp-large-play-button'));
+    expect(player, contains('[class*="playButton" i]'));
+    expect(player, contains('isVisible(element) && isPlaybackStartControl(element)'));
+  });
+
+  test('provider play controls stay available until playback is active', {
     final start = player.indexOf('function removeProviderControlsAfterPlay()');
     final end = player.indexOf('function collectQualityOptions()', start);
     expect(start, greaterThanOrEqualTo(0));
