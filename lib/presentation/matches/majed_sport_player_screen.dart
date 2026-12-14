@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:collection';
 import 'dart:typed_data';
 
@@ -35,6 +36,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   bool _isLandscape = false;
   String? _currentMainFrameUrl;
   bool _allowManualMainFrameReload = false;
+  String? _broadcastLogoDataUri;
+  String? _broadcastBannerDataUri;
 
   @override
   void initState() {
@@ -45,6 +48,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   }
 
   Future<void> _preparePlayerSurface() async {
+    await _loadBroadcastBrandAssets();
     try {
       if (!widget.isTv) {
         await SystemChrome.setPreferredOrientations(const [
@@ -61,6 +65,43 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
     if (mounted) setState(() => _webViewReady = true);
   }
+
+  Future<void> _loadBroadcastBrandAssets() async {
+    try {
+      final logo = await rootBundle.load(
+        'assets/images/aram_broadcast_logo.webp',
+      );
+      final banner = await rootBundle.load(
+        'assets/images/aram_broadcast_banner.webp',
+      );
+      final logoBytes = logo.buffer.asUint8List(
+        logo.offsetInBytes,
+        logo.lengthInBytes,
+      );
+      final bannerBytes = banner.buffer.asUint8List(
+        banner.offsetInBytes,
+        banner.lengthInBytes,
+      );
+      _broadcastLogoDataUri =
+          'data:image/webp;base64,' + base64Encode(logoBytes);
+      _broadcastBannerDataUri =
+          'data:image/webp;base64,' + base64Encode(bannerBytes);
+    } catch (_) {
+      // Optional branding must never prevent the live stream from opening.
+      _broadcastLogoDataUri = null;
+      _broadcastBannerDataUri = null;
+    }
+  }
+
+  String get _playerDomScriptWithAssets => _playerDomScript
+      .replaceAll(
+        '__ARAM_BROADCAST_LOGO_SRC__',
+        _broadcastLogoDataUri ?? '',
+      )
+      .replaceAll(
+        '__ARAM_BROADCAST_BANNER_SRC__',
+        _broadcastBannerDataUri ?? '',
+      );
 
   Future<void> _restoreSystemUi() async {
     try {
@@ -102,7 +143,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
   Future<void> _injectPlayerScript(InAppWebViewController controller) async {
     try {
-      await controller.evaluateJavascript(source: _playerDomScript);
+      await controller.evaluateJavascript(source: _playerDomScriptWithAssets);
     } catch (_) {
       // A frame may be navigating while the helper is installed.
     }
@@ -177,7 +218,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                   initialUserScripts: UnmodifiableListView<UserScript>([
                     UserScript(
-                      source: _playerDomScript,
+                      source: _playerDomScriptWithAssets,
                       injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       forMainFrameOnly: false,
                     ),
@@ -345,6 +386,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     window.__aramMajedUiInstalled = true;
 
     const CHANNEL = 'aram-majed-player-v3';
+    const ARAM_BROADCAST_LOGO_SRC = '__ARAM_BROADCAST_LOGO_SRC__';
+    const ARAM_BROADCAST_BANNER_SRC = '__ARAM_BROADCAST_BANNER_SRC__';
     const frameId = Math.random().toString(36).slice(2);
     const promoText = /توقعات|كرة\s*القدم|المراهنات|مراهنات|رهانات|615\s*ألف|مشترك|ربح\s*يومي|انضم\s*الآن|قناة\s*المراهنات|تلجرام|تيليجرام|telegram|sports?\s*betting|bet\s*now|casino|bookmaker|sponsored|advertisement|promo|مراهنات|توقعات/i;
     const antiAdblockText = /(?:يرجى|نرجو|الرجاء)?\s*(?:تعطيل|إيقاف|اغلاق|إغلاق)\s*(?:مانع|حاجب)\s*(?:الإعلانات|الاعلانات|الإعلان|الاعلان)|(?:disable|turn\s*off|deactivate)\s+(?:your\s+)?ad[\s-]?block(?:er)?|ad[\s-]?block(?:er)?\s+(?:detected|required|enabled)/i;
@@ -1203,6 +1246,170 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       return recognizablePlayer && !!element.querySelector('video,iframe,canvas');
     }
 
+    // Aram broadcast identity is a non-interactive layer in the top-level
+    // match WebView, aligned to the actual player rectangle. It does not alter
+    // the media element, source, audio, playback gestures or provider controls.
+    const __aramBroadcastLayerId = '__aramBroadcastIdentityLayer';
+    let __aramBroadcastLayer = null;
+    let __aramObservedSurface = null;
+    let __aramSurfaceResizeObserver = null;
+    let __aramBrandRefreshPending = false;
+
+    function findAramBroadcastSurface() {
+      if (window.top !== window) return null;
+      const candidates = Array.from(
+        document.querySelectorAll('video,iframe,canvas')
+      ).filter(element => {
+        if (!isVisible(element) || !isLandscapePlayerSurface(element)) return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width >= 150 && rect.height >= 84;
+      });
+      // Prefer a directly measurable media surface over its larger iframe host.
+      // Cross-origin players fall back to the iframe rectangle in the parent page.
+      const directMedia = candidates.filter(element =>
+        element.matches('video,canvas')
+      );
+      const surfaces = directMedia.length
+        ? directMedia
+        : candidates.filter(element => element.matches('iframe'));
+      surfaces.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        return (rb.width * rb.height) - (ra.width * ra.height);
+      });
+      return surfaces[0] || null;
+    }
+
+    function ensureAramBroadcastLayer() {
+      if (window.top !== window || !ARAM_BROADCAST_LOGO_SRC ||
+          !ARAM_BROADCAST_BANNER_SRC || !document.body) return null;
+      if (__aramBroadcastLayer && __aramBroadcastLayer.isConnected) {
+        return __aramBroadcastLayer;
+      }
+      const existing = document.getElementById(__aramBroadcastLayerId);
+      if (existing) {
+        __aramBroadcastLayer = existing;
+        return existing;
+      }
+
+      const layer = document.createElement('div');
+      layer.id = __aramBroadcastLayerId;
+      layer.setAttribute('aria-hidden', 'true');
+      layer.setAttribute('data-aram-owned-overlay', 'broadcast-identity');
+      layer.style.cssText =
+        'position:fixed!important;left:0;top:0;width:0;height:0;' +
+        'display:none;overflow:hidden;pointer-events:none!important;' +
+        'z-index:2147483647!important;margin:0!important;padding:0!important;' +
+        'border:0!important;background:transparent!important;' +
+        'box-sizing:border-box!important;isolation:isolate!important;';
+
+      const logo = document.createElement('img');
+      logo.alt = '';
+      logo.draggable = false;
+      logo.decoding = 'async';
+      logo.src = ARAM_BROADCAST_LOGO_SRC;
+      logo.setAttribute('data-aram-brand', 'logo');
+      logo.style.cssText =
+        'position:absolute!important;top:2.2%!important;right:2.2%!important;' +
+        'width:16%!important;max-width:190px!important;min-width:56px!important;' +
+        'height:auto!important;max-height:15%!important;object-fit:contain!important;' +
+        'object-position:right top!important;background:transparent!important;' +
+        'border:0!important;margin:0!important;padding:0!important;' +
+        'pointer-events:none!important;filter:drop-shadow(0 2px 5px rgba(0,0,0,.48))!important;';
+
+      const banner = document.createElement('img');
+      banner.alt = '';
+      banner.draggable = false;
+      banner.decoding = 'async';
+      banner.src = ARAM_BROADCAST_BANNER_SRC;
+      banner.setAttribute('data-aram-brand', 'banner');
+      banner.style.cssText =
+        'position:absolute!important;left:3%!important;bottom:1.1%!important;' +
+        'width:94%!important;height:auto!important;max-height:16%!important;' +
+        'object-fit:contain!important;object-position:center bottom!important;' +
+        'background:transparent!important;border:0!important;margin:0!important;' +
+        'padding:0!important;pointer-events:none!important;' +
+        'filter:drop-shadow(0 2px 4px rgba(0,0,0,.42))!important;';
+
+      layer.appendChild(logo);
+      layer.appendChild(banner);
+      document.body.appendChild(layer);
+      __aramBroadcastLayer = layer;
+      return layer;
+    }
+
+    function observeAramBroadcastSurface(surface) {
+      if (__aramObservedSurface === surface) return;
+      if (__aramSurfaceResizeObserver) {
+        try { __aramSurfaceResizeObserver.disconnect(); } catch (_) {}
+        __aramSurfaceResizeObserver = null;
+      }
+      __aramObservedSurface = surface;
+      if (!surface || typeof ResizeObserver !== 'function') return;
+      __aramSurfaceResizeObserver = new ResizeObserver(() => {
+        scheduleAramBroadcastUpdate();
+      });
+      try { __aramSurfaceResizeObserver.observe(surface); } catch (_) {}
+    }
+
+    function updateAramBroadcastIdentity() {
+      if (window.top !== window) return;
+      const layer = ensureAramBroadcastLayer();
+      if (!layer) return;
+      const surface = findAramBroadcastSurface();
+      observeAramBroadcastSurface(surface);
+      if (!surface) {
+        layer.style.display = 'none';
+        return;
+      }
+
+      const rect = surface.getBoundingClientRect();
+      let left = rect.left;
+      let top = rect.top;
+      let right = rect.right;
+      let bottom = rect.bottom;
+
+      // Intersect clipping ancestors so branding cannot spill outside the video.
+      for (let node = surface.parentElement;
+           node && node !== document.body && node !== document.documentElement;
+           node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (!/(hidden|clip|auto|scroll)/.test(
+          style.overflowX + ' ' + style.overflowY
+        )) continue;
+        const clip = node.getBoundingClientRect();
+        left = Math.max(left, clip.left);
+        top = Math.max(top, clip.top);
+        right = Math.min(right, clip.right);
+        bottom = Math.min(bottom, clip.bottom);
+      }
+
+      left = Math.max(0, left);
+      top = Math.max(0, top);
+      right = Math.min(window.innerWidth, right);
+      bottom = Math.min(window.innerHeight, bottom);
+      const width = right - left;
+      const height = bottom - top;
+      if (width < 140 || height < 80) {
+        layer.style.display = 'none';
+        return;
+      }
+      layer.style.left = left + 'px';
+      layer.style.top = top + 'px';
+      layer.style.width = width + 'px';
+      layer.style.height = height + 'px';
+      layer.style.display = 'block';
+    }
+
+    function scheduleAramBroadcastUpdate() {
+      if (window.top !== window || __aramBrandRefreshPending) return;
+      __aramBrandRefreshPending = true;
+      window.requestAnimationFrame(() => {
+        __aramBrandRefreshPending = false;
+        updateAramBroadcastIdentity();
+      });
+    }
+
     function ensureLandscapePlayerStyles() {
       if (document.getElementById('__aramLandscapePlayerStyles')) return;
       const style = document.createElement('style');
@@ -1296,6 +1503,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       removeFloatingPromoFrames();
       removePromotionalOverlays();
       removeBettingTelegramOverlays();
+      updateAramBroadcastIdentity();
       sendState();
     }
     function dispatch(command,payload) {
@@ -1347,9 +1555,17 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       window.__aramLandscapePresentationListenersInstalled = true;
       window.addEventListener('resize', () => {
         if (window.__aramLandscapeResizeTimer) clearTimeout(window.__aramLandscapeResizeTimer);
-        window.__aramLandscapeResizeTimer = setTimeout(updateLandscapePresentation, 90);
+        window.__aramLandscapeResizeTimer = setTimeout(() => {
+          updateLandscapePresentation();
+          scheduleAramBroadcastUpdate();
+        }, 90);
       });
-      window.addEventListener('orientationchange', () => setTimeout(updateLandscapePresentation, 120));
+      window.addEventListener('orientationchange', () => setTimeout(() => {
+        updateLandscapePresentation();
+        scheduleAramBroadcastUpdate();
+      }, 120));
+      window.addEventListener('scroll', scheduleAramBroadcastUpdate, true);
+      document.addEventListener('fullscreenchange', scheduleAramBroadcastUpdate, true);
     }
     // Only re-run the full DOM cleanup for style/href changes that are plausibly
     // part of the targeted betting/Telegram card. Player-control style updates

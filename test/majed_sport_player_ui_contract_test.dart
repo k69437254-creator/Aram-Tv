@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final player = File('lib/presentation/matches/majed_sport_player_screen.dart')
       .readAsStringSync();
+  final pubspec = File('pubspec.yaml').readAsStringSync();
 
   test('initial embedded player request preserves the original match referrer', () {
     expect(player, contains('required this.referrerUri'));
@@ -263,5 +264,47 @@ void main() {
       player,
       isNot(contains('(!isPlayerContainer(node) || explicitOverlay || floating)')),
     );
+  });
+
+  test('Aram broadcast images are bundled and loaded before the match WebView', () {
+    expect(pubspec, contains('assets/images/aram_broadcast_logo.webp'));
+    expect(pubspec, contains('assets/images/aram_broadcast_banner.webp'));
+    expect(File('assets/images/aram_broadcast_logo.webp').existsSync(), isTrue);
+    expect(File('assets/images/aram_broadcast_banner.webp').existsSync(), isTrue);
+    expect(player, contains('await _loadBroadcastBrandAssets();'));
+    expect(player, contains('_playerDomScriptWithAssets'));
+    expect(player, contains('base64Encode(logoBytes)'));
+    expect(player, contains('base64Encode(bannerBytes)'));
+  });
+
+  test('broadcast identity is a non-interactive layer limited to the actual top-level player surface', () {
+    final start = player.indexOf('function findAramBroadcastSurface()');
+    final end = player.indexOf('function ensureLandscapePlayerStyles()', start);
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+    final branding = player.substring(start, end);
+    expect(branding, contains('window.top !== window'));
+    expect(branding, contains("document.querySelectorAll('video,iframe,canvas')"));
+    expect(branding, contains('const directMedia = candidates.filter(element =>'));
+    expect(branding, contains("candidates.filter(element => element.matches('iframe'))"));
+    expect(branding, contains('getBoundingClientRect()'));
+    expect(branding, contains('pointer-events:none!important'));
+    expect(branding, contains('right:2.2%!important'));
+    expect(branding, contains('bottom:1.1%!important'));
+    expect(branding, contains('width:94%!important'));
+    expect(branding, contains('new ResizeObserver('));
+  });
+
+  test('broadcast identity tracks size, rotation, scrolling and fullscreen without touching playback', () {
+    expect(player, contains('function updateAramBroadcastIdentity()'));
+    expect(player, contains('function scheduleAramBroadcastUpdate()'));
+    expect(player, contains('updateAramBroadcastIdentity();'));
+    expect(player, contains('scheduleAramBroadcastUpdate();'));
+    expect(player, contains("window.addEventListener('scroll', scheduleAramBroadcastUpdate, true)"));
+    expect(player, contains("document.addEventListener('fullscreenchange', scheduleAramBroadcastUpdate, true)"));
+    expect(player, contains("window.addEventListener('orientationchange'"));
+    expect(player, contains("window.addEventListener('resize'"));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, isNot(contains('media.play()')));
   });
 }
