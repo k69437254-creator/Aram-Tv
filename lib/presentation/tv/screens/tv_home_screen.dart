@@ -14,7 +14,9 @@ class TvHomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final allChannels = ref.watch(allChannelsProvider);
-    final channels = allChannels;
+    final channels = allChannels
+        .where((c) => c.transponderId != 'tp_bein_sports')
+        .toList();
     final byCategory = <ChannelCategory, List<Channel>>{};
     for (final c in channels) {
       byCategory.putIfAbsent(c.category, () => []).add(c);

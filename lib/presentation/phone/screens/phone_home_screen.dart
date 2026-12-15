@@ -88,7 +88,8 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
   Widget build(BuildContext context) {
     final storedChannels = ref.watch(allChannelsProvider);
     final allChannels = storedChannels
-        .where((channel) => channel.transponderId != 'tp_aram_servers')
+        .where((channel) => channel.transponderId != 'tp_aram_servers' &&
+            channel.transponderId != 'tp_bein_sports')
         .toList();
     final availableChannels = allChannels;
     final internetCount = allChannels

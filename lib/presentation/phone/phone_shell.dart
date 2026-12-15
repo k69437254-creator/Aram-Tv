@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
 import '../announcements/announcements_screen.dart';
 import 'screens/phone_home_screen.dart';
+import '../bein_sports_screen.dart';
 import '../matches/match_guide_screen.dart';
 import '../matches/majed_sport_screen.dart';
 import 'screens/phone_settings_screen.dart';
@@ -22,6 +23,7 @@ class _PhoneShellState extends State<PhoneShell> {
   static const _items = [
     (icon: Icons.live_tv_rounded, labelKey: 'majed_sport'),
     (icon: Icons.tv_rounded, labelKey: 'open_channels'),
+    (icon: Icons.sports_soccer_rounded, labelKey: 'beIN SPORTS'),
     (icon: Icons.sports_soccer_rounded, labelKey: 'match_schedule'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
@@ -38,7 +40,8 @@ class _PhoneShellState extends State<PhoneShell> {
     final screens = <Widget>[
       const MajedSportScreen(),
       const PhoneHomeScreen(),
-      MatchGuideScreen(isActive: _index == 2),
+      const BeinSportsScreen(isTv: false),
+      MatchGuideScreen(isActive: _index == 3),
       const PhoneSettingsScreen(),
       const AnnouncementsScreen(),
     ];

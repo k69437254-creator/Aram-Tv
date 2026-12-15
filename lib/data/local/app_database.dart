@@ -3,6 +3,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/models.dart';
 import 'hive_adapters.dart';
 import 'seed_data.dart';
+import 'bein_sports_channels.dart';
 
 class HiveBoxes {
   HiveBoxes._();
@@ -73,6 +74,26 @@ class AppDatabase {
       }
     }
     await transponderBox.delete('tp_aram_servers');
+
+    // Install the dedicated 29-entry beIN catalogue on new and existing installs.
+    if (!satelliteBox.containsKey(BeinSportsChannels.satelliteId)) {
+      await satelliteBox.put(BeinSportsChannels.satelliteId, Satellite(
+        id: BeinSportsChannels.satelliteId, name: 'beIN SPORTS',
+        orbitalPosition: 0, isEnabled: true));
+    }
+    if (!transponderBox.containsKey(BeinSportsChannels.transponderId)) {
+      await transponderBox.put(BeinSportsChannels.transponderId, Transponder(
+        id: BeinSportsChannels.transponderId,
+        satelliteId: BeinSportsChannels.satelliteId,
+        frequencyMhz: 0, polarization: Polarization.horizontal,
+        symbolRateKs: 0, fec: 'Auto',
+        standard: BroadcastStandard.dvbS2, label: 'beIN SPORTS'));
+    }
+    for (final channel in BeinSportsChannels.build()) {
+      if (!channelBox.containsKey(channel.id)) {
+        await channelBox.put(channel.id, channel);
+      }
+    }
 
     // Restore missing built-in sports channels on every startup.
     // Preserve existing user settings and custom channels.

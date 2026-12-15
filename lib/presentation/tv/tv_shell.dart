@@ -6,6 +6,7 @@ import '../matches/match_guide_screen.dart';
 import '../matches/majed_sport_screen.dart';
 import 'screens/tv_epg_screen.dart';
 import 'screens/tv_home_screen.dart';
+import '../bein_sports_screen.dart';
 import 'screens/tv_pairing_screen.dart';
 import 'screens/tv_settings_screen.dart';
 
@@ -23,6 +24,7 @@ class _TvShellState extends State<TvShell> {
   static const _items = [
     (icon: Icons.live_tv_rounded, label: 'قنوات آرام'),
     (icon: Icons.tv_rounded, label: 'القنوات المفتوحة'),
+    (icon: Icons.sports_soccer_rounded, label: 'beIN SPORTS'),
     (icon: Icons.sports_soccer_rounded, label: 'جدول المباريات'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
@@ -35,7 +37,8 @@ class _TvShellState extends State<TvShell> {
     final screens = <Widget>[
       const MajedSportScreen(isTv: true),
       const TvHomeScreen(),
-      MatchGuideScreen(isTv: true, isActive: _index == 2),
+      const BeinSportsScreen(isTv: true),
+      MatchGuideScreen(isTv: true, isActive: _index == 3),
       const TvEpgScreen(),
       const TvPairingScreen(),
       const AnnouncementsScreen(),
