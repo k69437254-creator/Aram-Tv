@@ -153,7 +153,7 @@ class _BeinPlaylistChannelsScreen extends ConsumerWidget {
           ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.backgroundDeep,
       appBar: AppBar(
         backgroundColor: AppColors.backgroundPanel,
         title: Text(
