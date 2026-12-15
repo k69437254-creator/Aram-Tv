@@ -6,6 +6,10 @@ void main() {
   final player = File('lib/presentation/matches/majed_sport_player_screen.dart')
       .readAsStringSync();
   final pubspec = File('pubspec.yaml').readAsStringSync();
+  final matchScreen = File('lib/presentation/matches/majed_sport_screen.dart')
+      .readAsStringSync();
+  final sirService = File('lib/services/sports/sir_tv_service.dart')
+      .readAsStringSync();
 
   test('initial embedded player request preserves the original match referrer', () {
     expect(player, contains('required this.referrerUri'));
@@ -309,14 +313,13 @@ void main() {
   });
 
 
-  test('Sir TV browsing stays usable and opens user-selected pages in the shared WebView', () {
-    expect(player, contains('bool isSirTvSource'));
-    expect(player, contains("'__ARAM_SIR_TV_SOURCE__'"));
-    expect(player, contains('const ARAM_SIR_TV_SOURCE = __ARAM_SIR_TV_SOURCE__;'));
-    expect(player, contains('function isSirTvBrowsePage()'));
-    expect(player, contains('if (isSirTvBrowsePage()) {'));
-    expect(player, contains('action.hasGesture != true'));
-    expect(player, contains('controller.loadUrl('));
+  test('Sir TV is represented by native match cards and direct player extraction', () {
+    expect(matchScreen, contains('widget.service ?? MajedSportService()'));
+    expect(matchScreen, contains('isSirTvSource: widget.isSirTvSource'));
+    expect(sirService, contains('static List<MajedSportMatch> parseSirMatchList'));
+    expect(sirService, contains('static Uri parseSirPlayerUri'));
+    expect(sirService, contains('await _downloadText(match.pageUri)'));
+    expect(sirService, isNot(contains('InAppWebView(')));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });

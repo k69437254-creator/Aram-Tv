@@ -7,9 +7,16 @@ import '../../services/sports/majed_sport_service.dart';
 import 'majed_sport_player_screen.dart';
 
 class MajedSportScreen extends StatefulWidget {
-  const MajedSportScreen({super.key, this.isTv = false});
+  const MajedSportScreen({
+    super.key,
+    this.isTv = false,
+    this.service,
+    this.isSirTvSource = false,
+  });
 
   final bool isTv;
+  final MajedSportService? service;
+  final bool isSirTvSource;
 
   @override
   State<MajedSportScreen> createState() => _MajedSportScreenState();
@@ -17,7 +24,7 @@ class MajedSportScreen extends StatefulWidget {
 
 class _MajedSportScreenState extends State<MajedSportScreen>
     with WidgetsBindingObserver {
-  final MajedSportService _service = MajedSportService();
+  late final MajedSportService _service;
   Timer? _refreshTimer;
   MajedSportDay _selectedDay = MajedSportDay.today;
   MajedSportFeed? _feed;
@@ -28,6 +35,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
   @override
   void initState() {
     super.initState();
+    _service = widget.service ?? MajedSportService();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadMatches());
     _refreshTimer = Timer.periodic(MajedSportService.refreshInterval, (_) {
@@ -103,6 +111,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
             matchTitle: match.title,
             referrerUri: match.pageUri,
             isTv: widget.isTv,
+            isSirTvSource: widget.isSirTvSource,
           ),
         ),
       );

@@ -80,13 +80,17 @@ void main() {
   );
 
 
-  test('Sir TV uses the same Aram player surface with Sir TV navigation enabled', () {
+  test('Sir TV uses the shared native match list and protected Aram player', () {
     final picker = _source('lib/presentation/matches/aram_source_picker_screen.dart');
     final player = _source('lib/presentation/matches/majed_sport_player_screen.dart');
-    expect(picker, contains("playerUri: _sirTvUri"));
-    expect(picker, contains("isSirTvSource: true"));
-    expect(picker, contains('builder: (_) => MajedSportPlayerScreen('));
-    expect(player, contains('this.isSirTvSource = false'));
+    final matchScreen = _source('lib/presentation/matches/majed_sport_screen.dart');
+    final sirService = _source('lib/services/sports/sir_tv_service.dart');
+    expect(picker, contains('service: SirTvService()'));
+    expect(picker, contains('isSirTvSource: true'));
+    expect(picker, isNot(contains('playerUri: _sirTvUri')));
+    expect(matchScreen, contains('widget.service ?? MajedSportService()'));
+    expect(matchScreen, contains('isSirTvSource: widget.isSirTvSource'));
+    expect(sirService, contains('loadPlayerUri(MajedSportMatch match)'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
     expect(player, contains('supportZoom: false'));
     expect(player, contains('safeBrowsingEnabled: true'));

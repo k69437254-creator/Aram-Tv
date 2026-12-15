@@ -12,16 +12,21 @@ void main() {
       .readAsStringSync();
   final backup = File('lib/presentation/matches/majed_sport_screen.dart')
       .readAsStringSync();
+  final sirService = File('lib/services/sports/sir_tv_service.dart')
+      .readAsStringSync();
   final adFilter = File('lib/services/sports/majed_sport_ad_filter.dart')
       .readAsStringSync();
 
-  test('Sir TV is the primary source and tvsiiir.co opens inside the shared player', () {
-    expect(picker, contains("Uri.parse('https://tvsiiir.co/')"));
+  test('Sir TV is the primary source and opens the native Aram match list', () {
     expect(picker, contains("title: 'Sir TV'"));
-    expect(picker, contains('playerUri: _sirTvUri'));
-    expect(picker, contains('referrerUri: _sirTvUri'));
+    expect(picker, contains('service: SirTvService()'));
+    expect(picker, contains('isSirTvSource: true'));
+    expect(picker, isNot(contains('playerUri: _sirTvUri')));
     expect(picker, contains('المصدر الأساسي'));
-    expect(picker, contains('الدخول إلى المصدر الأول'));
+    expect(picker, contains('عرض مباريات Sir داخل التطبيق'));
+    expect(sirService, contains('static List<MajedSportMatch> parseSirMatchList'));
+    expect(sirService, contains('static Uri parseSirPlayerUri'));
+    expect(sirService, contains('today-matches/'));
   });
 
   test('Majed Sport remains a separately selectable backup using its original screen', () {
@@ -41,39 +46,21 @@ void main() {
     expect(tvShell, contains('const TvHomeScreen()'));
   });
 
-  test('Sir TV reuses Aram player branding, orientation, server and playback protections', () {
-    expect(picker, contains('MajedSportPlayerScreen('));
+  test('Sir TV selected matches reuse Aram player branding and native playback protections', () {
+    expect(backup, contains('isSirTvSource: widget.isSirTvSource'));
     expect(player, contains('_playerDomScriptWithAssets'));
     expect(player, contains('_loadBroadcastBrandAssets();'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
-    expect(player, contains('onCreateWindow: (controller, action) async {'));
-    expect(player, contains('if (!widget.isSirTvSource || action.hasGesture != true)'));
-    expect(player, contains('_adFilter.shouldBlock(uri)'));
-    expect(player, contains('await controller.loadUrl('));
     expect(player, contains('function setQuality'));
     expect(player, contains('function clickServer'));
     expect(player, contains('function removeKnownAdContainers'));
     expect(player, contains('function updateAramBroadcastIdentity'));
   });
 
-  test('Sir TV and its observed in-site player portal are protected from domain blocking', () {
-    expect(adFilter, contains("'tvsiiir.co'"));
-    expect(adFilter, contains("'www.tvsiiir.co'"));
-    expect(adFilter, contains("'w8.siiir.tv'"));
-  });
-
-  test('Sir TV user-selected links stay in the same WebView while automated popups remain blocked', () {
-    expect(player, contains('function routeSirTvPortalInSameWebView()'));
-    expect(
-      player,
-      contains(r'const sirTvHostPattern = /^(?:(?:www\.)?tvsiiir\.co|w8\.siiir\.tv)$/i;'),
-    );
-    expect(player, contains('sirTvHostPattern.test(target.hostname)'));
-    expect(player, contains('if (event.isTrusted !== true) return;'));
-    expect(player, contains("anchor.target = '_self'"));
-    expect(player, contains('const recentTrustedClick = Date.now() - lastTrustedSirTvClickAt <= 1200;'));
-    expect(player, contains('if (isSirTvPortal(target.href) || (webUrl && recentTrustedClick))'));
-    expect(player, contains('return null;'));
-    expect(player, contains('if (!widget.isSirTvSource || action.hasGesture != true)'));
+  test('Sir TV listing never opens the provider homepage as the first screen', () {
+    expect(picker, contains('service: SirTvService()'));
+    expect(picker, isNot(contains('MajedSportPlayerScreen(')));
+    expect(picker, isNot(contains('playerUri: _sirTvUri')));
+    expect(picker, isNot(contains("Uri.parse('https://tvsiiir.co/')")));
   });
 }

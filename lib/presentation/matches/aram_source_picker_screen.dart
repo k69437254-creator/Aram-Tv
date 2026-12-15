@@ -1,27 +1,23 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
-import 'majed_sport_player_screen.dart';
+import '../../services/sports/sir_tv_service.dart';
 import 'majed_sport_screen.dart';
 
 /// ARAM_TWO_SOURCE_PICKER_V1
-/// The primary and backup sources both run through Aram's existing player
-/// surface. Majed Sport remains unchanged as the complete backup implementation.
+/// Both sources share Aram's native match-list and player flow; only the feed
+/// adapter changes. Majed Sport remains the separate backup implementation.
 class AramSourcePickerScreen extends StatelessWidget {
   const AramSourcePickerScreen({super.key, this.isTv = false});
 
   final bool isTv;
 
-  static final Uri _sirTvUri = Uri.parse('https://tvsiiir.co/');
-
   Future<void> _openSirTv(BuildContext context) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => MajedSportPlayerScreen(
-          playerUri: _sirTvUri,
-          referrerUri: _sirTvUri,
-          matchTitle: 'Sir TV',
+        builder: (_) => MajedSportScreen(
           isTv: isTv,
+          service: SirTvService(),
           isSirTvSource: true,
         ),
       ),
@@ -87,13 +83,13 @@ class AramSourcePickerScreen extends StatelessWidget {
                                 number: '01',
                                 title: 'Sir TV',
                                 subtitle: 'سير تيفي',
-                                description: 'المصدر الأول لمباريات قنوات آرام. افتح موقع tvsiiir.co وتابع قائمة المباريات وروابط المشاهدة المتاحة داخله.',
+                                description: 'اعرض مباريات Sir ببطاقات آرام نفسها، واختر المباراة لتشغيلها داخل مشغّل التطبيق دون تصفح الموقع.',
                                 address: 'tvsiiir.co',
                                 badge: 'المصدر الأساسي',
                                 icon: Icons.public_rounded,
                                 primary: true,
                                 isTv: isTv,
-                                actionLabel: 'الدخول إلى المصدر الأول',
+                                actionLabel: 'عرض مباريات Sir داخل التطبيق',
                                 onTap: () => _openSirTv(context),
                               ),
                             ),
