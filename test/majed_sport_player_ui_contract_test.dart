@@ -268,15 +268,24 @@ void main() {
     );
   });
 
-  test('Aram broadcast images are bundled and loaded before the match WebView', () {
-    expect(pubspec, contains('assets/images/aram_broadcast_logo.webp'));
-    expect(pubspec, contains('assets/images/aram_broadcast_banner.webp'));
-    expect(File('assets/images/aram_broadcast_logo.webp').existsSync(), isTrue);
-    expect(File('assets/images/aram_broadcast_banner.webp').existsSync(), isTrue);
+  test('Aram broadcast branding is disabled without changing playback', () {
     expect(player, contains('await _loadBroadcastBrandAssets();'));
     expect(player, contains('_playerDomScriptWithAssets'));
-    expect(player, contains('base64Encode(logoBytes)'));
-    expect(player, contains('base64Encode(bannerBytes)'));
+
+    final start = player.indexOf('Future<void> _loadBroadcastBrandAssets()');
+    final end = player.indexOf('String get _playerDomScriptWithAssets', start);
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+
+    final loader = player.substring(start, end);
+    expect(loader, contains('_broadcastLogoDataUri = null;'));
+    expect(loader, contains('_broadcastBannerDataUri = null;'));
+    expect(loader, isNot(contains('rootBundle.load')));
+    expect(loader, isNot(contains('base64Encode(')));
+
+    expect(player, contains('function playerIsPlaying()'));
+    expect(player, contains('function collectQualityOptions()'));
+    expect(player, contains('function clickServer(number)'));
   });
 
   test('broadcast identity is a non-interactive layer limited to the actual top-level player surface', () {
