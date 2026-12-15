@@ -11,12 +11,10 @@ class MajedSportScreen extends StatefulWidget {
     super.key,
     this.isTv = false,
     this.service,
-    this.isSirTvSource = false,
   });
 
   final bool isTv;
   final MajedSportService? service;
-  final bool isSirTvSource;
 
   @override
   State<MajedSportScreen> createState() => _MajedSportScreenState();
@@ -111,7 +109,6 @@ class _MajedSportScreenState extends State<MajedSportScreen>
             matchTitle: match.title,
             referrerUri: match.pageUri,
             isTv: widget.isTv,
-            isSirTvSource: widget.isSirTvSource,
           ),
         ),
       );

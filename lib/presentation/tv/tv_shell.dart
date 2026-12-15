@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
-import '../matches/aram_source_picker_screen.dart';
+import '../matches/majed_sport_screen.dart';
 import 'screens/tv_epg_screen.dart';
 import 'screens/tv_home_screen.dart';
 import 'screens/tv_pairing_screen.dart';
@@ -33,7 +33,7 @@ class _TvShellState extends State<TvShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      const AramSourcePickerScreen(isTv: true),
+      const MajedSportScreen(isTv: true),
       const TvHomeScreen(),
       MatchGuideScreen(isTv: true, isActive: _index == 2),
       const TvEpgScreen(),

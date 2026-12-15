@@ -8,8 +8,6 @@ void main() {
   final pubspec = File('pubspec.yaml').readAsStringSync();
   final matchScreen = File('lib/presentation/matches/majed_sport_screen.dart')
       .readAsStringSync();
-  final sirService = File('lib/services/sports/sir_tv_service.dart')
-      .readAsStringSync();
 
   test('initial embedded player request preserves the original match referrer', () {
     expect(player, contains('required this.referrerUri'));
@@ -313,13 +311,9 @@ void main() {
   });
 
 
-  test('Sir TV is represented by native match cards and direct player extraction', () {
+  test('match list uses only the Majed feed and the protected Aram player', () {
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
-    expect(matchScreen, contains('isSirTvSource: widget.isSirTvSource'));
-    expect(sirService, contains('static List<MajedSportMatch> parseSirMatchList'));
-    expect(sirService, contains('static Uri parseSirPlayerUri'));
-    expect(sirService, contains('await _downloadText(match.pageUri)'));
-    expect(sirService, isNot(contains('InAppWebView(')));
+    expect(matchScreen, contains('MajedSportPlayerScreen('));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });

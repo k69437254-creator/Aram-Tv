@@ -16,14 +16,12 @@ class MajedSportPlayerScreen extends StatefulWidget {
     required this.matchTitle,
     required this.referrerUri,
     this.isTv = false,
-    this.isSirTvSource = false,
   });
 
   final Uri playerUri;
   final String matchTitle;
   final Uri referrerUri;
   final bool isTv;
-  final bool isSirTvSource;
 
   @override
   State<MajedSportPlayerScreen> createState() => _MajedSportPlayerScreenState();
@@ -96,10 +94,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   }
 
   String get _playerDomScriptWithAssets => _playerDomScript
-      .replaceAll(
-        '__ARAM_SIR_TV_SOURCE__',
-        widget.isSirTvSource ? 'true' : 'false',
-      )
       .replaceAll(
         '__ARAM_BROADCAST_LOGO_SRC__',
         _broadcastLogoDataUri ?? '',
@@ -269,24 +263,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       });
                     }
                   },
-                  onCreateWindow: (controller, action) async {
-                    if (!widget.isSirTvSource || action.hasGesture != true) {
-                      return false;
-                    }
-                    final raw = action.request.url?.toString() ?? '';
-                    final uri = Uri.tryParse(raw);
-                    if (uri == null ||
-                        (uri.scheme != 'https' && uri.scheme != 'http') ||
-                        _adFilter.shouldBlock(uri)) {
-                      return false;
-                    }
-                    // Treat a user-opened tab as navigation in this same player.
-                    // Automated popups and blocked ad destinations stay blocked.
-                    await controller.loadUrl(
-                      urlRequest: URLRequest(url: WebUri(uri.toString())),
-                    );
-                    return false;
-                  },
                   shouldOverrideUrlLoading:
                       (controller, navigationAction) async {
                         final raw =
@@ -409,59 +385,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     window.__aramMajedUiInstalled = true;
 
     const CHANNEL = 'aram-majed-player-v3';
-    const ARAM_SIR_TV_SOURCE = __ARAM_SIR_TV_SOURCE__;
-
-    // Keep Sir TV browsing and user-selected match links in the current WebView.
-    // New windows are routed to the same view only after a user gesture.
-    function routeSirTvPortalInSameWebView() {
-      const sirTvHostPattern = /^(?:(?:www\.)?tvsiiir\.co|w8\.siiir\.tv)$/i;
-      if (!ARAM_SIR_TV_SOURCE || window.top !== window ||
-          !sirTvHostPattern.test(location.hostname)) return;
-      const isSirTvPortal = (raw) => {
-        try {
-          const target = new URL(raw, location.href);
-          return (target.protocol === 'https:' || target.protocol === 'http:') &&
-            sirTvHostPattern.test(target.hostname);
-        } catch (_) {
-          return false;
-        }
-      };
-      let lastTrustedSirTvClickAt = 0;
-      document.addEventListener('click', (event) => {
-        if (event.isTrusted !== true) return;
-        lastTrustedSirTvClickAt = Date.now();
-        const rawTarget = event.target;
-        const element = rawTarget && rawTarget.nodeType === 1
-          ? rawTarget
-          : rawTarget && rawTarget.parentElement;
-        const anchor = element && element.closest
-          ? element.closest('a[href]')
-          : null;
-        if (!anchor) return;
-        const targetAttr = String(anchor.getAttribute('target') || '').trim().toLowerCase();
-        const opensNewWindow = targetAttr !== '' && targetAttr !== '_self';
-        if (!opensNewWindow) return;
-        let target;
-        try { target = new URL(anchor.href, location.href); } catch (_) { return; }
-        if (target.protocol !== 'https:' && target.protocol !== 'http:') return;
-        event.preventDefault();
-        anchor.removeAttribute('target');
-        anchor.target = '_self';
-        location.assign(target.href);
-      }, true);
-      window.open = (rawUrl) => {
-        try {
-          const target = new URL(rawUrl, location.href);
-          const webUrl = target.protocol === 'https:' || target.protocol === 'http:';
-          const recentTrustedClick = Date.now() - lastTrustedSirTvClickAt <= 1200;
-          if (isSirTvPortal(target.href) || (webUrl && recentTrustedClick)) {
-            location.assign(target.href);
-          }
-        } catch (_) {}
-        return null;
-      };
-    }
-    routeSirTvPortalInSameWebView();
     const ARAM_BROADCAST_LOGO_SRC = '__ARAM_BROADCAST_LOGO_SRC__';
     const ARAM_BROADCAST_BANNER_SRC = '__ARAM_BROADCAST_BANNER_SRC__';
     const frameId = Math.random().toString(36).slice(2);
@@ -1525,23 +1448,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       for (const element of Array.from(__aramLandscapeHiddenServers)) setLandscapeServerVisibility(element, false);
     }
 
-    function isSirTvBrowsePage() {
-      if (!ARAM_SIR_TV_SOURCE || hasRecognizablePlayer()) return false;
-      const playerSurfaceFound = Array.from(
-        document.querySelectorAll('iframe,canvas')
-      ).some(element => {
-        if (!isVisible(element) || !isLandscapePlayerSurface(element)) return false;
-        const rect = element.getBoundingClientRect();
-        return rect.width >= 150 && rect.height >= 84;
-      });
-      return !playerSurfaceFound;
-    }
-
     function updateLandscapePresentation() {
-      if (isSirTvBrowsePage()) {
-        resetLandscapePlayerLayout();
-        return;
-      }
       const landscape = window.innerWidth > window.innerHeight;
       if (!landscape) {
         resetLandscapePlayerLayout();
@@ -1587,14 +1494,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
 
     function scanAndClean() {
-      if (isSirTvBrowsePage()) {
-        // Preserve menus, match lists and browsing controls; keep only the narrow
-        // Telegram betting-card cleanup while the user browses the source site.
-        removeBettingTelegramOverlays();
-        updateAramBroadcastIdentity();
-        sendState();
-        return;
-      }
       preserveVideoAspectRatio();
       updateLandscapePresentation();
       // Preserve provider server-selection and playback controls at all times.
