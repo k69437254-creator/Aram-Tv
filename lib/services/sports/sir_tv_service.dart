@@ -150,7 +150,7 @@ class SirTvService extends MajedSportService {
         if (parent == null) break;
         final isArticleBoundary = parent.localName == 'article' ||
             parent.localName == 'li' ||
-            RegExp(r'^h[1-4]$').hasMatch(parent.localName);
+            RegExp(r'^h[1-4]$').hasMatch(parent.localName ?? '');
         if (isArticleBoundary) {
           card = parent;
           break;
@@ -473,7 +473,7 @@ class SirTvService extends MajedSportService {
         if (raw == null || raw.isEmpty) continue;
         final uri = _resolveSafePlayerUri(raw, baseUri, adFilter);
         if (uri == null) continue;
-        final tag = element.localName.toLowerCase();
+        final tag = (element.localName ?? '').toLowerCase();
         final hints = '${element.attributes['id'] ?? ''} '
             '${element.attributes['data-player-url'] ?? ''} '
             '${element.attributes['data-stream-url'] ?? ''} '
