@@ -68,14 +68,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
   Future<void> _loadBroadcastBrandAssets() async {
     // Disable only app-owned broadcast branding.
-    // Keep all stream and playback logic unchanged.
+    // Preserve all player, stream and playback logic.
     _broadcastLogoDataUri = null;
     _broadcastBannerDataUri = null;
-  } catch (_) {
-      // Optional branding must never prevent the live stream from opening.
-      _broadcastLogoDataUri = null;
-      _broadcastBannerDataUri = null;
-    }
   }
 
   String get _playerDomScriptWithAssets => _playerDomScript
