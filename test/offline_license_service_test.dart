@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:crypto/crypto.dart' as package_crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aram_tv/services/licensing/offline_license_service.dart';
 
@@ -10,6 +11,7 @@ void main() {
   late SimplePublicKey publicKey;
   late OfflineLicenseService service;
   late DateTime now;
+  late List<int> shortCodeSecret;
   const deviceId = '0123456789abcdef';
   const otherDeviceId = 'fedcba9876543210';
 
@@ -18,11 +20,29 @@ void main() {
     keyPair = await algorithm.newKeyPair();
     publicKey = await keyPair.extractPublicKey();
     now = DateTime.utc(2026, 12, 11, 12);
+    shortCodeSecret = List<int>.generate(32, (index) => (index * 7 + 3) & 0xff);
     service = OfflineLicenseService(
       publicKeyBytes: publicKey.bytes,
+      shortCodeSecretBytes: shortCodeSecret,
       clock: () => now,
     );
   });
+
+  String shortCode(String purpose, {String? targetDevice, int? issuedMinute}) {
+    final id = (targetDevice ?? deviceId).toLowerCase();
+    final input = purpose == 'permanent'
+        ? 'aram-tv-short-v1|permanent|$id'
+        : 'aram-tv-short-v1|trial|$id|$issuedMinute';
+    final digest = package_crypto.Hmac(
+      package_crypto.sha256,
+      shortCodeSecret,
+    ).convert(utf8.encode(input)).bytes;
+    var value = 0;
+    for (var index = 0; index < 4; index++) {
+      value = (value << 8) | digest[index];
+    }
+    return (value % 100000000).toString().padLeft(8, '0');
+  }
 
   Future<String> signedToken(Map<String, Object> payload) async {
     final bytes = utf8.encode(jsonEncode(payload));
@@ -43,6 +63,45 @@ void main() {
       'n': 'test-nonce',
     };
   }
+
+  test(
+    'accepts an offline 8-digit permanent code only on its device',
+    () async {
+      final code = shortCode('permanent');
+      expect(code, matches(RegExp(r'^\d{8}$')));
+
+      final valid = await service.validateToken(code, deviceId);
+      final wrongDevice = await service.validateToken(code, otherDeviceId);
+
+      expect(valid.state, OfflineLicenseState.activePermanent);
+      expect(wrongDevice.state, isNot(OfflineLicenseState.activePermanent));
+    },
+  );
+
+  test(
+    'accepts an offline 8-digit trial and expires it after 120 minutes',
+    () async {
+      final issuedMinute = now.millisecondsSinceEpoch ~/ 60000;
+      final code = shortCode('trial', issuedMinute: issuedMinute);
+
+      final valid = await service.validateToken(code, deviceId);
+      expect(valid.state, OfflineLicenseState.activeTrial);
+      expect(valid.expiresAtEpochSeconds, (issuedMinute + 120) * 60);
+
+      now = DateTime.fromMillisecondsSinceEpoch(
+        (issuedMinute + 120) * 60000,
+        isUtc: true,
+      );
+      final expired = await service.validateToken(code, deviceId);
+      expect(expired.state, OfflineLicenseState.expired);
+    },
+  );
+
+  test('rejects an 8-digit code generated for another device', () async {
+    final code = shortCode('permanent', targetDevice: otherDeviceId);
+    final result = await service.validateToken(code, deviceId);
+    expect(result.isAllowed, isFalse);
+  });
 
   test('bundled public key accepts an owner-signed permanent fixture', () async {
     const signedFixture =
@@ -116,7 +175,10 @@ void main() {
     final parts = token.split('.');
     final changedBody = '${parts[0]}A';
 
-    final result = await service.validateToken('$changedBody.${parts[1]}', deviceId);
+    final result = await service.validateToken(
+      '$changedBody.${parts[1]}',
+      deviceId,
+    );
 
     expect(result.state, OfflineLicenseState.invalid);
   });
@@ -124,17 +186,23 @@ void main() {
   test('accepts harmless whitespace around a pasted code', () async {
     final token = await signedToken(trialPayload());
 
-    final result = await service.validateToken('\n ${token.substring(0, 20)}\n${token.substring(20)} ', deviceId);
+    final result = await service.validateToken(
+      '\n ${token.substring(0, 20)}\n${token.substring(20)} ',
+      deviceId,
+    );
 
     expect(result.state, OfflineLicenseState.activeTrial);
   });
 
-  test('rejects a trial when the device clock is far behind issue time', () async {
-    final token = await signedToken(trialPayload());
-    now = now.subtract(const Duration(minutes: 6));
+  test(
+    'rejects a trial when the device clock is far behind issue time',
+    () async {
+      final token = await signedToken(trialPayload());
+      now = now.subtract(const Duration(minutes: 6));
 
-    final result = await service.validateToken(token, deviceId);
+      final result = await service.validateToken(token, deviceId);
 
-    expect(result.state, OfflineLicenseState.invalid);
-  });
+      expect(result.state, OfflineLicenseState.invalid);
+    },
+  );
 }

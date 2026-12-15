@@ -120,7 +120,22 @@ jobs:
         run: flutter test
 
       - name: Build signed APK
-        run: flutter build apk --release
+        env:
+          ARAM_LICENSE_SHORT_SECRET: ${{ secrets.ARAM_LICENSE_SHORT_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ARAM_LICENSE_SHORT_SECRET"
+          python3 - "$ARAM_LICENSE_SHORT_SECRET" <<'PYSECRET'
+          import base64, sys
+          try:
+              secret = base64.b64decode(sys.argv[1], validate=True)
+          except Exception:
+              raise SystemExit("ARAM_LICENSE_SHORT_SECRET is not valid base64")
+          if len(secret) != 32:
+              raise SystemExit("ARAM_LICENSE_SHORT_SECRET must decode to exactly 32 bytes")
+          PYSECRET
+          flutter build apk --release --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET"
 
       - name: Prepare APK and SHA-256 file
         shell: bash

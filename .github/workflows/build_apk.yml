@@ -115,11 +115,22 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ARAM_LICENSE_SHORT_SECRET: ${{ secrets.ARAM_LICENSE_SHORT_SECRET }}
         run: |
           set -euo pipefail
           test -n "$ANDROID_KEYSTORE_PASSWORD"
           test -n "$ANDROID_KEY_PASSWORD"
           test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ARAM_LICENSE_SHORT_SECRET"
+          python3 - "$ARAM_LICENSE_SHORT_SECRET" <<'PYSECRET'
+          import base64, sys
+          try:
+              secret = base64.b64decode(sys.argv[1], validate=True)
+          except Exception:
+              raise SystemExit("ARAM_LICENSE_SHORT_SECRET is not valid base64")
+          if len(secret) != 32:
+              raise SystemExit("ARAM_LICENSE_SHORT_SECRET must decode to exactly 32 bytes")
+          PYSECRET
           DEFINES_FILE="$RUNNER_TEMP/anis_fm_build_defines.json"
           export DEFINES_FILE
           trap 'rm -f "$DEFINES_FILE"' EXIT
@@ -154,7 +165,7 @@ jobs:
           print("Validated all five Anis FM build inputs.")
           PYTHON
 
-          flutter build apk --release --android-skip-build-dependency-validation --dart-define-from-file="$DEFINES_FILE"
+          flutter build apk --release --android-skip-build-dependency-validation --dart-define-from-file="$DEFINES_FILE" --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET"
 
       - name: التحقق من APK وشهادة توقيع الإصدار
         shell: bash

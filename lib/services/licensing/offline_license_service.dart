@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' as package_crypto;
+
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -47,8 +49,10 @@ class OfflineLicenseValidation {
 class OfflineLicenseService {
   OfflineLicenseService({
     List<int>? publicKeyBytes,
+    List<int>? shortCodeSecretBytes,
     DateTime Function()? clock,
   }) : _publicKeyBytes = publicKeyBytes ?? base64Decode(_publicKeyBase64),
+       _shortCodeSecretBytes = shortCodeSecretBytes ?? _buildShortCodeSecret(),
        _clock = clock ?? DateTime.now;
 
   static const String _publicKeyBase64 =
@@ -60,8 +64,19 @@ class OfflineLicenseService {
   static const MethodChannel _platform = MethodChannel('aramtv/platform');
 
   final List<int> _publicKeyBytes;
+  final List<int> _shortCodeSecretBytes;
   final DateTime Function() _clock;
   final Ed25519 _algorithm = Ed25519();
+
+  static List<int> _buildShortCodeSecret() {
+    const encoded = String.fromEnvironment('ARAM_LICENSE_SHORT_SECRET');
+    if (encoded.isEmpty) return const <int>[];
+    try {
+      return base64Decode(encoded);
+    } catch (_) {
+      return const <int>[];
+    }
+  }
 
   Future<String> readDeviceId() async {
     final value = await _platform.invokeMethod<String>('getDeviceId');
@@ -97,7 +112,10 @@ class OfflineLicenseService {
 
     // Also record the clock when an expired trial code is entered/loaded.
     // This stops a simple forward-then-backward clock change on this install.
-    await box.put(_lastSeenStorageKey, max(now, lastSeen is int ? lastSeen : 0));
+    await box.put(
+      _lastSeenStorageKey,
+      max(now, lastSeen is int ? lastSeen : 0),
+    );
     return result;
   }
 
@@ -119,7 +137,10 @@ class OfflineLicenseService {
       }
       // Keep an expired signed trial token as a local clock watermark too.
       await box.put(_licenseStorageKey, token.trim());
-      await box.put(_lastSeenStorageKey, max(now, lastSeen is int ? lastSeen : 0));
+      await box.put(
+        _lastSeenStorageKey,
+        max(now, lastSeen is int ? lastSeen : 0),
+      );
       return result;
     }
     if (!result.isAllowed) return result;
@@ -136,6 +157,9 @@ class OfflineLicenseService {
     try {
       final compact = token.replaceAll(RegExp(r'\s+'), '');
       if (compact.isEmpty || compact.length > 1200) return _invalid();
+      if (RegExp(r'^\d{8}$').hasMatch(compact)) {
+        return _validateShortCode(compact, deviceId);
+      }
       final parts = compact.split('.');
       if (parts.length != 2) return _invalid();
 
@@ -164,9 +188,7 @@ class OfflineLicenseService {
       final licensedDevice = decoded['d'];
       final issued = decoded['i'];
       final expires = decoded['e'];
-      if (licensedDevice is! String ||
-          issued is! int ||
-          expires is! int) {
+      if (licensedDevice is! String || issued is! int || expires is! int) {
         return _invalid();
       }
       if (licensedDevice.toLowerCase() != deviceId.toLowerCase()) {
@@ -214,6 +236,73 @@ class OfflineLicenseService {
     } catch (_) {
       return _invalid();
     }
+  }
+
+  OfflineLicenseValidation _validateShortCode(String code, String deviceId) {
+    if (_shortCodeSecretBytes.length != 32) return _invalid();
+
+    final normalizedDevice = deviceId.toLowerCase();
+    final permanent = _shortCodeValue('permanent', normalizedDevice);
+    if (_constantTimeEquals(code, permanent)) {
+      return const OfflineLicenseValidation(
+        state: OfflineLicenseState.activePermanent,
+        message: 'تم تفعيل النسخة الدائمة بنجاح.',
+      );
+    }
+
+    final now = _nowSeconds();
+    final nowMinute = now ~/ 60;
+    // Recent buckets are checked first. A trial is valid for at most
+    // 120 minutes from the start of the minute in which it was issued.
+    // The wider look-back lets the UI report an expired trial after expiry.
+    for (var offset = 0; offset < 24 * 60; offset++) {
+      final issuedMinute = nowMinute - offset;
+      final candidate = _shortCodeValue(
+        'trial',
+        normalizedDevice,
+        issuedMinute: issuedMinute,
+      );
+      if (!_constantTimeEquals(code, candidate)) continue;
+
+      final expires = (issuedMinute + 120) * 60;
+      if (now >= expires) {
+        return OfflineLicenseValidation(
+          state: OfflineLicenseState.expired,
+          message: 'انتهت مدة التجربة. أدخل كود التفعيل الدائم لفتح التطبيق.',
+          expiresAtEpochSeconds: expires,
+        );
+      }
+      return OfflineLicenseValidation(
+        state: OfflineLicenseState.activeTrial,
+        message: 'تم تفعيل التجربة بنجاح.',
+        expiresAtEpochSeconds: expires,
+      );
+    }
+    return _invalid();
+  }
+
+  String _shortCodeValue(String purpose, String deviceId, {int? issuedMinute}) {
+    final input = purpose == 'permanent'
+        ? 'aram-tv-short-v1|permanent|$deviceId'
+        : 'aram-tv-short-v1|trial|$deviceId|$issuedMinute';
+    final digest = package_crypto.Hmac(
+      package_crypto.sha256,
+      _shortCodeSecretBytes,
+    ).convert(utf8.encode(input)).bytes;
+    var value = 0;
+    for (var index = 0; index < 4; index++) {
+      value = (value << 8) | digest[index];
+    }
+    return (value % 100000000).toString().padLeft(8, '0');
+  }
+
+  bool _constantTimeEquals(String left, String right) {
+    if (left.length != right.length) return false;
+    var difference = 0;
+    for (var index = 0; index < left.length; index++) {
+      difference |= left.codeUnitAt(index) ^ right.codeUnitAt(index);
+    }
+    return difference == 0;
   }
 
   int _nowSeconds() => _clock().toUtc().millisecondsSinceEpoch ~/ 1000;

@@ -129,7 +129,8 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
     _expiryTimer?.cancel();
     final expiresAt = result.expiresAtEpochSeconds;
     if (expiresAt == null) return;
-    final remaining = expiresAt - DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    final remaining =
+        expiresAt - DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
     if (remaining <= 0) {
       unawaited(_restoreLicense(showLoading: false));
       return;
@@ -144,7 +145,10 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
     if (id == null) return;
     await Clipboard.setData(ClipboardData(text: id));
     if (!mounted) return;
-    setState(() => _message = 'تم نسخ معرّف الجهاز. أرسله إلى البائع لإصدار كود خاص بك.');
+    setState(
+      () =>
+          _message = 'تم نسخ معرّف الجهاز. أرسله إلى البائع لإصدار كود خاص بك.',
+    );
   }
 
   @override
@@ -253,21 +257,22 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
                     const SizedBox(height: 22),
                     TextField(
                       controller: _codeController,
-                      minLines: 2,
-                      maxLines: 4,
+                      minLines: 1,
+                      maxLines: 1,
                       textAlign: TextAlign.center,
                       textDirection: TextDirection.ltr,
-                      keyboardType: TextInputType.visiblePassword,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
                       autocorrect: false,
                       enableSuggestions: false,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 13,
-                        letterSpacing: 0.3,
+                        fontSize: 20,
+                        letterSpacing: 2,
                       ),
                       decoration: InputDecoration(
                         labelText: 'كود التفعيل',
-                        hintText: 'الصق الكود الذي استلمته هنا',
+                        hintText: 'أدخل 8 أرقام أو الصق الكود القديم',
                         labelStyle: const TextStyle(color: Colors.white70),
                         hintStyle: const TextStyle(color: Colors.white38),
                         filled: true,
@@ -277,14 +282,18 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFF304252)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF304252),
+                          ),
                         ),
                       ),
                       onSubmitted: (_) => _activate(),
                     ),
                     const SizedBox(height: 14),
                     ElevatedButton.icon(
-                      onPressed: _activating || _deviceId == null ? null : _activate,
+                      onPressed: _activating || _deviceId == null
+                          ? null
+                          : _activate,
                       icon: _activating
                           ? const SizedBox(
                               width: 18,
@@ -292,7 +301,9 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.lock_open_rounded),
-                      label: Text(_activating ? 'جارٍ التحقق…' : 'تفعيل التطبيق'),
+                      label: Text(
+                        _activating ? 'جارٍ التحقق…' : 'تفعيل التطبيق',
+                      ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF2FD3C7),
                         foregroundColor: const Color(0xFF061014),
