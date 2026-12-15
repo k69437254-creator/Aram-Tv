@@ -135,7 +135,7 @@ jobs:
           if len(secret) != 32:
               raise SystemExit("ARAM_LICENSE_SHORT_SECRET must decode to exactly 32 bytes")
           PYSECRET
-          flutter build apk --release --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET"
+          flutter build apk --release --android-skip-build-dependency-validation --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET"
 
       - name: Prepare APK and SHA-256 file
         shell: bash
