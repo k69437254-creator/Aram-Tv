@@ -60,7 +60,7 @@ void main() {
   });
 
   test(
-    'phone navigation order is Aram Channels, Open Channels, Match Schedule',
+    'phone navigation order is Aram Channels, Open Channels, beIN SPORTS, Match Schedule',
     () {
       final shell = _read('lib/presentation/phone/phone_shell.dart');
       expect(
@@ -69,7 +69,11 @@ void main() {
       );
       expect(
         shell.indexOf('const PhoneHomeScreen()'),
-        lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 2)')),
+        lessThan(shell.indexOf('const BeinSportsScreen(isTv: false)')),
+      );
+      expect(
+        shell.indexOf('const BeinSportsScreen(isTv: false)'),
+        lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 3)')),
       );
       final strings = _read('lib/core/utils/constants.dart');
       expect(strings, contains("'open_channels':"));
@@ -77,7 +81,7 @@ void main() {
     },
   );
 
-  test('TV navigation order matches the first three phone sections', () {
+  test('TV navigation order matches the first four phone sections', () {
     final shell = _read('lib/presentation/tv/tv_shell.dart');
     expect(
       shell.indexOf('const MajedSportScreen(isTv: true)'),
@@ -85,8 +89,12 @@ void main() {
     );
     expect(
       shell.indexOf('const TvHomeScreen()'),
+      lessThan(shell.indexOf('const BeinSportsScreen(isTv: true)')),
+    );
+    expect(
+      shell.indexOf('const BeinSportsScreen(isTv: true)'),
       lessThan(
-        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 2)'),
+        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 3)'),
       ),
     );
   });
