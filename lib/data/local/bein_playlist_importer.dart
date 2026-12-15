@@ -7,19 +7,30 @@ class BeinPlaylistImporter {
   BeinPlaylistImporter._();
 
   static const playlists = [
-    ('2_5262754415701438627.m3u', 'قائمة رياضية 1', 'list_1'),
-    ('2_5262754415701438629.m3u', 'قائمة رياضية 2', 'list_2'),
-    ('2_5271932352791096157.m3u', 'قائمة رياضية 3', 'list_3'),
-    ('2_5271932352791096158.m3u', 'قائمة رياضية 4', 'list_4'),
-    ('2_5271932352791096159.m3u', 'قائمة رياضية 5', 'list_5'),
-    ('2_5271932352791096160.m3u', 'قائمة رياضية 6', 'list_6'),
+    ('FLAT SPORT.m3u', 'Flat sports', 'flat_sport'),
     ('2_5271932352791096485.m3u', 'قائمة رياضية 7', 'list_7'),
-    ('FC SPORTS.m3u', 'FC SPORTS', 'fc_sports'),
-    ('FLAT SPORT.m3u', 'FLAT SPORT', 'flat_sport'),
   ];
 
   static Future<int> importAll() async {
     final box = Hive.box<Channel>('channels');
+    // Remove channels imported from retired playlists.
+    const retiredTransponders = {
+      'tp_bein_playlist_list_1',
+      'tp_bein_playlist_list_2',
+      'tp_bein_playlist_list_3',
+      'tp_bein_playlist_list_4',
+      'tp_bein_playlist_list_5',
+      'tp_bein_playlist_list_6',
+      'tp_bein_playlist_fc_sports',
+    };
+
+    for (final key in box.keys.toList()) {
+      final channel = box.get(key);
+      if (channel != null &&
+          retiredTransponders.contains(channel.transponderId)) {
+        await box.delete(key);
+      }
+    }
     var added = 0;
 
     for (var p = 0; p < playlists.length; p++) {
