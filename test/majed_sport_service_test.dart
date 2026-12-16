@@ -128,7 +128,7 @@ void main() {
 
       final uri = MajedSportService.parsePlayerUri(
         html,
-        baseUri: Uri.parse('https://majedsport.lat/match/'),
+        baseUri: Uri.parse('https://majedsport.lol/match/'),
       );
 
       expect(uri.host, 'yallashot.cyou');
@@ -144,7 +144,7 @@ void main() {
 
       final uri = MajedSportService.parsePlayerUri(
         html,
-        baseUri: Uri.parse('https://majedsport.lat/match/'),
+        baseUri: Uri.parse('https://majedsport.lol/match/'),
       );
 
       expect(uri.host, 'yallashot.surf');
@@ -161,7 +161,7 @@ void main() {
 
       final uri = MajedSportService.parsePlayerUri(
         html,
-        baseUri: Uri.parse('https://majedsport.lat/match/'),
+        baseUri: Uri.parse('https://majedsport.lol/match/'),
       );
 
       expect(uri.host, 'yallashot.surf');
@@ -178,7 +178,7 @@ void main() {
       expect(
         () => MajedSportService.parsePlayerUri(
           html,
-          baseUri: Uri.parse('https://majedsport.lat/match/'),
+          baseUri: Uri.parse('https://majedsport.lol/match/'),
         ),
         throwsFormatException,
       );

@@ -65,7 +65,7 @@ class MajedSportFeed {
 }
 
 class MajedSportService {
-  static const _site = 'https://majedsport.lat/';
+  static const _site = 'https://majedsport.lol/';
   static const refreshInterval = Duration(minutes: 1);
   static const _maxBytes = 4 * 1024 * 1024;
   // Football coverage, including stoppage/extra-time allowance. A stale
@@ -334,8 +334,8 @@ class MajedSportService {
   }
 
   static bool _isMajedHost(String host) =>
-      host.toLowerCase() == 'majedsport.lat' ||
-      host.toLowerCase() == 'www.majedsport.lat';
+      host.toLowerCase() == 'majedsport.lol' ||
+      host.toLowerCase() == 'www.majedsport.lol';
 
   Future<String> _downloadText(Uri uri) async {
     final allowedHost =

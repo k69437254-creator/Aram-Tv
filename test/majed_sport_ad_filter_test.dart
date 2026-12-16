@@ -57,10 +57,10 @@ void main() {
 
     test('keeps official match and player hosts allowed even if a remote list flags them', () {
       final filter = MajedSportAdFilter.forTesting(
-        filterText: '||majedsport.lat^\n||yallashot.cyou^\n||yallashot.surf^\n',
+        filterText: '||majedsport.lol^\n||yallashot.cyou^\n||yallashot.surf^\n',
       );
       expect(
-        filter.shouldBlock(Uri.parse('https://majedsport.lat/matches-today/')),
+        filter.shouldBlock(Uri.parse('https://majedsport.lol/matches-today/')),
         isFalse,
       );
       expect(

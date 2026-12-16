@@ -30,8 +30,8 @@ class MajedSportAdFilter {
   ];
 
   static const Set<String> _protectedDomains = {
-    'majedsport.lat',
-    'www.majedsport.lat',
+    'majedsport.lol',
+    'www.majedsport.lol',
     'yallashot.cyou',
     'www.yallashot.cyou',
     'yallashot.surf',
