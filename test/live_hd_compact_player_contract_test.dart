@@ -39,6 +39,26 @@ void main() {
     expect(liveHd, isNot(contains('DropdownButton<String>')));
   });
 
+  test('source two excludes the known Go4kora site-promotion card', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+
+    expect(liveHd, contains('isSiteNoiseTitle'));
+    expect(liveHd, contains(r'go\s*4?\s*kora'));
+    expect(liveHd, contains(r'مواقع\s+(?:بث|لبث)\s+المباريات'));
+  });
+
+  test('source two player replaces provider server UI with native Aram controls', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+    final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+
+    expect(liveHd, contains('nativeProviderControls: true'));
+    expect(player, contains('ARAM_NATIVE_PROVIDER_CONTROLS'));
+    expect(player, contains('aramLiveHdProviderServersFound'));
+    expect(player, contains('publishNativeProviderServers(collectServerButtons())'));
+    expect(player, contains('Positioned.fill('));
+    expect(player, contains('جارٍ تجهيز مشغل المباراة'));
+  });
+
   test('source two player resolver shows only concise loading and unavailable messages', () {
     final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
     final resolver = liveHd.substring(liveHd.indexOf('class _LiveHdPlayerResolverState'));

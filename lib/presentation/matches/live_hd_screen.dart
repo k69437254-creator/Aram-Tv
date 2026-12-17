@@ -73,6 +73,17 @@ class _LiveHdMatch {
     return title.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
+  static bool isSiteNoiseTitle(String raw) {
+    final normalized = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return RegExp(
+      r'(?:go\s*4?\s*kora|جو\s*فور\s*كورة|'
+      r'مواقع\s+(?:بث|لبث)\s+المباريات|'
+      r'القنوات\s+الناقلة|مشاهدة\s+مباريات|جدول\s+المباريات|'
+      r'livehd7|الأسطورة|الاسطورة|بث\s+مباشر)',
+      caseSensitive: false,
+    ).hasMatch(normalized);
+  }
+
   factory _LiveHdMatch.fromMap(Map<dynamic, dynamic> map) {
     final url = Uri.parse('${map['pageUrl'] ?? map['url'] ?? ''}');
     final statusText = '${map['status'] ?? ''}'.toLowerCase();
@@ -358,7 +369,11 @@ class _LiveHdScreenState extends State<LiveHdScreen>
       if (item is! Map) continue;
       try {
         final match = _LiveHdMatch.fromMap(item);
-        if (!_isMatchPage(match.pageUri) || !seen.add(match.id)) continue;
+        if (!_isMatchPage(match.pageUri) ||
+            _LiveHdMatch.isSiteNoiseTitle(match.title) ||
+            !seen.add(match.id)) {
+          continue;
+        }
         if (match.title.trim().isEmpty) continue;
         parsed.add(match);
       } catch (_) {
@@ -452,6 +467,7 @@ class _LiveHdScreenState extends State<LiveHdScreen>
             referrerUri: uri,
             isTv: widget.isTv,
             serverOptions: serverOptions,
+            nativeProviderControls: true,
           ),
         ),
       );
@@ -678,7 +694,7 @@ class _LiveHdScreenState extends State<LiveHdScreen>
       child: SafeArea(
         child: Column(
           children: [
-            if (_progress < 100)
+            if (_progress < 100 && _matches.isEmpty && !_matchExtractionCompleted)
               const LinearProgressIndicator(minHeight: 2),
             Padding(
               padding: EdgeInsets.fromLTRB(widget.isTv ? 28 : 14, 10, widget.isTv ? 28 : 14, 8),
@@ -704,18 +720,12 @@ class _LiveHdScreenState extends State<LiveHdScreen>
             ),
             Padding(
               padding: EdgeInsets.fromLTRB(widget.isTv ? 30 : 16, 0, widget.isTv ? 30 : 16, 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.sync_rounded, size: 15, color: AppColors.textMuted),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'تحديث تلقائي كل دقيقة',
-                      style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
-                    ),
-                  ),
-                  Text('${matches.length} مباراة', style: const TextStyle(color: AppColors.textSecondary, fontSize: 11)),
-                ],
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${matches.length} مباراة',
+                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
+                ),
               ),
             ),
             Expanded(
@@ -1161,14 +1171,6 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.backgroundDeep,
-      appBar: AppBar(
-        title: const Text('تجهيز البث'),
-        leading: IconButton(
-          tooltip: 'إلغاء',
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.close_rounded),
-        ),
-      ),
       body: Stack(
         fit: StackFit.expand,
         children: [

@@ -16,6 +16,13 @@ class MatchPlayerServerOption {
   final Uri uri;
 }
 
+class _NativeProviderServerOption {
+  const _NativeProviderServerOption({required this.number, required this.label});
+
+  final int number;
+  final String label;
+}
+
 class MajedSportPlayerScreen extends StatefulWidget {
   const MajedSportPlayerScreen({
     super.key,
@@ -24,6 +31,7 @@ class MajedSportPlayerScreen extends StatefulWidget {
     required this.referrerUri,
     this.isTv = false,
     this.serverOptions = const [],
+    this.nativeProviderControls = false,
   });
 
   final Uri playerUri;
@@ -31,6 +39,7 @@ class MajedSportPlayerScreen extends StatefulWidget {
   final Uri referrerUri;
   final bool isTv;
   final List<MatchPlayerServerOption> serverOptions;
+  final bool nativeProviderControls;
 
   @override
   State<MajedSportPlayerScreen> createState() => _MajedSportPlayerScreenState();
@@ -44,6 +53,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   bool _failed = false;
   bool _isLandscape = false;
   int _selectedServerIndex = 0;
+  List<_NativeProviderServerOption> _providerServerOptions = const [];
+  int _selectedProviderServerNumber = 0;
+  int _navigationGeneration = 0;
+  bool _providerServerUserSelected = false;
   String? _currentMainFrameUrl;
   bool _allowManualMainFrameReload = false;
   String? _broadcastLogoDataUri;
@@ -92,6 +105,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       .replaceAll(
         '__ARAM_BROADCAST_BANNER_SRC__',
         _broadcastBannerDataUri ?? '',
+      )
+      .replaceAll(
+        '__ARAM_NATIVE_PROVIDER_CONTROLS__',
+        widget.nativeProviderControls ? 'true' : 'false',
       );
 
   Future<void> _restoreSystemUi() async {
@@ -173,6 +190,39 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       });
     }
   }
+  Future<void> _selectProviderServer(int number) async {
+    if (!widget.nativeProviderControls ||
+        _loading ||
+        !_providerServerOptions.any((option) => option.number == number)) {
+      return;
+    }
+    final controller = _controller;
+    if (controller == null) return;
+
+    setState(() {
+      _selectedProviderServerNumber = number;
+      _providerServerUserSelected = true;
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      await controller.evaluateJavascript(
+        source: "if (window.__aramDispatch) window.__aramDispatch('server', {number: $number});",
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 850));
+      await _injectPlayerScript(controller);
+      try {
+        await controller.evaluateJavascript(
+          source: "if (window.__aramRefreshState) window.__aramRefreshState();",
+        );
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (mounted) setState(() => _loading = false);
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _toggleLandscape() async {
     final nextLandscape = !_isLandscape;
     try {
@@ -264,20 +314,89 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     useShouldInterceptRequest: true,
                     transparentBackground: false,
                   ),
-                  onWebViewCreated: (controller) => _controller = controller,
+                  onWebViewCreated: (controller) {
+                    _controller = controller;
+                    controller.addJavaScriptHandler(
+                      handlerName: 'aramLiveHdProviderServersFound',
+                      callback: (args) async {
+                        if (!widget.nativeProviderControls || !mounted || args.isEmpty) {
+                          return false;
+                        }
+                        final payload = args.first;
+                        if (payload is! Map || payload['options'] is! List) {
+                          return false;
+                        }
+                        final merged = <int, _NativeProviderServerOption>{
+                          for (final option in _providerServerOptions)
+                            option.number: option,
+                        };
+                        for (final item in payload['options'] as List) {
+                          if (item is! Map) continue;
+                          final number = int.tryParse('${item['number'] ?? ''}') ?? 0;
+                          if (number != 1 && number != 2) continue;
+                          final label = '${item['label'] ?? ''}'
+                              .replaceAll(RegExp(r'\s+'), ' ')
+                              .trim();
+                          if (label.isEmpty || label.length > 42) continue;
+                          merged.putIfAbsent(
+                            number,
+                            () => _NativeProviderServerOption(number: number, label: label),
+                          );
+                        }
+                        final next = merged.values.toList()
+                          ..sort((a, b) => a.number.compareTo(b.number));
+                        final changed = next.length != _providerServerOptions.length ||
+                            List<bool>.generate(next.length, (index) =>
+                              next[index].number != _providerServerOptions[index].number ||
+                              next[index].label != _providerServerOptions[index].label,
+                            ).any((value) => value);
+                        if (changed && next.isNotEmpty) {
+                          setState(() {
+                            _providerServerOptions = next;
+                            if (!_providerServerUserSelected ||
+                                !next.any((item) => item.number == _selectedProviderServerNumber)) {
+                              _selectedProviderServerNumber = next.any((item) => item.number == 1)
+                                  ? 1
+                                  : next.first.number;
+                            }
+                          });
+                        }
+                        return true;
+                      },
+                    );
+                  },
                   onLoadStart: (controller, url) {
+                    _navigationGeneration++;
                     _currentMainFrameUrl = url?.toString();
                     _allowManualMainFrameReload = false;
                     if (!mounted) return;
                     setState(() {
                       _loading = true;
                       _failed = false;
+                      _providerServerOptions = const [];
+                      _selectedProviderServerNumber = 0;
+                      _providerServerUserSelected = false;
                     });
                   },
-                  onLoadStop: (controller, url) {
+                  onLoadStop: (controller, url) async {
                     if (!mounted) return;
+                    final generation = _navigationGeneration;
+                    if (!widget.nativeProviderControls) {
+                      setState(() => _loading = false);
+                      unawaited(_injectPlayerScript(controller));
+                      return;
+                    }
+                    await _injectPlayerScript(controller);
+                    try {
+                      await controller.evaluateJavascript(
+                        source: "if (window.__aramRefreshState) window.__aramRefreshState();",
+                      );
+                    } catch (_) {}
+                    // Wait for the provider DOM and its server controls to be
+                    // cleaned before the opaque cover is removed.
+                    await Future<void>.delayed(const Duration(milliseconds: 900));
+                    if (!mounted || generation != _navigationGeneration) return;
                     setState(() => _loading = false);
-                    unawaited(_injectPlayerScript(controller));
                   },
                   onReceivedError: (controller, request, error) {
                     if (request.isForMainFrame == true && mounted) {
@@ -339,7 +458,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                 const Center(
                   child: CircularProgressIndicator(color: Color(0xFFC9A75B)),
                 ),
-              if (_loading)
+              if (_loading && !widget.nativeProviderControls)
                 const Positioned(
                   top: 0,
                   left: 0,
@@ -350,7 +469,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     backgroundColor: Colors.white12,
                   ),
                 ),
-              if (_failed)
+              if (_failed && !widget.nativeProviderControls)
                 Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -441,6 +560,65 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     ),
                   ),
                 ),
+              if (widget.nativeProviderControls && _providerServerOptions.isNotEmpty)
+                Positioned(
+                  top: widget.serverOptions.length > 1 ? 72 : 12,
+                  left: 10,
+                  right: 10,
+                  child: SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: Center(
+                      child: Container(
+                        constraints: BoxConstraints(
+                          maxWidth: widget.isTv ? 980 : double.infinity,
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xE80D1420),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: const Color(0x665C4D30)),
+                        ),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final option in _providerServerOptions)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                                  child: ChoiceChip(
+                                    label: Text(
+                                      option.label,
+                                      style: TextStyle(
+                                        color: option.number == _selectedProviderServerNumber
+                                            ? const Color(0xFF10141B)
+                                            : Colors.white,
+                                        fontSize: widget.isTv ? 15 : 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    selected: option.number == _selectedProviderServerNumber,
+                                    selectedColor: const Color(0xFFC9A75B),
+                                    backgroundColor: const Color(0xCC1A2433),
+                                    side: const BorderSide(color: Color(0x555C4D30)),
+                                    showCheckmark: false,
+                                    onSelected: _loading
+                                        ? null
+                                        : (selected) {
+                                            if (selected) {
+                                              unawaited(_selectProviderServer(option.number));
+                                            }
+                                          },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (!widget.isTv)
                 Positioned(
                   right: 16,
@@ -460,6 +638,66 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     ),
                   ),
                 ),
+              if (_failed && widget.nativeProviderControls)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.cloud_off_rounded, color: Colors.white70, size: 42),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'تعذّر تحميل صفحة المشغّل. تحقق من الاتصال.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: () {
+                                setState(() {
+                                  _failed = false;
+                                  _loading = true;
+                                });
+                                _allowManualMainFrameReload = true;
+                                _controller?.reload();
+                              },
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('إعادة المحاولة'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_loading && widget.nativeProviderControls)
+                const Positioned.fill(
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(color: Color(0xFFC9A75B)),
+                          SizedBox(height: 14),
+                          Text(
+                            'جارٍ تجهيز مشغل المباراة',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
       ),
@@ -471,6 +709,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     window.__aramMajedUiInstalled = true;
 
     const CHANNEL = 'aram-majed-player-v3';
+    const ARAM_NATIVE_PROVIDER_CONTROLS = __ARAM_NATIVE_PROVIDER_CONTROLS__;
     const ARAM_BROADCAST_LOGO_SRC = '__ARAM_BROADCAST_LOGO_SRC__';
     const ARAM_BROADCAST_BANNER_SRC = '__ARAM_BROADCAST_BANNER_SRC__';
     const frameId = Math.random().toString(36).slice(2);
@@ -510,7 +749,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         element.getAttribute('aria-label'), element.getAttribute('title')].filter(Boolean).join(' '));
       // The provider labels its default source "البث الرئيسي", not "Server 1".
       if (/(?:البث|بث)\s*(?:الرئيسي|الرئيس|الأساسي|الاساسي)|(?:main|primary)\s*(?:broadcast|stream)/i.test(raw)) return 1;
+      if (ARAM_NATIVE_PROVIDER_CONTROLS && /(?:البث|بث)\s*(?:الأول|الاول|1|١)/i.test(raw)) return 1;
       if (/(?:البث|بث)\s*(?:الثاني|2|٢)|(?:السيرفر|سيرفر)\s*(?:الثاني|2|٢)|(?:server|stream)\s*2\b/i.test(raw)) return 2;
+      if (ARAM_NATIVE_PROVIDER_CONTROLS && /(?:السيرفر|سيرفر|stream|server)\s*1\b/i.test(raw)) return 1;
       const match = raw.match(/(?:server|سيرفر)\s*([12١٢])/i);
       if (!match) return 0;
       const value = match[1].replace('١', '1').replace('٢', '2');
@@ -539,8 +780,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           for (let depth = 0; parent && depth < 4; depth++, parent = parent.parentElement) {
             const rect = parent.getBoundingClientRect();
             const text = cleanText(parent.innerText || parent.textContent);
-            const one = /(?:server|سيرفر)\s*1|(?:server|سيرفر)\s*١/i.test(text);
-            const two = /(?:server|سيرفر)\s*2|(?:server|سيرفر)\s*٢/i.test(text);
+            const one = ARAM_NATIVE_PROVIDER_CONTROLS
+              ? /(?:server|stream|سيرفر|بث)\s*(?:1|١)|البث\s*(?:الأول|الاول|الرئيسي)/i.test(text)
+              : /(?:server|سيرفر)\s*1|(?:server|سيرفر)\s*١/i.test(text);
+            const two = ARAM_NATIVE_PROVIDER_CONTROLS
+              ? /(?:server|stream|سيرفر|بث)\s*(?:2|٢)|البث\s*(?:الثاني)/i.test(text)
+              : /(?:server|سيرفر)\s*2|(?:server|سيرفر)\s*٢/i.test(text);
             if (isPlayerContainer(parent)) break;
             if (rect.width > 100 && rect.height > 0 && rect.height < 190 && one && two) {
               hideElement(parent);
@@ -550,6 +795,55 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         }
       }
     }
+    function publishNativeProviderServers(buttons) {
+      if (!ARAM_NATIVE_PROVIDER_CONTROLS) return;
+      const options = [];
+      for (const number of [1, 2]) {
+        const button = (buttons[number] || []).find(el =>
+          cleanText(el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title'))
+        );
+        if (!button) continue;
+        const label = cleanText(
+          button.innerText || button.textContent ||
+          button.getAttribute('aria-label') || button.getAttribute('title')
+        ).slice(0, 42);
+        if (label) options.push({number: number, label: label});
+      }
+      if (!options.length) return;
+      const signature = options.map(option => option.number + ':' + option.label).join('|');
+      const bridge = window.flutter_inappwebview;
+      if (!bridge || typeof bridge.callHandler !== 'function') return;
+      if (window.__aramNativeProviderAcceptedSignature === signature) {
+        hideServerRows(buttons);
+        return;
+      }
+      if (window.__aramNativeProviderPendingSignature === signature) return;
+      window.__aramNativeProviderPendingSignature = signature;
+      const hideWhenAccepted = result => {
+        window.__aramNativeProviderPendingSignature = '';
+        if (result === true) {
+          window.__aramNativeProviderAcceptedSignature = signature;
+          hideServerRows(buttons);
+        }
+      };
+      try {
+        const result = bridge.callHandler('aramLiveHdProviderServersFound', {
+          frameId: frameId,
+          href: String(location.href || ''),
+          options: options
+        });
+        if (result && typeof result.then === 'function') {
+          result.then(hideWhenAccepted).catch(() => {
+            window.__aramNativeProviderPendingSignature = '';
+          });
+        } else {
+          hideWhenAccepted(result);
+        }
+      } catch (_) {
+        window.__aramNativeProviderPendingSignature = '';
+      }
+    }
+
     function removeKnownAdContainers() {
       const selectors = [
         '.adsbygoogle','ins.adsbygoogle','[id*="ad-container" i]','[class*="ad-container" i]',
@@ -1582,6 +1876,11 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     function scanAndClean() {
       preserveVideoAspectRatio();
       updateLandscapePresentation();
+      // In source two, replace the site's own server tabs with native Aram chips.
+      // This removes only the small server buttons; the video/iframe remains intact.
+      if (ARAM_NATIVE_PROVIDER_CONTROLS) {
+        publishNativeProviderServers(collectServerButtons());
+      }
       // Preserve provider server-selection and playback controls at all times.
       removeShareAndUtilityButtons();
       removeKnownAdContainers();
