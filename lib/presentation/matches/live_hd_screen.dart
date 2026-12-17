@@ -25,8 +25,6 @@ extension _LiveHdDayLabel on _LiveHdDay {
 
 enum _LiveHdStatus { live, finished, upcoming, unknown }
 
-enum _LiveHdStatusFilter { all, live, finished, upcoming }
-
 extension _LiveHdStatusLabel on _LiveHdStatus {
   String get label => switch (this) {
     _LiveHdStatus.live => 'جارية الآن',
@@ -36,14 +34,6 @@ extension _LiveHdStatusLabel on _LiveHdStatus {
   };
 }
 
-extension _LiveHdStatusFilterLabel on _LiveHdStatusFilter {
-  String get label => switch (this) {
-    _LiveHdStatusFilter.all => 'الكل',
-    _LiveHdStatusFilter.live => 'مباشر',
-    _LiveHdStatusFilter.finished => 'المنتهية',
-    _LiveHdStatusFilter.upcoming => 'القادمة',
-  };
-}
 
 class _LiveHdMatch {
   const _LiveHdMatch({
@@ -137,12 +127,11 @@ class _LiveHdScreenState extends State<LiveHdScreen>
   String _currentUrl = _homeUrl;
   List<_LiveHdMatch> _matches = const [];
   _LiveHdDay _selectedDay = _LiveHdDay.today;
-  _LiveHdStatusFilter _selectedStatus = _LiveHdStatusFilter.all;
-  String _selectedLeague = 'الكل';
   int _progress = 0;
   bool _failed = false;
   bool _sourcePageLoaded = false;
   bool _nativeListAvailable = false;
+  bool _matchExtractionCompleted = false;
   bool _canGoBack = false;
   bool _openingMatch = false;
   bool _appResumed = true;
@@ -380,12 +369,10 @@ class _LiveHdScreenState extends State<LiveHdScreen>
     setState(() {
       _matches = parsed;
       _nativeListAvailable = parsed.isNotEmpty;
+      _matchExtractionCompleted = true;
       _sourcePageLoaded = true;
       _failed = false;
       _progress = 100;
-      if (_selectedLeague != 'الكل' && !parsed.any((match) => match.league == _selectedLeague)) {
-        _selectedLeague = 'الكل';
-      }
     });
   }
 
@@ -419,6 +406,10 @@ class _LiveHdScreenState extends State<LiveHdScreen>
       _progress = 0;
       _currentUrl = _homeUrl;
       _selectedDay = _LiveHdDay.today;
+      _matches = const [];
+      _nativeListAvailable = false;
+      _matchExtractionCompleted = false;
+      _sourcePageLoaded = false;
     });
     try {
       await _controller?.loadUrl(urlRequest: URLRequest(url: WebUri(_homeUrl)));
@@ -429,7 +420,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
     if (_selectedDay == day) return;
     setState(() {
       _selectedDay = day;
-      _selectedLeague = 'الكل';
     });
     final controller = _controller;
     if (controller == null || !_sourcePageLoaded) return;
@@ -480,28 +470,7 @@ class _LiveHdScreenState extends State<LiveHdScreen>
     return slug.length > 100 ? slug.substring(0, 100) : slug;
   }
 
-  List<_LiveHdMatch> get _filteredMatches {
-    return _matches.where((match) {
-      final statusMatches = switch (_selectedStatus) {
-        _LiveHdStatusFilter.all => true,
-        _LiveHdStatusFilter.live => match.status == _LiveHdStatus.live,
-        _LiveHdStatusFilter.finished => match.status == _LiveHdStatus.finished,
-        _LiveHdStatusFilter.upcoming => match.status == _LiveHdStatus.upcoming || match.status == _LiveHdStatus.unknown,
-      };
-      final leagueMatches = _selectedLeague == 'الكل' || match.league == _selectedLeague;
-      return statusMatches && leagueMatches;
-    }).toList();
-  }
-
-  List<String> get _leagues {
-    final values = _matches
-        .map((match) => match.league?.trim() ?? '')
-        .where((league) => league.isNotEmpty && league != 'الكل')
-        .toSet()
-        .toList()
-      ..sort();
-    return ['الكل', ...values];
-  }
+  List<_LiveHdMatch> get _filteredMatches => _matches;
 
   Future<void> _syncNavigationState() async {
     final controller = _controller;
@@ -658,24 +627,13 @@ class _LiveHdScreenState extends State<LiveHdScreen>
               },
               onCreateWindow: (controller, createWindowAction) async => false,
             ),
-            if (_nativeListAvailable)
-              Positioned.fill(child: _buildNativeMatchList()),
+            Positioned.fill(child: _buildNativeMatchList()),
             if (_openingMatch)
               const Align(
                 alignment: Alignment.topCenter,
                 child: LinearProgressIndicator(
                   minHeight: 2,
                   color: AppColors.accentMint,
-                ),
-              ),
-            if (_progress < 100 && !_failed && !_nativeListAvailable)
-              Align(
-                alignment: Alignment.topCenter,
-                child: LinearProgressIndicator(
-                  value: _progress == 0 ? null : _progress / 100,
-                  minHeight: 2,
-                  backgroundColor: Colors.transparent,
-                  color: AppColors.accentPrimary,
                 ),
               ),
             if (_failed)
@@ -744,24 +702,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
                 ],
               ),
             ),
-            SizedBox(
-              height: 46,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: EdgeInsets.symmetric(horizontal: widget.isTv ? 28 : 14, vertical: 3),
-                children: [
-                  for (final filter in _LiveHdStatusFilter.values)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 7),
-                      child: ChoiceChip(
-                        label: Text(filter.label),
-                        selected: _selectedStatus == filter,
-                        onSelected: (_) => setState(() => _selectedStatus = filter),
-                      ),
-                    ),
-                ],
-              ),
-            ),
             Padding(
               padding: EdgeInsets.fromLTRB(widget.isTv ? 30 : 16, 0, widget.isTv ? 30 : 16, 8),
               child: Row(
@@ -774,38 +714,43 @@ class _LiveHdScreenState extends State<LiveHdScreen>
                       style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
                     ),
                   ),
-                  if (_leagues.length > 1)
-                    DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _leagues.contains(_selectedLeague) ? _selectedLeague : 'الكل',
-                        dropdownColor: AppColors.backgroundElevated,
-                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                        items: [
-                          for (final league in _leagues)
-                            DropdownMenuItem<String>(value: league, child: Text(league, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                        ],
-                        onChanged: (value) {
-                          if (value != null) setState(() => _selectedLeague = value);
-                        },
-                      ),
-                    ),
-                  const SizedBox(width: 8),
                   Text('${matches.length} مباراة', style: const TextStyle(color: AppColors.textSecondary, fontSize: 11)),
                 ],
               ),
             ),
             Expanded(
               child: matches.isEmpty
-                  ? RefreshIndicator(
-                      onRefresh: _refreshList,
-                      child: ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: const [
-                          SizedBox(height: 100),
-                          Center(child: Text('لا توجد مباريات ضمن التصفية الحالية.', style: TextStyle(color: AppColors.textSecondary))),
-                        ],
-                      ),
-                    )
+                  ? (_matchExtractionCompleted
+                      ? RefreshIndicator(
+                          onRefresh: _refreshList,
+                          child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [
+                              SizedBox(height: 100),
+                              Center(
+                                child: Text(
+                                  'لا توجد مباريات متاحة حاليًا.',
+                                  style: TextStyle(color: AppColors.textSecondary),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(
+                                color: AppColors.accentPrimary,
+                              ),
+                              const SizedBox(height: 14),
+                              const Text(
+                                'جارٍ تحميل مباريات المصدر الثاني...',
+                                style: TextStyle(color: AppColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ))
                   : RefreshIndicator(
                       onRefresh: _refreshList,
                       child: ListView.separated(
@@ -908,7 +853,6 @@ class _LiveHdPlayerResolver extends StatefulWidget {
 class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
   InAppWebViewController? _controller;
   bool _loading = true;
-  bool _failed = false;
   bool _searching = false;
   bool _completed = false;
   int _generation = 0;
@@ -1209,29 +1153,8 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
     if (!mounted || _completed || generation != _generation) return;
     setState(() {
       _loading = false;
-      _failed = true;
     });
     _searching = false;
-  }
-
-  Future<void> _retry() async {
-    if (!mounted) return;
-    _generation++;
-    _searching = false;
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
-    try {
-      await _controller?.reload();
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _failed = true;
-        });
-      }
-    }
   }
 
   @override
@@ -1272,7 +1195,6 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
               if (!mounted) return;
               setState(() {
                 _loading = true;
-                _failed = false;
               });
             },
             onLoadStop: (controller, url) {
@@ -1282,7 +1204,6 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
               if (request.isForMainFrame != true || !mounted || _completed) return;
               setState(() {
                 _loading = false;
-                _failed = true;
               });
             },
             shouldOverrideUrlLoading: (controller, action) async {
@@ -1309,15 +1230,14 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_loading)
-                      const CircularProgressIndicator(color: AppColors.accentPrimary)
-                    else
-                      const Icon(Icons.error_outline_rounded, color: AppColors.warning, size: 42),
-                    const SizedBox(height: 14),
+                    if (_loading) ...[
+                      const CircularProgressIndicator(color: AppColors.accentPrimary),
+                      const SizedBox(height: 14),
+                    ],
                     Text(
                       _loading
-                          ? 'جارٍ تجهيز مشغّل المباراة…'
-                          : 'لم نعثر على مشغّل صالح داخل صفحة المباراة.',
+                          ? 'جارٍ تجهيز مشغل المباراة'
+                          : 'المباراة غير متاحة حاليًا',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: AppColors.textPrimary,
@@ -1325,22 +1245,6 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    if (_loading) ...[
-                      const SizedBox(height: 7),
-                      const Text(
-                        'يتم فحص إطارات البث فقط؛ لن تُعرض صفحة الموقع.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-                      ),
-                    ],
-                    if (_failed) ...[
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => unawaited(_retry()),
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('إعادة المحاولة'),
-                      ),
-                    ],
                   ],
                 ),
               ),

@@ -28,4 +28,26 @@ void main() {
     expect(liveHd, contains('×'));
     expect(liveHd, contains('livehd7'));
   });
+
+  test('source two stays in native Aram UI and exposes only the three day choices', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+
+    expect(liveHd, contains('Positioned.fill(child: _buildNativeMatchList())'));
+    expect(liveHd, contains('for (final day in _LiveHdDay.values)'));
+    expect(liveHd, contains('جارٍ تحميل مباريات المصدر الثاني'));
+    expect(liveHd, isNot(contains('_LiveHdStatusFilter')));
+    expect(liveHd, isNot(contains('DropdownButton<String>')));
+  });
+
+  test('source two player resolver shows only concise loading and unavailable messages', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+    final resolver = liveHd.substring(liveHd.indexOf('class _LiveHdPlayerResolverState'));
+
+    expect(resolver, contains('جارٍ تجهيز مشغل المباراة'));
+    expect(resolver, contains('المباراة غير متاحة حاليًا'));
+    expect(resolver, isNot(contains('يتم فحص إطارات البث فقط')));
+    expect(resolver, isNot(contains('لم نعثر على مشغّل صالح')));
+    expect(resolver, isNot(contains('إعادة المحاولة')));
+  });
+
 }
