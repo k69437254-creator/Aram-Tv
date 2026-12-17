@@ -62,6 +62,27 @@ class _LiveHdMatch {
   final String? kickoffText;
   final String? league;
 
+  static String normaliseTitle(String raw) {
+    var title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    title = title.replaceFirst(
+      RegExp(r'^(?:مشاهدة|مشاهده|شاهد|watch)\s+(?:مباراة\s+)?', caseSensitive: false),
+      '',
+    );
+    title = title.replaceFirst(
+      RegExp(
+        r'\s*(?:بث\s+مباشر|مباشر|livehd7|الأسطورة|الاسطورة|'
+        r'لبث\s+المباريات|مشاهدة\s+مباريات|مباريات\s+اليوم|'
+        r'القنوات\s+الناقلة|البث\s+المباشر).*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    title = title.replaceFirst(RegExp(r'^مباراة\s+'), '');
+    title = title.replaceAll(RegExp(r'\s+(?:و|vs?\.?)\s+', caseSensitive: false), ' × ');
+    title = title.replaceAll(RegExp(r'[-_]+'), ' ');
+    return title.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
   factory _LiveHdMatch.fromMap(Map<dynamic, dynamic> map) {
     final url = Uri.parse('${map['pageUrl'] ?? map['url'] ?? ''}');
     final statusText = '${map['status'] ?? ''}'.toLowerCase();
@@ -72,7 +93,7 @@ class _LiveHdMatch {
         : statusText == 'upcoming'
         ? _LiveHdStatus.upcoming
         : _LiveHdStatus.unknown;
-    final givenTitle = '${map['title'] ?? ''}'.trim();
+    final givenTitle = normaliseTitle('${map['title'] ?? ''}');
     final fallback = url.pathSegments.isEmpty
         ? 'مباراة مباشرة'
         : Uri.decodeComponent(url.pathSegments.last)
@@ -80,7 +101,7 @@ class _LiveHdMatch {
               .trim();
     return _LiveHdMatch(
       id: url.toString(),
-      title: givenTitle.isEmpty ? fallback : givenTitle,
+      title: givenTitle.isEmpty ? normaliseTitle(fallback) : givenTitle,
       pageUri: url,
       status: status,
       kickoffText: _optionalText(map['kickoff']),
@@ -422,16 +443,25 @@ class _LiveHdScreenState extends State<LiveHdScreen>
   Future<void> _openMatch(Uri uri, String title) async {
     if (!mounted || _openingMatch || !_isMatchPage(uri)) return;
     setState(() => _openingMatch = true);
-    final referrer = Uri.tryParse(_currentUrl) ?? Uri.parse(_homeUrl);
     try {
+      final serverOptions = await Navigator.of(context).push<List<MatchPlayerServerOption>?>(
+        MaterialPageRoute<List<MatchPlayerServerOption>?>(
+          builder: (_) => _LiveHdPlayerResolver(matchUri: uri),
+        ),
+      );
+      if (!mounted || serverOptions == null || serverOptions.isEmpty) return;
+
+      final normalizedTitle = _LiveHdMatch.normaliseTitle(title);
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (_) => MajedSportPlayerScreen(
-            playerUri: uri,
-            matchTitle: title.trim().isEmpty ? _titleFromUri(uri) : title.trim(),
-            referrerUri: referrer,
+            playerUri: serverOptions.first.uri,
+            matchTitle: normalizedTitle.isEmpty
+                ? _LiveHdMatch.normaliseTitle(_titleFromUri(uri))
+                : normalizedTitle,
+            referrerUri: uri,
             isTv: widget.isTv,
-            sourcePagePlayerOnly: true,
+            serverOptions: serverOptions,
           ),
         ),
       );
@@ -859,6 +889,464 @@ class _LiveHdScreenState extends State<LiveHdScreen>
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Reads LiveHD's player iframe and server tabs, then returns native server
+/// options to Aram. The site page stays behind an opaque loading surface only.
+class _LiveHdPlayerResolver extends StatefulWidget {
+  const _LiveHdPlayerResolver({required this.matchUri});
+
+  final Uri matchUri;
+
+  @override
+  State<_LiveHdPlayerResolver> createState() => _LiveHdPlayerResolverState();
+}
+
+class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
+  InAppWebViewController? _controller;
+  bool _loading = true;
+  bool _failed = false;
+  bool _searching = false;
+  bool _completed = false;
+  int _generation = 0;
+
+  static const String _collectPlayerFramesScript = r'''(() => {
+    const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+    return JSON.stringify(Array.from(document.querySelectorAll('iframe,object,embed')).map(el => {
+      const rect = el.getBoundingClientRect();
+      const get = name => el.getAttribute(name) || '';
+      const style = getComputedStyle(el);
+      return {
+        tag: String(el.tagName || '').toLowerCase(),
+        src: get('src'),
+        dataSrc: get('data-src'),
+        lazySrc: get('data-lazy-src'),
+        dataUrl: get('data-url'),
+        dataEmbed: get('data-embed'),
+        dataIframe: get('data-iframe'),
+        dataPlayer: get('data-player-url'),
+        title: get('title'),
+        name: get('name'),
+        id: String(el.id || ''),
+        className: String(el.className || ''),
+        width: rect.width || 0,
+        height: rect.height || 0,
+        visible: rect.width >= 90 && rect.height >= 55 &&
+          style.display !== 'none' && style.visibility !== 'hidden',
+        parentText: clean(el.parentElement ? el.parentElement.innerText : '').slice(0, 220)
+      };
+    }));
+  })();''';
+
+  static const String _collectServerControlsScript = r'''(() => {
+    const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+    const selector = 'button,a,[role="button"],[onclick],[data-server],[data-player],' +
+      '[class*="server" i],[id*="server" i],[class*="player-tab" i],[class*="stream-tab" i]';
+    const labelOf = el => clean(
+      el.innerText || el.textContent ||
+      el.getAttribute('aria-label') || el.getAttribute('title')
+    ).slice(0, 55);
+    const serverLabel = /(?:\bserver\s*\d+|\bstream\s*\d+|سيرفر\s*\d+|بث\s*\d+|مشغل|live\s*fhd)/i;
+    const collect = () => {
+      const all = Array.from(document.querySelectorAll(selector))
+        .filter(el => {
+          const label = labelOf(el);
+          if (!label || !serverLabel.test(label)) return false;
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 &&
+            style.display !== 'none' && style.visibility !== 'hidden';
+        });
+      // Prefer the clickable leaf over a wrapper whose text contains several tabs.
+      const leaves = all.filter(el =>
+        !all.some(other => other !== el && el.contains(other) &&
+          serverLabel.test(labelOf(other)))
+      );
+      const unique = [];
+      const seen = new Set();
+      for (const el of leaves) {
+        const label = labelOf(el);
+        const key = label.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        unique.push(el);
+      }
+      return unique;
+    };
+    window.__aramLiveHdCollectServerControls = collect;
+    window.__aramLiveHdClickServer = wanted => {
+      const target = collect().find(el => labelOf(el) === clean(wanted));
+      if (!target) return false;
+      target.click();
+      return true;
+    };
+    return JSON.stringify(collect().map((el, index) => ({
+      index: index,
+      label: labelOf(el),
+      active: /\b(active|selected|current|checked|chosen)\b/i.test(
+        String(el.className || '') + ' ' +
+        String(el.getAttribute('aria-pressed') || '') + ' ' +
+        String(el.getAttribute('aria-selected') || '')
+      ) || el.getAttribute('aria-pressed') === 'true' ||
+           el.getAttribute('aria-selected') === 'true',
+      onclick: el.getAttribute('onclick') || '',
+      dataSrc: el.getAttribute('data-src') || '',
+      dataPlayer: el.getAttribute('data-player') || '',
+      href: el.getAttribute('href') || ''
+    })));
+  })();''';
+
+  static final RegExp _playerMarker = RegExp(
+    r'(?:^|[\W_-])(player|embed|stream|video|watch|broadcast|hls|live)(?:$|[\W_-])',
+    caseSensitive: false,
+  );
+  static final RegExp _adMarker = RegExp(
+    r'(?:doubleclick|googlesyndication|googleadservices|adserver|popunder|'
+    r'popcash|propeller|onclick|telegram|casino|betting|sponsor|tracker|'
+    r'analytics|banner-ad|advertisement)',
+    caseSensitive: false,
+  );
+  static final RegExp _mediaFile = RegExp(
+    r'\.(?:m3u8?|mpd|mp4|m4v|m4s|ts|aac|mp3|webm|flv|jpg|jpeg|png|gif)$',
+    caseSensitive: false,
+  );
+
+  List<dynamic> _decodeRows(dynamic raw) {
+    if (raw is List) return raw;
+    if (raw is! String || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is List ? decoded : const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Uri? _selectPlayerUri(dynamic raw) {
+    final rows = _decodeRows(raw);
+    final candidates = <({Uri uri, int score})>[];
+
+    for (final item in rows) {
+      if (item is! Map) continue;
+      final row = Map<String, dynamic>.from(
+        item.map((key, value) => MapEntry('$key', value)),
+      );
+      final tag = '${row['tag'] ?? ''}'.toLowerCase();
+      if (tag != 'iframe' && tag != 'object' && tag != 'embed') continue;
+
+      final descriptor = [
+        row['title'], row['name'], row['id'], row['className'], row['parentText'],
+      ].map((value) => '$value').join(' ').toLowerCase();
+
+      final sourceValues = <String>[
+        '${row['dataSrc'] ?? ''}',
+        '${row['lazySrc'] ?? ''}',
+        '${row['dataEmbed'] ?? ''}',
+        '${row['dataIframe'] ?? ''}',
+        '${row['dataPlayer'] ?? ''}',
+        '${row['dataUrl'] ?? ''}',
+        '${row['src'] ?? ''}',
+      ];
+      final seenForElement = <String>{};
+
+      for (var sourceIndex = 0; sourceIndex < sourceValues.length; sourceIndex++) {
+        final source = sourceValues[sourceIndex].trim();
+        if (source.isEmpty || source == 'about:blank' ||
+            source.startsWith('javascript:') || !seenForElement.add(source)) {
+          continue;
+        }
+
+        Uri uri;
+        try {
+          uri = widget.matchUri.resolve(source);
+        } catch (_) {
+          continue;
+        }
+        if (uri.scheme != 'https' || uri.host.isEmpty || _mediaFile.hasMatch(uri.path)) {
+          continue;
+        }
+        if (uri.toString() == widget.matchUri.toString()) continue;
+
+        final locationText = '${uri.host} ${uri.path} $descriptor'.toLowerCase();
+        final hasPlayerMarker = _playerMarker.hasMatch(locationText);
+        if (_adMarker.hasMatch(locationText) && !hasPlayerMarker) continue;
+
+        final sameHost = uri.host.toLowerCase() == widget.matchUri.host.toLowerCase();
+        if (sameHost && !hasPlayerMarker) continue;
+
+        var score = tag == 'iframe' ? 100 : 25;
+        if (sourceIndex < 2) score += 6;
+        if (hasPlayerMarker) score += 45;
+        if (_playerMarker.hasMatch(descriptor)) score += 18;
+        if (row['visible'] == true) score += 42;
+        if (sameHost) score -= 12;
+        if (!sameHost) score += 8;
+        if (row['visible'] == false) score -= 55;
+        if (row['width'] is num && (row['width'] as num) >= 280) score += 8;
+        if (row['height'] is num && (row['height'] as num) >= 150) score += 8;
+        if (sourceIndex == 6) score += 30;
+
+        candidates.add((uri: uri, score: score));
+      }
+    }
+
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) => b.score.compareTo(a.score));
+    final best = candidates.first;
+    return best.score >= 105 ? best.uri : null;
+  }
+
+  Future<List<MatchPlayerServerOption>> _discoverServerOptions(
+    InAppWebViewController controller,
+    Uri initialPlayerUri,
+  ) async {
+    List<dynamic> controls = const [];
+    try {
+      controls = _decodeRows(await controller.evaluateJavascript(
+        source: _collectServerControlsScript,
+      ));
+    } catch (_) {}
+
+    final validControls = <Map<String, dynamic>>[];
+    for (final item in controls) {
+      if (item is Map) {
+        validControls.add(Map<String, dynamic>.from(
+          item.map((key, value) => MapEntry('$key', value)),
+        ));
+      }
+    }
+
+    final activeIndex = validControls.indexWhere((control) => control['active'] == true);
+    final initialControlIndex = activeIndex >= 0 ? activeIndex : 0;
+    final initialLabel = validControls.isEmpty
+        ? 'المصدر الأول'
+        : '${validControls[initialControlIndex]['label'] ?? ''}'.trim();
+    final options = <MatchPlayerServerOption>[
+      MatchPlayerServerOption(
+        label: initialLabel.isEmpty ? 'المصدر الأول' : initialLabel,
+        uri: initialPlayerUri,
+      ),
+    ];
+    final seenUris = <String>{initialPlayerUri.toString()};
+    final maxControls = validControls.length > 5 ? 5 : validControls.length;
+
+    // Probe at most five server tabs while the page is covered and autoplay is
+    // blocked. This only discovers each tab's iframe address; playback stays manual.
+    for (var index = 0; index < maxControls; index++) {
+      if (!mounted || _completed) break;
+      if (index == initialControlIndex) continue;
+      final control = validControls[index];
+      final label = '${control['label'] ?? ''}'.trim();
+      if (label.isEmpty) continue;
+
+      try {
+        final clickResult = await controller.evaluateJavascript(
+          source: 'window.__aramLiveHdClickServer(${jsonEncode(label)});',
+        );
+        if (clickResult == false) continue;
+        await Future<void>.delayed(const Duration(milliseconds: 420));
+        final frames = await controller.evaluateJavascript(
+          source: _collectPlayerFramesScript,
+        );
+        final uri = _selectPlayerUri(frames);
+        if (uri == null || !seenUris.add(uri.toString())) continue;
+        options.add(MatchPlayerServerOption(label: label, uri: uri));
+      } catch (_) {
+        // A server that does not expose a separate iframe is omitted.
+      }
+    }
+
+    // Restore the tab that was active when the user selected the match.
+    if (validControls.isNotEmpty && mounted && !_completed) {
+      final label = '${validControls[initialControlIndex]['label'] ?? ''}'.trim();
+      if (label.isNotEmpty) {
+        try {
+          await controller.evaluateJavascript(
+            source: 'window.__aramLiveHdClickServer(${jsonEncode(label)});',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+        } catch (_) {}
+      }
+    }
+    return options;
+  }
+
+  Future<void> _scanForPlayer() async {
+    if (!mounted || _completed || _searching) return;
+    _searching = true;
+    final generation = ++_generation;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+
+    for (var attempt = 0; attempt < 10; attempt++) {
+      if (!mounted || _completed || generation != _generation) return;
+      final controller = _controller;
+      if (controller == null) break;
+
+      try {
+        final dynamic raw = await controller.evaluateJavascript(
+          source: _collectPlayerFramesScript,
+        );
+        final initialPlayerUri = _selectPlayerUri(raw);
+        if (initialPlayerUri != null) {
+          final options = await _discoverServerOptions(controller, initialPlayerUri);
+          if (!mounted || _completed || generation != _generation) return;
+          _completed = true;
+          Navigator.of(context).pop<List<MatchPlayerServerOption>>(options);
+          return;
+        }
+      } catch (_) {
+        // The website may create or replace its player iframe after page load.
+      }
+
+      if (attempt < 9) {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+      }
+    }
+
+    if (!mounted || _completed || generation != _generation) return;
+    setState(() {
+      _loading = false;
+      _failed = true;
+    });
+    _searching = false;
+  }
+
+  Future<void> _retry() async {
+    if (!mounted) return;
+    _generation++;
+    _searching = false;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      await _controller?.reload();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundDeep,
+      appBar: AppBar(
+        title: const Text('تجهيز البث'),
+        leading: IconButton(
+          tooltip: 'إلغاء',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.close_rounded),
+        ),
+      ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // This WebView exists only as a source resolver, never as the player UI.
+          InAppWebView(
+            initialUrlRequest: URLRequest(
+              url: WebUri(widget.matchUri.toString()),
+              headers: const {'Referer': 'https://livehd.media/'},
+            ),
+            initialSettings: InAppWebViewSettings(
+              javaScriptEnabled: true,
+              domStorageEnabled: true,
+              mediaPlaybackRequiresUserGesture: true,
+              allowsInlineMediaPlayback: true,
+              supportMultipleWindows: false,
+              javaScriptCanOpenWindowsAutomatically: false,
+              thirdPartyCookiesEnabled: true,
+              safeBrowsingEnabled: true,
+              supportZoom: false,
+              useShouldOverrideUrlLoading: true,
+            ),
+            onWebViewCreated: (controller) => _controller = controller,
+            onLoadStart: (controller, url) {
+              if (!mounted) return;
+              setState(() {
+                _loading = true;
+                _failed = false;
+              });
+            },
+            onLoadStop: (controller, url) {
+              if (mounted) unawaited(_scanForPlayer());
+            },
+            onReceivedError: (controller, request, error) {
+              if (request.isForMainFrame != true || !mounted || _completed) return;
+              setState(() {
+                _loading = false;
+                _failed = true;
+              });
+            },
+            shouldOverrideUrlLoading: (controller, action) async {
+              final uri = action.request.url;
+              if (uri == null ||
+                  (uri.scheme != 'https' && uri.scheme != 'http')) {
+                return NavigationActionPolicy.CANCEL;
+              }
+              // Iframes must be allowed to load so their current URLs can be read.
+              if (!action.isForMainFrame) return NavigationActionPolicy.ALLOW;
+              final host = uri.host.toLowerCase();
+              final sameSite = host == 'livehd.media' || host.endsWith('.livehd.media');
+              return sameSite
+                  ? NavigationActionPolicy.ALLOW
+                  : NavigationActionPolicy.CANCEL;
+            },
+            onCreateWindow: (controller, action) async => false,
+          ),
+          ColoredBox(
+            color: AppColors.backgroundDeep,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_loading)
+                      const CircularProgressIndicator(color: AppColors.accentPrimary)
+                    else
+                      const Icon(Icons.error_outline_rounded, color: AppColors.warning, size: 42),
+                    const SizedBox(height: 14),
+                    Text(
+                      _loading
+                          ? 'جارٍ تجهيز مشغّل المباراة…'
+                          : 'لم نعثر على مشغّل صالح داخل صفحة المباراة.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (_loading) ...[
+                      const SizedBox(height: 7),
+                      const Text(
+                        'يتم فحص إطارات البث فقط؛ لن تُعرض صفحة الموقع.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                      ),
+                    ],
+                    if (_failed) ...[
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: () => unawaited(_retry()),
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
