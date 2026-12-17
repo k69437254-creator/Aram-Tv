@@ -135,3 +135,28 @@ test('source two hides its provider document without disabling match extraction'
     expect(picker, contains('MaterialPageRoute<void>('));
   });
 }
+
+
+test('source two redesign uses local stadium artwork and the gold source cards', () {
+  final picker = File('lib/presentation/matches/sports_source_picker_screen.dart').readAsStringSync();
+  final stadium = File('lib/presentation/matches/aram_stadium_background.dart').readAsStringSync();
+  expect(picker, contains('AramStadiumBackground()'));
+  expect(picker, contains('بث مباشر بجودة عالية'));
+  expect(picker, contains('مشاهدة داخل التطبيق'));
+  expect(picker, contains('MaterialPageRoute<void>('));
+  expect(picker, contains('transitionDuration: Duration.zero'));
+  expect(stadium, contains('class _AramStadiumPainter extends CustomPainter'));
+});
+
+test('source two renders club crests captured from the site match-card images', () {
+  final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+  expect(liveHd, contains('teamLogoUrls: teamLogoUrls'));
+  expect(liveHd, contains('img.getAttribute(\'data-src\')'));
+  expect(liveHd, contains('Image.network('));
+  expect(liveHd, contains('errorBuilder:'));
+  expect(liveHd, contains('AramStadiumBackground()'));
+  // The existing player route and server resolver remain part of the flow.
+  expect(liveHd, contains('_LiveHdPlayerResolver'));
+  expect(liveHd, contains('MajedSportPlayerScreen('));
+  expect(liveHd, contains('options.first.uri'));
+});

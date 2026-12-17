@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/theme/app_theme.dart';
+import 'aram_stadium_background.dart';
 import 'majed_sport_player_screen.dart';
 
 enum _LiveHdDay { yesterday, today, tomorrow }
@@ -44,6 +45,7 @@ class _LiveHdMatch {
     required this.status,
     this.kickoffText,
     this.league,
+    this.teamLogoUrls = const [],
   });
 
   final String id;
@@ -52,6 +54,7 @@ class _LiveHdMatch {
   final _LiveHdStatus status;
   final String? kickoffText;
   final String? league;
+  final List<String> teamLogoUrls;
 
   static String normaliseTitle(String raw) {
     var title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -96,6 +99,19 @@ class _LiveHdMatch {
         ? _LiveHdStatus.upcoming
         : _LiveHdStatus.unknown;
     final givenTitle = normaliseTitle('${map['title'] ?? ''}');
+    final rawLogoUrls = map['teamLogoUrls'];
+    final teamLogoUrls = rawLogoUrls is List
+        ? rawLogoUrls
+            .map((value) => '$value'.trim())
+            .where((value) {
+              final logoUri = Uri.tryParse(value);
+              return logoUri != null &&
+                  (logoUri.scheme == 'https' || logoUri.scheme == 'http') &&
+                  logoUri.host.isNotEmpty;
+            })
+            .take(2)
+            .toList(growable: false)
+        : const <String>[];
     final fallback = url.pathSegments.isEmpty
         ? 'مباراة مباشرة'
         : Uri.decodeComponent(url.pathSegments.last)
@@ -108,6 +124,7 @@ class _LiveHdMatch {
       status: status,
       kickoffText: _optionalText(map['kickoff']),
       league: _optionalText(map['league']),
+      teamLogoUrls: teamLogoUrls,
     );
   }
 
@@ -251,6 +268,23 @@ class _LiveHdScreenState extends State<LiveHdScreen>
         .filter(name => name && !/logo|image|team|club/i.test(name))
         .filter((name, index, items) => items.indexOf(name) === index)
         .slice(0, 4);
+      // Use only the two team-labelled images already present in the site's match card.
+      // These are presentation assets; the match page URL and player iframe are unchanged.
+      const teamLogoUrls = chosenImages.map(img => {
+        const label = clean(img.getAttribute('alt') || img.getAttribute('title') || img.getAttribute('data-team'));
+        if (!label || !imageNames.includes(label)) return null;
+        const source = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') ||
+          img.currentSrc || img.getAttribute('src') || '';
+        try {
+          const imageUrl = new URL(source, location.href);
+          if (imageUrl.protocol !== 'https:' && imageUrl.protocol !== 'http:') return null;
+          return { label: label, url: imageUrl.href };
+        } catch (_) { return null; }
+      }).filter(Boolean)
+        .filter((row, index, rows) => rows.findIndex(item => item.url === row.url) === index)
+        .slice(0, 2)
+        .reverse()
+        .map(row => row.url);
       let title = clean(anchor.getAttribute('aria-label') || anchor.title);
       if (!title && imageNames.length >= 2) title = imageNames.slice(0, 2).reverse().join(' × ');
       if (!title) {
@@ -275,7 +309,8 @@ class _LiveHdScreenState extends State<LiveHdScreen>
         title: title,
         status: chosenStatus,
         kickoff: clock ? clean(clock[0]) : '',
-        league: leagueNodes.length ? leagueNodes[0] : (leagueMatch ? clean(leagueMatch[0]) : '')
+        league: leagueNodes.length ? leagueNodes[0] : (leagueMatch ? clean(leagueMatch[0]) : ''),
+        teamLogoUrls: teamLogoUrls
       });
     }
     const result = Array.from(unique.values()).slice(0, 100);
@@ -555,7 +590,17 @@ class _LiveHdScreenState extends State<LiveHdScreen>
       child: Scaffold(
         backgroundColor: AppColors.backgroundDeep,
         appBar: AppBar(
-          title: const Text('المصدر الثاني'),
+          backgroundColor: const Color(0xEE0B111C),
+          elevation: 0,
+          centerTitle: true,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.shield_moon_rounded, color: AppColors.accentGold, size: 23),
+              const SizedBox(width: 7),
+              const Text('المصدر الثاني', style: TextStyle(color: AppColors.accentGold, fontWeight: FontWeight.w900)),
+            ],
+          ),
           leading: IconButton(
             tooltip: 'اختيار المصدر',
             onPressed: () => unawaited(_goBack()),
@@ -721,164 +766,302 @@ class _LiveHdScreenState extends State<LiveHdScreen>
 
   Widget _buildNativeMatchList() {
     final matches = _filteredMatches;
-    return ColoredBox(
-      color: AppColors.backgroundDeep,
-      child: SafeArea(
-        child: Column(
-          children: [
-            if (_progress < 100 && _matches.isEmpty && !_matchExtractionCompleted)
-              const LinearProgressIndicator(minHeight: 2),
-            Padding(
-              padding: EdgeInsets.fromLTRB(widget.isTv ? 28 : 14, 10, widget.isTv ? 28 : 14, 8),
-              child: Row(
-                children: [
-                  for (final day in _LiveHdDay.values)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: ChoiceChip(
-                          label: SizedBox(
-                            width: double.infinity,
-                            child: Text(day.appLabel, textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: widget.isTv ? 16 : 13, fontWeight: FontWeight.w700)),
-                          ),
-                          selected: _selectedDay == day,
-                          onSelected: (_) => unawaited(_selectDay(day)),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const AramStadiumBackground(),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xB9070B14), Color(0x8A070B14), Color(0xC9070B14)],
             ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(widget.isTv ? 30 : 16, 0, widget.isTv ? 30 : 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '${matches.length} مباراة',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
-                ),
-              ),
-            ),
-            Expanded(
-              child: matches.isEmpty
-                  ? (_matchExtractionCompleted
-                      ? RefreshIndicator(
-                          onRefresh: _refreshList,
-                          child: ListView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            children: const [
-                              SizedBox(height: 100),
-                              Center(
-                                child: Text(
-                                  'لا توجد مباريات متاحة حاليًا.',
-                                  style: TextStyle(color: AppColors.textSecondary),
+          ),
+        ),
+        SafeArea(
+          child: Column(
+            children: [
+              if (_progress < 100 && _matches.isEmpty && !_matchExtractionCompleted)
+                const LinearProgressIndicator(minHeight: 2),
+              Padding(
+                padding: EdgeInsets.fromLTRB(widget.isTv ? 28 : 14, 12, widget.isTv ? 28 : 14, 10),
+                child: Row(
+                  children: [
+                    for (final day in _LiveHdDay.values)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            label: SizedBox(
+                              width: double.infinity,
+                              child: Text(
+                                day.appLabel,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: _selectedDay == day ? AppColors.accentGold : AppColors.textSecondary,
+                                  fontSize: widget.isTv ? 16 : 13,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
-                            ],
+                            ),
+                            selected: _selectedDay == day,
+                            selectedColor: const Color(0xFF45371F),
+                            backgroundColor: const Color(0xD9162030),
+                            side: BorderSide(
+                              color: _selectedDay == day
+                                  ? AppColors.accentGold.withOpacity(.88)
+                                  : AppColors.goldHairline.withOpacity(.52),
+                              width: _selectedDay == day ? 1.35 : 1,
+                            ),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+                            showCheckmark: _selectedDay == day,
+                            checkmarkColor: AppColors.accentGold,
+                            onSelected: (_) => unawaited(_selectDay(day)),
                           ),
-                        )
-                      : Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const CircularProgressIndicator(
-                                color: AppColors.accentPrimary,
-                              ),
-                              const SizedBox(height: 14),
-                              const Text(
-                                'جارٍ تحميل مباريات المصدر الثاني...',
-                                style: TextStyle(color: AppColors.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ))
-                  : RefreshIndicator(
-                      onRefresh: _refreshList,
-                      child: ListView.separated(
-                        padding: EdgeInsets.fromLTRB(widget.isTv ? 28 : 12, 4, widget.isTv ? 28 : 12, 26),
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        itemCount: matches.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) => _matchCard(matches[index]),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(widget.isTv ? 30 : 19, 1, widget.isTv ? 30 : 19, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'مباريات ${_selectedDay.appLabel}',
+                        style: const TextStyle(color: AppColors.accentGold, fontSize: 12, fontWeight: FontWeight.w800),
                       ),
                     ),
-            ),
-          ],
+                    Text(
+                      '${matches.length} مباراة',
+                      style: const TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.sports_soccer_rounded, color: AppColors.accentGold, size: 16),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: matches.isEmpty
+                    ? (_matchExtractionCompleted
+                        ? RefreshIndicator(
+                            onRefresh: _refreshList,
+                            child: ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: const [
+                                SizedBox(height: 100),
+                                Center(
+                                  child: Text(
+                                    'لا توجد مباريات متاحة حاليًا.',
+                                    style: TextStyle(color: AppColors.textSecondary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const CircularProgressIndicator(color: AppColors.accentPrimary),
+                                const SizedBox(height: 14),
+                                const Text(
+                                  'جارٍ تحميل مباريات المصدر الثاني...',
+                                  style: TextStyle(color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ))
+                    : RefreshIndicator(
+                        onRefresh: _refreshList,
+                        child: ListView.separated(
+                          padding: EdgeInsets.fromLTRB(widget.isTv ? 28 : 13, 5, widget.isTv ? 28 : 13, 28),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          itemCount: matches.length,
+                          separatorBuilder: (_, __) => SizedBox(height: widget.isTv ? 14 : 10),
+                          itemBuilder: (context, index) => _matchCard(matches[index]),
+                        ),
+                      ),
+              ),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
   Widget _matchCard(_LiveHdMatch match) {
     final statusColor = switch (match.status) {
-      _LiveHdStatus.live => AppColors.accentPrimary,
+      _LiveHdStatus.live => AppColors.accentMint,
       _LiveHdStatus.finished => AppColors.textMuted,
       _LiveHdStatus.upcoming => AppColors.accentGold,
       _LiveHdStatus.unknown => AppColors.textSecondary,
     };
-    return Card(
-      color: AppColors.backgroundElevated,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: _openingMatch ? null : () => unawaited(_openMatch(match.pageUri, match.title)),
-        child: Padding(
-          padding: EdgeInsets.all(widget.isTv ? 18 : 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      match.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textDirection: TextDirection.rtl,
-                      style: TextStyle(color: AppColors.textPrimary, fontSize: widget.isTv ? 19 : 15, fontWeight: FontWeight.w800),
+    final firstLogo = match.teamLogoUrls.isNotEmpty ? match.teamLogoUrls[0] : null;
+    final secondLogo = match.teamLogoUrls.length > 1 ? match.teamLogoUrls[1] : null;
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(23),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF303443), Color(0xFF172131), Color(0xFF101724)],
+        ),
+        border: Border.all(color: const Color(0xFFB59A63).withOpacity(.82), width: 1.25),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(.42), blurRadius: 17, offset: const Offset(0, 8)),
+          BoxShadow(color: AppColors.accentGold.withOpacity(.11), blurRadius: 17, spreadRadius: -4),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(19),
+            border: Border.all(color: Colors.white.withOpacity(.10)),
+            gradient: const LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: [Color(0xFF1B2637), Color(0xFF101725)],
+            ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: _openingMatch ? null : () => unawaited(_openMatch(match.pageUri, match.title)),
+              child: Padding(
+                padding: EdgeInsets.all(widget.isTv ? 17 : 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        _teamLogo(firstLogo),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            match.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.rtl,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: widget.isTv ? 20 : 16,
+                              height: 1.25,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _teamLogo(secondLogo),
+                        const SizedBox(width: 9),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: statusColor.withOpacity(.13),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: statusColor.withOpacity(.72)),
+                          ),
+                          child: Text(
+                            match.status.label,
+                            style: TextStyle(color: statusColor, fontSize: widget.isTv ? 12 : 10, fontWeight: FontWeight.w900),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                    decoration: BoxDecoration(color: statusColor.withOpacity(0.12), borderRadius: BorderRadius.circular(20)),
-                    child: Text(match.status.label, style: TextStyle(color: statusColor, fontSize: widget.isTv ? 12 : 10, fontWeight: FontWeight.w700)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  if (match.kickoffText != null) ...[
-                    const Icon(Icons.schedule_rounded, size: 15, color: AppColors.textMuted),
-                    const SizedBox(width: 5),
-                    Text(match.kickoffText!, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                    SizedBox(height: widget.isTv ? 17 : 12),
+                    Row(
+                      children: [
+                        if (match.league != null && match.league!.isNotEmpty)
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF594A2B).withOpacity(.54),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: AppColors.accentGold.withOpacity(.43)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.emoji_events_rounded, color: AppColors.accentGold, size: 14),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      match.league!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: AppColors.accentGold, fontSize: 11, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        const Spacer(),
+                        if (match.kickoffText != null) ...[
+                          const Icon(Icons.schedule_rounded, size: 15, color: AppColors.textMuted),
+                          const SizedBox(width: 5),
+                          Text(
+                            match.kickoffText!,
+                            style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 11),
+                        ],
+                        Container(
+                          width: widget.isTv ? 47 : 40,
+                          height: widget.isTv ? 47 : 40,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const RadialGradient(colors: [Color(0xFFFFE5A0), Color(0xFFC39749), Color(0xFF5D4826)]),
+                            border: Border.all(color: const Color(0xFFFFE7B1), width: 1.3),
+                            boxShadow: [BoxShadow(color: AppColors.accentGold.withOpacity(.42), blurRadius: 15)],
+                          ),
+                          child: Icon(Icons.play_arrow_rounded, color: const Color(0xFF171B24), size: widget.isTv ? 30 : 26),
+                        ),
+                      ],
+                    ),
                   ],
-                  if (match.league != null) ...[
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(match.league!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                    ),
-                  ] else
-                    const Spacer(),
-                  const SizedBox(width: 9),
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: const BoxDecoration(color: AppColors.accentPrimary, shape: BoxShape.circle),
-                    child: const Icon(Icons.play_arrow_rounded, color: AppColors.backgroundDeep, size: 24),
-                  ),
-                ],
+                ),
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _teamLogo(String? imageUrl) {
+    return Container(
+      width: widget.isTv ? 46 : 38,
+      height: widget.isTv ? 46 : 38,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(colors: [Color(0xFF4E422B), Color(0xFF151D29)]),
+        border: Border.all(color: AppColors.accentGold.withOpacity(.68), width: 1.1),
+        boxShadow: [BoxShadow(color: AppColors.accentGold.withOpacity(.12), blurRadius: 9)],
+      ),
+      child: ClipOval(
+        child: imageUrl == null
+            ? const Icon(Icons.shield_rounded, color: AppColors.accentGold, size: 23)
+            : Image.network(
+                imageUrl,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => const Icon(Icons.shield_rounded, color: AppColors.accentGold, size: 23),
+              ),
+      ),
+    );
+  }
+
 }
 
 /// One opaque route owns both phases. The resolver is replaced in-place by the
