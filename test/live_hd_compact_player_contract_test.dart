@@ -173,7 +173,9 @@ test('source two renders club crests captured from the site match-card images', 
     final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
     expect(liveHd, contains('largeVisibleFrame'));
     expect(liveHd, contains('attempt < 28'));
-    expect(liveHd, contains('_retryPlayerScan'));
+    // The resolver scans repeatedly on its own; no manual retry control is rendered.
+    expect(liveHd, contains('Future<void> _scanForPlayer() async {'));
+    expect(liveHd, isNot(contains('_retryPlayerScan')));
     expect(liveHd, contains("uri.scheme != 'https' && uri.scheme != 'http'"));
   });
 }
