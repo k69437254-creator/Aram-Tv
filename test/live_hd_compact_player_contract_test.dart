@@ -101,4 +101,37 @@ void main() {
     expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
   });
 
+
+
+test('source two hides its provider document without disabling match extraction', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+
+    expect(liveHd, contains('_hideOriginalSiteUiScript'));
+    expect(liveHd, contains('initialUserScripts: UnmodifiableListView<UserScript>(['));
+    expect(liveHd, contains('UserScriptInjectionTime.AT_DOCUMENT_START'));
+    expect(liveHd, contains('forMainFrameOnly: false'));
+    expect(liveHd, contains('opacity: 0 !important;'));
+    expect(liveHd, contains('pointer-events: none !important;'));
+
+    // The document remains loaded and scriptable for the native match list.
+    expect(liveHd, contains('_syncCurrentPageState();'));
+    expect(liveHd, contains('_extractMatches'));
+    expect(liveHd, contains('_LiveHdPlayerResolver'));
+    expect(liveHd, contains('MajedSportPlayerScreen('));
+  });
+
+  test('source two opens and closes on an opaque zero-duration route', () {
+    final picker = File('lib/presentation/matches/sports_source_picker_screen.dart')
+        .readAsStringSync();
+
+    expect(picker, contains('PageRouteBuilder<void>('));
+    expect(picker, contains('opaque: true'));
+    expect(picker, contains('transitionDuration: Duration.zero'));
+    expect(picker, contains('reverseTransitionDuration: Duration.zero'));
+    expect(picker, contains('LiveHdScreen(isTv: isTv)'));
+
+    // Source one keeps its own screen and the existing MaterialPageRoute.
+    expect(picker, contains('MajedSportScreen(isTv: isTv)'));
+    expect(picker, contains('MaterialPageRoute<void>('));
+  });
 }

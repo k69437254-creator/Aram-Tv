@@ -12,11 +12,22 @@ class SportsSourcePickerScreen extends StatelessWidget {
   final bool isTv;
 
   void _openSource(BuildContext context, {required bool second}) {
+    if (second) {
+      Navigator.of(context).push<void>(
+        PageRouteBuilder<void>(
+          opaque: true,
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, __, ___) => LiveHdScreen(isTv: isTv),
+        ),
+      );
+      return;
+    }
+
+    // Keep source one's existing navigation and playback behavior unchanged.
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => second
-            ? LiveHdScreen(isTv: isTv)
-            : MajedSportScreen(isTv: isTv),
+        builder: (_) => MajedSportScreen(isTv: isTv),
       ),
     );
   }

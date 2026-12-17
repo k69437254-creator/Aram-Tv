@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -132,6 +133,33 @@ class _LiveHdScreenState extends State<LiveHdScreen>
     with WidgetsBindingObserver {
   static const String _homeUrl = 'https://livehd.media/';
   static const Duration _refreshInterval = Duration(minutes: 1);
+
+  // The LiveHD document is only a hidden DOM source. Match extraction and
+  // navigation scripts continue to run, while no provider UI is ever painted.
+  static const String _hideOriginalSiteUiScript = r'''(() => {
+    const styleId = '__aram_source_two_document_cover';
+    const styleText = `
+      html, body, body * {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    `;
+    const install = () => {
+      const root = document.documentElement;
+      if (!root) return;
+      let style = root.querySelector('#' + styleId);
+      if (!style) {
+        style = document.createElement('style');
+        style.id = styleId;
+        style.textContent = styleText;
+        (root.head || root).appendChild(style);
+      }
+    };
+    install();
+    const observer = new MutationObserver(install);
+    observer.observe(document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', install, { once: true });
+  })();''';
 
   InAppWebViewController? _controller;
   Timer? _refreshTimer;
@@ -550,6 +578,13 @@ class _LiveHdScreenState extends State<LiveHdScreen>
           children: [
             InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_homeUrl)),
+              initialUserScripts: UnmodifiableListView<UserScript>([
+                UserScript(
+                  source: _hideOriginalSiteUiScript,
+                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                  forMainFrameOnly: false,
+                ),
+              ]),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
