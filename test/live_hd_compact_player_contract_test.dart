@@ -134,8 +134,6 @@ test('source two hides its provider document without disabling match extraction'
     expect(picker, contains('MajedSportScreen(isTv: isTv)'));
     expect(picker, contains('MaterialPageRoute<void>('));
   });
-}
-
 
 test('source two redesign uses local stadium artwork and the gold source cards', () {
   final picker = File('lib/presentation/matches/sports_source_picker_screen.dart').readAsStringSync();
@@ -160,3 +158,4 @@ test('source two renders club crests captured from the site match-card images', 
   expect(liveHd, contains('MajedSportPlayerScreen('));
   expect(liveHd, contains('options.first.uri'));
 });
+}
