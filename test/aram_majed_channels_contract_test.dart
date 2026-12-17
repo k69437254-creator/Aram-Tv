@@ -20,7 +20,7 @@ void main() {
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
   });
 
-  test('source one uses source two's stadium, match-card design and Majed-site crests', () {
+  test("source one uses source two's stadium, match-card design and Majed-site crests", () {
     final screen = File('lib/presentation/matches/majed_sport_screen.dart').readAsStringSync();
     final service = File('lib/services/sports/majed_sport_service.dart').readAsStringSync();
 
