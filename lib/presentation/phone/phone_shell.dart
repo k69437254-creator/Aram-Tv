@@ -7,7 +7,7 @@ import '../announcements/announcements_screen.dart';
 import 'screens/phone_home_screen.dart';
 import '../bein_sports_screen.dart';
 import '../matches/match_guide_screen.dart';
-import '../matches/majed_sport_screen.dart';
+import '../matches/sports_source_picker_screen.dart';
 import 'screens/phone_settings_screen.dart';
 import 'screens/studio_hub_screen.dart';
 
@@ -62,7 +62,7 @@ class _PhoneShellState extends State<PhoneShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      const MajedSportScreen(),
+      const SportsSourcePickerScreen(),
       const PhoneHomeScreen(),
       const BeinSportsScreen(isTv: false),
       MatchGuideScreen(isActive: _index == 3),

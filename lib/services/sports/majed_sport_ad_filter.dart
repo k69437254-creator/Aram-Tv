@@ -30,6 +30,8 @@ class MajedSportAdFilter {
   ];
 
   static const Set<String> _protectedDomains = {
+    'livehd.media',
+    'www.livehd.media',
     'majedsport.lol',
     'www.majedsport.lol',
     'yallashot.cyou',
@@ -57,6 +59,7 @@ class MajedSportAdFilter {
 
   final Set<String> _blockedDomains = <String>{};
   final Set<String> _allowedDomains = <String>{};
+  final Set<String> _discoveredPlayerDomains = <String>{};
   Future<void>? _initialization;
   int loadedFilterLists = 0;
 
@@ -146,11 +149,32 @@ class MajedSportAdFilter {
     return MajedSportAdDomainRule(domain, exception: exception);
   }
 
+  /// Register the player host selected from the current match page. This
+  /// prevents a freshly changed provider hostname from being blocked merely
+  /// because a downloaded ad list contains a broad or outdated rule.
+  void registerPlayerDomain(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https' || uri.userInfo.isNotEmpty) {
+      return;
+    }
+    final host = uri.host.toLowerCase();
+    if (!_validDomain.hasMatch(host) ||
+        InternetAddress.tryParse(host) != null ||
+        host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        (uri.hasPort && uri.port != 443)) {
+      return;
+    }
+    _discoveredPlayerDomains.add(host);
+  }
+
   bool shouldBlock(Uri uri) {
     if (uri.scheme != 'https' && uri.scheme != 'http') return false;
     final host = uri.host.toLowerCase();
     if (host.isEmpty || _isMediaRequest(uri)) return false;
-    if (_matchesAny(host, _protectedDomains)) return false;
+    if (_matchesAny(host, _protectedDomains) ||
+        _discoveredPlayerDomains.contains(host)) return false;
     if (_matchesAny(host, _allowedDomains)) return false;
     return _matchesAny(host, _blockedDomains);
   }

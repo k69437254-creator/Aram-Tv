@@ -3,6 +3,14 @@ import 'package:aram_tv/services/sports/majed_sport_ad_filter.dart';
 
 void main() {
   group('MajedSportAdFilter', () {
+    test('keeps the second source domain out of the ad block list', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '||livehd.media^\n||www.livehd.media^\n',
+      );
+      expect(filter.shouldBlock(Uri.parse('https://livehd.media/')), isFalse);
+      expect(filter.shouldBlock(Uri.parse('https://www.livehd.media/matches/test/')), isFalse);
+    });
+
     test('parses domain blocking rules from EasyList format', () {
       final rule = MajedSportAdFilter.parseDomainRule(
         '||ads.example.test^\$script,third-party',
@@ -45,6 +53,45 @@ void main() {
       expect(filter.shouldBlock(Uri.parse('https://ads.example.test/ad.js')), isTrue);
       expect(filter.shouldBlock(Uri.parse('https://sub.ads.example.test/ad.js')), isTrue);
       expect(filter.shouldBlock(Uri.parse('https://notads.example.test/ad.js')), isFalse);
+    });
+
+    test('protects a newly discovered player domain from stale ad-list matches', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '||new-stream-provider.example^\n',
+      );
+      final player = Uri.parse('https://new-stream-provider.example/embed/match');
+      expect(filter.shouldBlock(player), isTrue);
+      filter.registerPlayerDomain(player);
+      expect(filter.shouldBlock(player), isFalse);
+      expect(
+        filter.shouldBlock(Uri.parse('https://new-stream-provider.example/ad.js')),
+        isFalse,
+      );
+      // The discovered player host is trusted exactly, not as a blanket
+      // allow rule for every subdomain. A separately listed child host
+      // must remain subject to the block list.
+      expect(
+        filter.shouldBlock(Uri.parse('https://ads.new-stream-provider.example/ad.js')),
+        isTrue,
+      );
+    });
+
+    test('does not trust discovered player domains with unsafe ports or IPs', () {
+      final filter = MajedSportAdFilter.forTesting(
+        filterText: '||new-stream-provider.example^\n',
+      );
+      filter.registerPlayerDomain(
+        Uri.parse('https://new-stream-provider.example:8443/embed/player'),
+      );
+      filter.registerPlayerDomain(
+        Uri.parse('https://192.0.2.10/embed/player'),
+      );
+      expect(
+        filter.shouldBlock(
+          Uri.parse('https://new-stream-provider.example/ad.js'),
+        ),
+        isTrue,
+      );
     });
 
     test('honors filter exceptions and protects the Majed player', () {
