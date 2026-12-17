@@ -109,7 +109,7 @@ void main() {
 
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
     expect(player, contains('this.nativeProviderControls = false'));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, contains('supportZoom: false'));
     expect(player, contains('safeBrowsingEnabled: true'));
   });

@@ -20,7 +20,7 @@ void main() {
     expect(player, contains('widget.serverOptions.length > 1'));
     expect(player, contains('_selectExternalServer'));
     expect(player, isNot(contains('sourcePagePlayerOnly')));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
     expect(player, contains('required this.referrerUri'));
   });
@@ -94,19 +94,19 @@ void main() {
 
   test('source two keeps the site covered until actual playback or unavailable state', () {
     final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
-    expect(player, contains('Future<bool> _waitForSourceTwoPlayback('));
-    expect(player, contains('Future<void> _monitorSourceTwoPlayback('));
+    expect(player, contains('Future<bool> _waitForAutomaticPlayback('));
+    expect(player, contains('Future<void> _monitorAutomaticPlayback('));
     expect(player, isNot(contains('_sourceTwoPlaybackPending')));
-    expect(player, contains('await _waitForSourceTwoPlayback(controller, generation);'));
+    expect(player, contains('await _waitForAutomaticPlayback(controller, generation);'));
     expect(player, isNot(contains('_failed = !ready;')));
     expect(player, isNot(contains('IgnorePointer(')));
-    expect(player, contains('if (_loading && widget.nativeProviderControls)'));
+    expect(player, contains('if (_loading && (widget.nativeProviderControls || widget.autoStartPlayback))'));
     expect(player, contains('المباراة غير متاحة حاليًا'));
     expect(
       player,
       isNot(contains("await Future<void>.delayed(const Duration(milliseconds: 900));")),
     );
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
   });
 
 
@@ -194,9 +194,9 @@ test('source two hides the autoplay notice but keeps playback confirmation activ
 
     expect(player, isNot(contains('لم يتأكد التشغيل التلقائي')));
     expect(player, isNot(contains('_sourceTwoPlaybackPending')));
-    expect(player, contains('Future<bool> _waitForSourceTwoPlayback('));
-    expect(player, contains('await _waitForSourceTwoPlayback(controller, generation);'));
-    expect(player, contains('unawaited(_monitorSourceTwoPlayback(controller, generation));'));
+    expect(player, contains('Future<bool> _waitForAutomaticPlayback('));
+    expect(player, contains('await _waitForAutomaticPlayback(controller, generation);'));
+    expect(player, contains('unawaited(_monitorAutomaticPlayback(controller, generation));'));
   });
 
   test('source two hides its exact update control without hiding play controls', () {

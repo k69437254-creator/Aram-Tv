@@ -31,7 +31,7 @@ void main() {
   });
 
   test('WebView native gesture policy is used without intercepting media play', () {
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, isNot(contains('prototype.play = function (...args)')));
     expect(player, isNot(contains('window.__aramUserPlaybackRequested')));
     expect(player, isNot(contains('function enforceManualPlaybackPolicy()')));
@@ -39,16 +39,19 @@ void main() {
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
-  test('source one stays manual while source two starts with audio enabled', () {
+  test('source one autoplay is opt-in while configured playback starts with audio enabled', () {
+    expect(player, contains('this.autoStartPlayback = false'));
+    expect(player, contains('autoStartPlayback: true'));
+    expect(player, contains('const ARAM_AUTO_START_PLAYBACK = __ARAM_AUTO_START_PLAYBACK__;'));
     expect(player, contains('function setMediaAudioEnabled()'));
     expect(player, contains('media.muted = false;'));
     expect(player, contains('media.volume = 1;'));
     expect(player, contains('player.setMute(false)'));
     expect(player, contains('player.setVolume(100)'));
     expect(player, contains('player.muted(false)'));
-    expect(player, contains('function attemptSourceTwoAutoplay()'));
-    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS) return false;'));
-    expect(player, contains("command==='source-two-autoplay'"));
+    expect(player, contains('function attemptConfiguredAutoplay()'));
+    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS && !ARAM_AUTO_START_PLAYBACK) return false;'));
+    expect(player, contains("command==='auto-start-playback'"));
   });
 
   test('server selection pauses only the previous source without a JavaScript play gate', () {
@@ -86,7 +89,7 @@ void main() {
 
 
   test('media autoplay is restricted by native WebView policy instead of an early JS gate', () {
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, isNot(contains('_manualPlaybackGateScript')));
     expect(player, isNot(contains('UserScriptInjectionTime.AT_DOCUMENT_START')));
     expect(player, contains('source: _playerDomScript'));
@@ -106,7 +109,7 @@ void main() {
     expect(player, isNot(contains('seekMediaToLiveEdge(this);')));
     expect(player, isNot(contains('seekVisibleLiveMedia();')));
     expect(player, isNot(contains('prototype.play = function (...args)')));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
@@ -154,12 +157,12 @@ void main() {
     expect(player, contains('aram-landscape-player-host'));
   });
 
-  test('provider start controls remain available and autoplay is source-two-only', () {
+  test('provider start controls remain available and autoplay is opt-in by playback mode', () {
     expect(player, contains('function isPlaybackStartControl(element)'));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
-    expect(player, contains('function attemptSourceTwoAutoplay()'));
-    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS) return false;'));
-    expect(player, contains("else if(command==='source-two-autoplay' && ARAM_NATIVE_PROVIDER_CONTROLS)"));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
+    expect(player, contains('function attemptConfiguredAutoplay()'));
+    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS && !ARAM_AUTO_START_PLAYBACK) return false;'));
+    expect(player, contains("else if(command==='auto-start-playback' && ARAM_NATIVE_PROVIDER_CONTROLS)"));
     expect(player, isNot(contains('function activateDefaultServerIfNeeded()')));
     expect(player, isNot(contains('removeProviderControlsAfterPlay();')));
   });
@@ -327,7 +330,7 @@ void main() {
     expect(player, contains("document.addEventListener('fullscreenchange', scheduleAramBroadcastUpdate, true)"));
     expect(player, contains("window.addEventListener('orientationchange'"));
     expect(player, contains("window.addEventListener('resize'"));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     final identityStart = player.indexOf('function findAramBroadcastSurface()');
     final identityEnd = player.indexOf('function ensureLandscapePlayerStyles()', identityStart);
     expect(identityStart, greaterThanOrEqualTo(0));
@@ -339,15 +342,15 @@ void main() {
   test('match list uses only the Majed feed and the protected Aram player', () {
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
     expect(matchScreen, contains('MajedSportPlayerScreen('));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
-  test('source two does not cover the player when autoplay cannot be confirmed', () {
-    expect(player, contains('Future<void> _monitorSourceTwoPlayback('));
+  test('automatic playback checks do not cover the player when playback cannot be confirmed', () {
+    expect(player, contains('Future<void> _monitorAutomaticPlayback('));
     expect(player, isNot(contains('_sourceTwoPlaybackPending')));
     expect(player, isNot(contains('لم يتأكد التشغيل التلقائي')));
-    expect(player, contains('await _waitForSourceTwoPlayback(controller, generation);'));
+    expect(player, contains('await _waitForAutomaticPlayback(controller, generation);'));
     expect(player, isNot(contains('_failed = !ready;')));
     expect(player, isNot(contains('IgnorePointer(')));
     expect(player, contains('await Future<void>.delayed(const Duration(milliseconds: 180));'));
