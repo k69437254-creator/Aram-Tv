@@ -41,7 +41,7 @@ void main() {
 
   test('source one autoplay is opt-in while configured playback starts with audio enabled', () {
     expect(player, contains('this.autoStartPlayback = false'));
-    expect(player, contains('autoStartPlayback: true'));
+    expect(matchScreen, contains('autoStartPlayback: true'));
     expect(player, contains('const ARAM_AUTO_START_PLAYBACK = __ARAM_AUTO_START_PLAYBACK__;'));
     expect(player, contains('function setMediaAudioEnabled()'));
     expect(player, contains('media.muted = false;'));
@@ -162,7 +162,7 @@ void main() {
     expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
     expect(player, contains('function attemptConfiguredAutoplay()'));
     expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS && !ARAM_AUTO_START_PLAYBACK) return false;'));
-    expect(player, contains("else if(command==='auto-start-playback' && ARAM_NATIVE_PROVIDER_CONTROLS)"));
+    expect(player, contains("else if(command==='auto-start-playback' &&\n          (ARAM_NATIVE_PROVIDER_CONTROLS || ARAM_AUTO_START_PLAYBACK)) attemptConfiguredAutoplay();"));
     expect(player, isNot(contains('function activateDefaultServerIfNeeded()')));
     expect(player, isNot(contains('removeProviderControlsAfterPlay();')));
   });

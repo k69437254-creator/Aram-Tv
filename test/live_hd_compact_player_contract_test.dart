@@ -100,7 +100,10 @@ void main() {
     expect(player, contains('await _waitForAutomaticPlayback(controller, generation);'));
     expect(player, isNot(contains('_failed = !ready;')));
     expect(player, isNot(contains('IgnorePointer(')));
-    expect(player, contains('if (_loading && (widget.nativeProviderControls || widget.autoStartPlayback))'));
+    expect(
+      player,
+      contains(RegExp(r'if \(_loading &&\s*\(widget\.nativeProviderControls \|\| widget\.autoStartPlayback\)\)')),
+    );
     expect(player, contains('المباراة غير متاحة حاليًا'));
     expect(
       player,
