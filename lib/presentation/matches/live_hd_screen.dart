@@ -183,7 +183,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
   String _currentUrl = _homeUrl;
   List<_LiveHdMatch> _matches = const [];
   _LiveHdDay _selectedDay = _LiveHdDay.today;
-  int _progress = 0;
   bool _failed = false;
   bool _sourcePageLoaded = false;
   bool _nativeListAvailable = false;
@@ -450,7 +449,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
       _matchExtractionCompleted = true;
       _sourcePageLoaded = true;
       _failed = false;
-      _progress = 100;
     });
   }
 
@@ -461,7 +459,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
       if (!_nativeListAvailable) {
         await controller.evaluateJavascript(source: _saveFallbackState);
       }
-      setState(() => _progress = 0);
       await controller.reload();
     } catch (_) {
       // The previous match list is retained if an automatic refresh fails.
@@ -481,7 +478,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
   Future<void> _openHome() async {
     setState(() {
       _failed = false;
-      _progress = 0;
       _currentUrl = _homeUrl;
       _selectedDay = _LiveHdDay.today;
       _matches = const [];
@@ -608,11 +604,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
           ),
           actions: [
             IconButton(
-              tooltip: 'تحديث المباريات',
-              onPressed: () => unawaited(_reload()),
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-            IconButton(
               tooltip: 'قائمة المباريات',
               onPressed: () => unawaited(_openHome()),
               icon: const Icon(Icons.home_rounded),
@@ -670,20 +661,14 @@ class _LiveHdScreenState extends State<LiveHdScreen>
                 if (!mounted) return;
                 setState(() {
                   _currentUrl = url?.toString() ?? _homeUrl;
-                  _progress = 0;
                   _failed = false;
                 });
-              },
-              onProgressChanged: (controller, progress) {
-                if (!mounted) return;
-                setState(() => _progress = progress);
               },
               onLoadStop: (controller, url) async {
                 if (!mounted) return;
                 setState(() {
                   _currentUrl = url?.toString() ?? _currentUrl;
                   _sourcePageLoaded = true;
-                  _progress = 100;
                   _failed = false;
                 });
                 await _syncCurrentPageState();
@@ -697,12 +682,10 @@ class _LiveHdScreenState extends State<LiveHdScreen>
                 if (_nativeListAvailable) {
                   // Keep the last good native match list visible if a background
                   // refresh fails; the next scheduled refresh may recover.
-                  setState(() => _progress = 100);
                   return;
                 }
                 setState(() {
                   _failed = true;
-                  _progress = 0;
                 });
               },
               shouldOverrideUrlLoading: (controller, action) async {
@@ -721,14 +704,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
               onCreateWindow: (controller, createWindowAction) async => false,
             ),
             Positioned.fill(child: _buildNativeMatchList()),
-            if (_openingMatch)
-              const Align(
-                alignment: Alignment.topCenter,
-                child: LinearProgressIndicator(
-                  minHeight: 2,
-                  color: AppColors.accentMint,
-                ),
-              ),
             if (_failed)
               Positioned.fill(
                 child: ColoredBox(
@@ -764,6 +739,72 @@ class _LiveHdScreenState extends State<LiveHdScreen>
     );
   }
 
+  Widget _buildLoadingState() {
+    final gold = AppColors.accentGold;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 24),
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.isTv ? 34 : 28,
+          vertical: widget.isTv ? 30 : 24,
+        ),
+        decoration: BoxDecoration(
+          color: const Color(0xD9162030),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: gold.withOpacity(.45), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: gold.withOpacity(.13),
+              blurRadius: 28,
+              spreadRadius: -5,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: widget.isTv ? 92 : 78,
+              height: widget.isTv ? 92 : 78,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const RadialGradient(
+                  colors: [Color(0xFF463820), Color(0xFF151D2A)],
+                ),
+                border: Border.all(color: gold.withOpacity(.72), width: 1.5),
+              ),
+              child: Icon(
+                Icons.downloading_rounded,
+                color: gold,
+                size: widget.isTv ? 52 : 44,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'جارٍ التحميل',
+              style: TextStyle(
+                color: gold,
+                fontSize: widget.isTv ? 20 : 17,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: 58,
+              height: 3,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                gradient: LinearGradient(
+                  colors: [Colors.transparent, gold, Colors.transparent],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildNativeMatchList() {
     final matches = _filteredMatches;
     return Stack(
@@ -782,8 +823,6 @@ class _LiveHdScreenState extends State<LiveHdScreen>
         SafeArea(
           child: Column(
             children: [
-              if (_progress < 100 && _matches.isEmpty && !_matchExtractionCompleted)
-                const LinearProgressIndicator(minHeight: 2),
               Padding(
                 padding: EdgeInsets.fromLTRB(widget.isTv ? 28 : 14, 12, widget.isTv ? 28 : 14, 10),
                 child: Row(
@@ -861,19 +900,7 @@ class _LiveHdScreenState extends State<LiveHdScreen>
                               ],
                             ),
                           )
-                        : Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const CircularProgressIndicator(color: AppColors.accentPrimary),
-                                const SizedBox(height: 14),
-                                const Text(
-                                  'جارٍ تحميل مباريات المصدر الثاني...',
-                                  style: TextStyle(color: AppColors.textSecondary),
-                                ),
-                              ],
-                            ),
-                          ))
+                        : _buildLoadingState())
                     : RefreshIndicator(
                         onRefresh: _refreshList,
                         child: ListView.separated(

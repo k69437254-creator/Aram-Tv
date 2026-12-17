@@ -38,7 +38,12 @@ void main() {
 
     expect(liveHd, contains('Positioned.fill(child: _buildNativeMatchList())'));
     expect(liveHd, contains('for (final day in _LiveHdDay.values)'));
-    expect(liveHd, contains('جارٍ تحميل مباريات المصدر الثاني'));
+    expect(liveHd, contains("Icons.downloading_rounded"));
+    expect(liveHd, contains("'جارٍ التحميل'"));
+    expect(liveHd, isNot(contains('جارٍ تحميل مباريات المصدر الثاني')));
+    expect(liveHd, isNot(contains('CircularProgressIndicator')));
+    expect(liveHd, isNot(contains('LinearProgressIndicator')));
+    expect(liveHd, isNot(contains("tooltip: 'تحديث المباريات'")));
     expect(liveHd, isNot(contains('_LiveHdStatusFilter')));
     expect(liveHd, isNot(contains('DropdownButton<String>')));
   });
@@ -91,9 +96,10 @@ void main() {
     final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
     expect(player, contains('Future<bool> _waitForSourceTwoPlayback('));
     expect(player, contains('Future<void> _monitorSourceTwoPlayback('));
-    expect(player, contains('_sourceTwoPlaybackPending = !ready;'));
+    expect(player, isNot(contains('_sourceTwoPlaybackPending')));
+    expect(player, contains('await _waitForSourceTwoPlayback(controller, generation);'));
     expect(player, isNot(contains('_failed = !ready;')));
-    expect(player, contains('IgnorePointer('));
+    expect(player, isNot(contains('IgnorePointer(')));
     expect(player, contains('if (_loading && widget.nativeProviderControls)'));
     expect(player, contains('المباراة غير متاحة حاليًا'));
     expect(
@@ -141,7 +147,11 @@ test('source two redesign uses local stadium artwork and the gold source cards',
   final picker = File('lib/presentation/matches/sports_source_picker_screen.dart').readAsStringSync();
   final stadium = File('lib/presentation/matches/aram_stadium_background.dart').readAsStringSync();
   expect(picker, contains('AramStadiumBackground()'));
-  expect(picker, contains('بث مباشر بجودة عالية'));
+  expect(picker, contains("ribbon: 'مشاهدة داخل التطبيق'"));
+  expect(picker, isNot(contains('بث مباشر بجودة عالية')));
+  expect(picker, contains('icon: Icons.live_tv_rounded'));
+  expect(picker, contains('const border = Color(0xFFD1AE67);'));
+  expect(RegExp("ribbon: 'مشاهدة داخل التطبيق'").allMatches(picker), hasLength(2));
   expect(picker, contains('مشاهدة داخل التطبيق'));
   expect(picker, contains('MaterialPageRoute<void>('));
   expect(picker, contains('transitionDuration: Duration.zero'));
@@ -177,5 +187,25 @@ test('source two renders club crests captured from the site match-card images', 
     expect(liveHd, contains('Future<void> _scanForPlayer() async {'));
     expect(liveHd, isNot(contains('_retryPlayerScan')));
     expect(liveHd, contains("uri.scheme != 'https' && uri.scheme != 'http'"));
+  });
+
+test('source two hides the autoplay notice but keeps playback confirmation active', () {
+    final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+
+    expect(player, isNot(contains('لم يتأكد التشغيل التلقائي')));
+    expect(player, isNot(contains('_sourceTwoPlaybackPending')));
+    expect(player, contains('Future<bool> _waitForSourceTwoPlayback('));
+    expect(player, contains('await _waitForSourceTwoPlayback(controller, generation);'));
+    expect(player, contains('unawaited(_monitorSourceTwoPlayback(controller, generation));'));
+  });
+
+  test('source two hides its exact update control without hiding play controls', () {
+    final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+
+    expect(player, contains('function hideSourceTwoUpdateButtons()'));
+    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS) return;'));
+    expect(player, contains(r'if (!/^تحديث(?:\s+المباريات)?$/u.test(label)) continue;'));
+    expect(player, contains('serverNumber(element) > 0 || isPlaybackStartControl(element)'));
+    expect(player, contains('hideSourceTwoUpdateButtons();'));
   });
 }

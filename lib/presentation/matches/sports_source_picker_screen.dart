@@ -115,8 +115,8 @@ class SportsSourcePickerScreen extends StatelessWidget {
                       _SourceCard(
                         title: 'المصدر الأول',
                         subtitle: 'قائمة المباريات والبث المباشر',
-                        ribbon: 'بث مباشر بجودة عالية',
-                        icon: Icons.sports_soccer_rounded,
+                        ribbon: 'مشاهدة داخل التطبيق',
+                        icon: Icons.live_tv_rounded,
                         isTv: isTv,
                         primary: true,
                         autofocus: true,
@@ -232,8 +232,8 @@ class _SourceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gold = primary ? AppColors.accentGold : const Color(0xFFB8C2D0);
-    final border = primary ? const Color(0xFFD1AE67) : const Color(0xFF8290A2);
+    final gold = AppColors.accentGold;
+    const border = Color(0xFFD1AE67);
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -333,7 +333,7 @@ class _SourceCard extends StatelessWidget {
             child: Container(
               padding: EdgeInsets.symmetric(horizontal: isTv ? 29 : 21, vertical: isTv ? 7 : 6),
               decoration: BoxDecoration(
-                color: primary ? const Color(0xFFD8B66F) : const Color(0xFF5C6672),
+                color: const Color(0xFFD8B66F),
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(15), top: Radius.circular(5)),
                 border: Border.all(color: Colors.white.withOpacity(.32)),
                 boxShadow: [BoxShadow(color: gold.withOpacity(.20), blurRadius: 12)],
@@ -341,10 +341,8 @@ class _SourceCard extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (primary) ...[
-                    Container(width: 6, height: 6, decoration: const BoxDecoration(color: Color(0xFFFFF2C5), shape: BoxShape.circle)),
-                    const SizedBox(width: 6),
-                  ],
+                  Container(width: 6, height: 6, decoration: const BoxDecoration(color: Color(0xFFFFF2C5), shape: BoxShape.circle)),
+                  const SizedBox(width: 6),
                   Text(
                     ribbon,
                     style: TextStyle(color: const Color(0xFF171A20), fontSize: isTv ? 15 : 13, fontWeight: FontWeight.w900),
@@ -354,8 +352,7 @@ class _SourceCard extends StatelessWidget {
             ),
           ),
         ),
-        if (primary)
-          Positioned(
+        Positioned(
             top: isTv ? 20 : 17,
             left: isTv ? 20 : 14,
             child: Container(

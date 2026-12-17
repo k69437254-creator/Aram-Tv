@@ -345,9 +345,11 @@ void main() {
 
   test('source two does not cover the player when autoplay cannot be confirmed', () {
     expect(player, contains('Future<void> _monitorSourceTwoPlayback('));
-    expect(player, contains('_sourceTwoPlaybackPending = !ready;'));
+    expect(player, isNot(contains('_sourceTwoPlaybackPending')));
+    expect(player, isNot(contains('لم يتأكد التشغيل التلقائي')));
+    expect(player, contains('await _waitForSourceTwoPlayback(controller, generation);'));
     expect(player, isNot(contains('_failed = !ready;')));
-    expect(player, contains('IgnorePointer('));
+    expect(player, isNot(contains('IgnorePointer(')));
     expect(player, contains('await Future<void>.delayed(const Duration(milliseconds: 180));'));
   });
 }

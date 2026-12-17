@@ -51,7 +51,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   bool _webViewReady = false;
   bool _loading = true;
   bool _failed = false;
-  bool _sourceTwoPlaybackPending = false;
   bool _isLandscape = false;
   int _selectedServerIndex = 0;
   List<_NativeProviderServerOption> _providerServerOptions = const [];
@@ -207,15 +206,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     InAppWebViewController controller,
     int generation,
   ) async {
-    final ready = await _waitForSourceTwoPlayback(controller, generation);
     if (!mounted || generation != _navigationGeneration) return;
-    setState(() {
-      _loading = false;
-      // A timeout means playback could not be confirmed automatically, not
-      // that the provider is offline. Keep the WebView visible for a real tap.
-      _failed = false;
-      _sourceTwoPlaybackPending = !ready;
-    });
+    // Keep source two's bounded playback checks; the UI no longer displays an
+    // autoplay warning over the actual player controls.
+    await _waitForSourceTwoPlayback(controller, generation);
   }
 
   Future<void> _selectExternalServer(int index) async {
@@ -265,7 +259,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       _providerServerUserSelected = true;
       _loading = true;
       _failed = false;
-      _sourceTwoPlaybackPending = false;
     });
     try {
       await controller.evaluateJavascript(
@@ -443,7 +436,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       _providerServerOptions = const [];
                       _selectedProviderServerNumber = 0;
                       _providerServerUserSelected = false;
-                      _sourceTwoPlaybackPending = false;
                     });
                   },
                   onLoadStop: (controller, url) async {
@@ -459,7 +451,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     setState(() {
                       _loading = false;
                       _failed = false;
-                      _sourceTwoPlaybackPending = false;
                     });
                     // Keep the real provider surface touchable while playback
                     // is confirmed in the background. If autoplay is rejected,
@@ -722,32 +713,6 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                           color: Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (_sourceTwoPlaybackPending && widget.nativeProviderControls)
-                Positioned(
-                  top: widget.serverOptions.length > 1 ? 72 : 12,
-                  left: 10,
-                  right: 10,
-                  child: SafeArea(
-                    bottom: false,
-                    child: IgnorePointer(
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xD90D1420),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0x66C9A75B)),
-                          ),
-                          child: const Text(
-                            'لم يتأكد التشغيل التلقائي — اضغط زر التشغيل داخل المشغّل',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
-                          ),
                         ),
                       ),
                     ),
@@ -1327,6 +1292,22 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
             video.style.setProperty('object-fit', 'contain', 'important');
           }
         } catch (_) {}
+      }
+    }
+
+    function hideSourceTwoUpdateButtons() {
+      if (!ARAM_NATIVE_PROVIDER_CONTROLS) return;
+      const selector = 'button,a,[role="button"],[onclick],[tabindex],input[type="button"]';
+      for (const element of document.querySelectorAll(selector)) {
+        if (!isVisible(element) || isPlayerContainer(element) ||
+            serverNumber(element) > 0 || isPlaybackStartControl(element)) continue;
+        const label = cleanText([
+          element.innerText, element.textContent,
+          element.getAttribute('aria-label'), element.getAttribute('title'),
+          element.getAttribute('alt'), element.getAttribute('value')
+        ].filter(Boolean).join(' '));
+        if (!/^تحديث(?:\s+المباريات)?$/u.test(label)) continue;
+        hideElement(element);
       }
     }
 
@@ -1998,6 +1979,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       // This removes only the small server buttons; the video/iframe remains intact.
       if (ARAM_NATIVE_PROVIDER_CONTROLS) {
         publishNativeProviderServers(collectServerButtons());
+        hideSourceTwoUpdateButtons();
       }
       // Preserve provider server-selection and playback controls at all times.
       removeShareAndUtilityButtons();
