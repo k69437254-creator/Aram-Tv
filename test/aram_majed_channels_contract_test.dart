@@ -34,10 +34,23 @@ void main() {
     expect(service, contains("card.querySelectorAll('img')"));
     expect(service, contains('_teamLogoUrlsFromCard(card, base)'));
 
-    // The match-page lookup and existing in-app player route remain intact.
-    expect(screen, contains('await _service.loadPlayerSource(match)'));
+    // Source one resolves the provider behind an opaque cover; the Majed page
+    // is never passed to the playback screen as if it were a player URL.
+    expect(screen, contains('PageRouteBuilder<void>('));
+    expect(screen, contains('opaque: true'));
+    expect(screen, contains('_MajedSportMatchSession('));
+    expect(screen, contains('_MajedSportPlayerResolver('));
+    expect(screen, contains('MajedSportService.parsePlayerUri('));
     expect(screen, contains('MajedSportPlayerScreen('));
-    expect(screen, contains('playerUri: playerSource.playerUri'));
+    expect(screen, contains('autoStartPlayback: true'));
+    expect(screen, contains('جارٍ تجهيز مشغل المباراة'));
+    expect(screen, isNot(contains('await _service.loadPlayerSource(match)')));
+    expect(screen, isNot(contains('nativeProviderControls: true')));
+
+    final playerScreen = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+    expect(playerScreen, contains('final bool autoStartPlayback;'));
+    expect(playerScreen, contains('widget.autoStartPlayback'));
+    expect(playerScreen, contains('ARAM_AUTO_START_PLAYBACK'));
   });
 
 }

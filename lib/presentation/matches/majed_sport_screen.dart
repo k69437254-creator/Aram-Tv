@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/sports/majed_sport_service.dart';
@@ -101,24 +102,18 @@ class _MajedSportScreenState extends State<MajedSportScreen>
     if (_openingMatchId != null) return;
     setState(() => _openingMatchId = match.id);
     try {
-      final playerSource = await _service.loadPlayerSource(match);
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => MajedSportPlayerScreen(
-            playerUri: playerSource.playerUri,
-            matchTitle: match.title,
-            referrerUri: playerSource.referrerUri,
+      await Navigator.of(context).push<void>(
+        PageRouteBuilder<void>(
+          opaque: true,
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, __, ___) => _MajedSportMatchSession(
+            match: match,
+            service: _service,
             isTv: widget.isTv,
           ),
         ),
       );
-    } on FormatException catch (error) {
-      if (!mounted) return;
-      _showMessage(error.message);
-    } catch (_) {
-      if (!mounted) return;
-      _showMessage('تعذّر جلب رابط المشاهدة الحالي لهذه المباراة.');
     } finally {
       if (mounted) setState(() => _openingMatchId = null);
     }
@@ -751,6 +746,284 @@ class _MajedSportScreenState extends State<MajedSportScreen>
       child: Text(
         message,
         style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+      ),
+    );
+  }
+}
+
+
+/// Keeps the source page covered while resolving its real player URL.
+/// The match page is never used as the playback URL or shown to the viewer.
+class _MajedSportMatchSession extends StatefulWidget {
+  const _MajedSportMatchSession({
+    required this.match,
+    required this.service,
+    required this.isTv,
+  });
+
+  final MajedSportMatch match;
+  final MajedSportService service;
+  final bool isTv;
+
+  @override
+  State<_MajedSportMatchSession> createState() =>
+      _MajedSportMatchSessionState();
+}
+
+class _MajedSportMatchSessionState extends State<_MajedSportMatchSession> {
+  MajedSportPlayerSource? _playerSource;
+  bool _useBrowserResolver = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_resolveStaticPlayer());
+  }
+
+  Future<void> _resolveStaticPlayer() async {
+    try {
+      final source = await widget.service.loadPlayerSource(widget.match);
+      if (!mounted) return;
+      setState(() => _playerSource = source);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _useBrowserResolver = true);
+    }
+  }
+
+  void _onPlayerResolved(MajedSportPlayerSource source) {
+    if (!mounted) return;
+    setState(() {
+      _playerSource = source;
+      _failed = false;
+    });
+  }
+
+  void _onPlayerResolutionFailed() {
+    if (!mounted) return;
+    setState(() {
+      _useBrowserResolver = false;
+      _failed = true;
+    });
+  }
+
+  Widget _statusScreen(String message) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = _playerSource;
+    if (source != null) {
+      return MajedSportPlayerScreen(
+        playerUri: source.playerUri,
+        matchTitle: widget.match.title,
+        referrerUri: source.referrerUri,
+        isTv: widget.isTv,
+        autoStartPlayback: true,
+      );
+    }
+    if (_failed) return _statusScreen('المباراة غير متاحة حاليًا');
+    if (_useBrowserResolver) {
+      return _MajedSportPlayerResolver(
+        matchUri: widget.match.pageUri,
+        service: widget.service,
+        onResolved: _onPlayerResolved,
+        onFailed: _onPlayerResolutionFailed,
+      );
+    }
+    return _statusScreen('جارٍ تجهيز مشغل المباراة');
+  }
+}
+
+/// The WebView below is a resolver only. An opaque black layer covers it
+/// until a validated provider/player URL has been extracted.
+class _MajedSportPlayerResolver extends StatefulWidget {
+  const _MajedSportPlayerResolver({
+    required this.matchUri,
+    required this.service,
+    required this.onResolved,
+    required this.onFailed,
+  });
+
+  final Uri matchUri;
+  final MajedSportService service;
+  final ValueChanged<MajedSportPlayerSource> onResolved;
+  final VoidCallback onFailed;
+
+  @override
+  State<_MajedSportPlayerResolver> createState() =>
+      _MajedSportPlayerResolverState();
+}
+
+class _MajedSportPlayerResolverState
+    extends State<_MajedSportPlayerResolver> {
+  InAppWebViewController? _controller;
+  bool _completed = false;
+  bool _searching = false;
+  int _generation = 0;
+
+  static const String _collectFramesScript =
+      r'(() => Array.from(document.querySelectorAll("iframe,object,embed")).map(element => element.outerHTML || "").filter(Boolean).join("\n"))();';
+
+  void _resolve(Uri playerUri, Uri referrerUri) {
+    if (!mounted || _completed) return;
+    _completed = true;
+    widget.onResolved(
+      MajedSportPlayerSource(
+        playerUri: playerUri,
+        referrerUri: referrerUri,
+      ),
+    );
+  }
+
+  void _fail() {
+    if (!mounted || _completed) return;
+    _completed = true;
+    widget.onFailed();
+  }
+
+  Future<void> _scanForPlayer() async {
+    if (!mounted || _completed || _searching) return;
+    _searching = true;
+    final generation = ++_generation;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+
+    for (var attempt = 0; attempt < 28; attempt++) {
+      if (!mounted || _completed || generation != _generation) return;
+      final controller = _controller;
+      if (controller == null) break;
+
+      try {
+        final currentUrl = await controller.getUrl();
+        final currentUri = Uri.tryParse(
+              currentUrl?.toString() ?? '',
+            ) ??
+            widget.matchUri;
+
+        // Some providers replace the match page with a player page.
+        if (!widget.service.isKnownSourceUri(currentUri) &&
+            MajedSportService.isPlayerPageUri(currentUri)) {
+          _resolve(currentUri, widget.matchUri);
+          return;
+        }
+
+        final dynamic rawFrames = await controller.evaluateJavascript(
+          source: _collectFramesScript,
+        );
+        final framesHtml = rawFrames is String ? rawFrames : '';
+        if (framesHtml.trim().isNotEmpty) {
+          try {
+            final playerUri = MajedSportService.parsePlayerUri(
+              framesHtml,
+              baseUri: currentUri,
+            );
+            _resolve(playerUri, currentUri);
+            return;
+          } on FormatException {
+            // The provider may append its iframe after its scripts run.
+          }
+        }
+      } catch (_) {
+        // Keep checking while the page creates or replaces its player element.
+      }
+
+      if (attempt < 27) {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+      }
+    }
+
+    if (!mounted || _completed || generation != _generation) return;
+    _fail();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          InAppWebView(
+            initialUrlRequest: URLRequest(
+              url: WebUri(widget.matchUri.toString()),
+              headers: <String, String>{
+                'Referer': 'https://majedsport.lol/',
+              },
+            ),
+            initialSettings: InAppWebViewSettings(
+              javaScriptEnabled: true,
+              domStorageEnabled: true,
+              mediaPlaybackRequiresUserGesture: true,
+              allowsInlineMediaPlayback: true,
+              supportMultipleWindows: false,
+              javaScriptCanOpenWindowsAutomatically: false,
+              thirdPartyCookiesEnabled: true,
+              safeBrowsingEnabled: true,
+              supportZoom: false,
+              useShouldOverrideUrlLoading: true,
+              transparentBackground: false,
+            ),
+            onWebViewCreated: (controller) => _controller = controller,
+            onLoadStart: (controller, url) {
+              _generation++;
+              _searching = false;
+            },
+            onLoadStop: (controller, url) {
+              if (mounted) unawaited(_scanForPlayer());
+            },
+            onReceivedError: (controller, request, error) {
+              if (request.isForMainFrame != true || !mounted || _completed) {
+                return;
+              }
+              _fail();
+            },
+            shouldOverrideUrlLoading: (controller, action) async {
+              final uri = action.request.url;
+              if (uri == null || uri.scheme.toLowerCase() != 'https') {
+                return NavigationActionPolicy.CANCEL;
+              }
+              if (!action.isForMainFrame) {
+                return MajedSportService.isSafePlayerUri(uri)
+                    ? NavigationActionPolicy.ALLOW
+                    : NavigationActionPolicy.CANCEL;
+              }
+              final isSourcePage = widget.service.isKnownSourceUri(uri);
+              return isSourcePage || MajedSportService.isPlayerPageUri(uri)
+                  ? NavigationActionPolicy.ALLOW
+                  : NavigationActionPolicy.CANCEL;
+            },
+            onCreateWindow: (controller, action) async => false,
+          ),
+          const ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: Text(
+                'جارٍ تجهيز مشغل المباراة',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

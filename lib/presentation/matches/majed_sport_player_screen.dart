@@ -32,6 +32,7 @@ class MajedSportPlayerScreen extends StatefulWidget {
     this.isTv = false,
     this.serverOptions = const [],
     this.nativeProviderControls = false,
+    this.autoStartPlayback = false,
   });
 
   final Uri playerUri;
@@ -40,6 +41,7 @@ class MajedSportPlayerScreen extends StatefulWidget {
   final bool isTv;
   final List<MatchPlayerServerOption> serverOptions;
   final bool nativeProviderControls;
+  final bool autoStartPlayback;
 
   @override
   State<MajedSportPlayerScreen> createState() => _MajedSportPlayerScreenState();
@@ -109,6 +111,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       .replaceAll(
         '__ARAM_NATIVE_PROVIDER_CONTROLS__',
         widget.nativeProviderControls ? 'true' : 'false',
+      )
+      .replaceAll(
+        '__ARAM_AUTO_START_PLAYBACK__',
+        widget.autoStartPlayback ? 'true' : 'false',
       );
 
   Future<void> _restoreSystemUi() async {
@@ -157,7 +163,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
   }
 
-  Future<bool> _waitForSourceTwoPlayback(
+  Future<bool> _waitForAutomaticPlayback(
     InAppWebViewController controller,
     int generation,
   ) async {
@@ -167,7 +173,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       try {
         if (attempt == 0 || attempt % 4 == 0) {
           await controller.evaluateJavascript(
-            source: "if (window.__aramDispatch) window.__aramDispatch('source-two-autoplay', {});",
+            source: "if (window.__aramDispatch) window.__aramDispatch('auto-start-playback', {});",
           );
         }
         await controller.evaluateJavascript(
@@ -202,14 +208,14 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     return false;
   }
 
-  Future<void> _monitorSourceTwoPlayback(
+  Future<void> _monitorAutomaticPlayback(
     InAppWebViewController controller,
     int generation,
   ) async {
     if (!mounted || generation != _navigationGeneration) return;
     // Keep source two's bounded playback checks; the UI no longer displays an
     // autoplay warning over the actual player controls.
-    await _waitForSourceTwoPlayback(controller, generation);
+    await _waitForAutomaticPlayback(controller, generation);
   }
 
   Future<void> _selectExternalServer(int index) async {
@@ -272,7 +278,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         _loading = false;
         _failed = false;
       });
-      unawaited(_monitorSourceTwoPlayback(controller, generation));
+      unawaited(_monitorAutomaticPlayback(controller, generation));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -361,7 +367,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     javaScriptEnabled: true,
                     javaScriptCanOpenWindowsAutomatically: false,
                     supportMultipleWindows: false,
-                    mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true,
+                    mediaPlaybackRequiresUserGesture:
+                        widget.nativeProviderControls || widget.autoStartPlayback
+                            ? false
+                            : true,
                     supportZoom: false,
                     builtInZoomControls: false,
                     displayZoomControls: false,
@@ -441,7 +450,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   onLoadStop: (controller, url) async {
                     if (!mounted) return;
                     final generation = _navigationGeneration;
-                    if (!widget.nativeProviderControls) {
+                    if (!widget.nativeProviderControls &&
+                        !widget.autoStartPlayback) {
                       setState(() => _loading = false);
                       unawaited(_injectPlayerScript(controller));
                       return;
@@ -455,7 +465,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     // Keep the real provider surface touchable while playback
                     // is confirmed in the background. If autoplay is rejected,
                     // the viewer can use the provider's own play control.
-                    unawaited(_monitorSourceTwoPlayback(controller, generation));
+                    unawaited(_monitorAutomaticPlayback(controller, generation));
                   },
                   onReceivedError: (controller, request, error) {
                     if (request.isForMainFrame == true && mounted) {
@@ -701,7 +711,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     ),
                   ),
                 ),
-              if (_failed && widget.nativeProviderControls)
+              if (_failed &&
+                  (widget.nativeProviderControls || widget.autoStartPlayback))
                 const Positioned.fill(
                   child: ColoredBox(
                     color: Colors.black,
@@ -718,7 +729,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     ),
                   ),
                 ),
-              if (_loading && widget.nativeProviderControls)
+              if (_loading &&
+                  (widget.nativeProviderControls || widget.autoStartPlayback))
                 const Positioned.fill(
                   child: ColoredBox(
                     color: Colors.black,
@@ -747,6 +759,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
 
     const CHANNEL = 'aram-majed-player-v3';
     const ARAM_NATIVE_PROVIDER_CONTROLS = __ARAM_NATIVE_PROVIDER_CONTROLS__;
+    const ARAM_AUTO_START_PLAYBACK = __ARAM_AUTO_START_PLAYBACK__;
     const ARAM_BROADCAST_LOGO_SRC = '__ARAM_BROADCAST_LOGO_SRC__';
     const ARAM_BROADCAST_BANNER_SRC = '__ARAM_BROADCAST_BANNER_SRC__';
     const frameId = Math.random().toString(36).slice(2);
@@ -1181,8 +1194,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       } catch (_) {}
     }
 
-    function attemptSourceTwoAutoplay() {
-      if (!ARAM_NATIVE_PROVIDER_CONTROLS) return false;
+    function attemptConfiguredAutoplay() {
+      if (!ARAM_NATIVE_PROVIDER_CONTROLS && !ARAM_AUTO_START_PLAYBACK) return false;
       let attempted = false;
       const tryMedia = media => {
         if (!media) return;
@@ -1996,7 +2009,8 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         clickServer(payload&&payload.number);
       }
       else if(command==='server-selected') pauseMediaForServerChange();
-      else if(command==='source-two-autoplay' && ARAM_NATIVE_PROVIDER_CONTROLS) attemptSourceTwoAutoplay();
+      else if(command==='auto-start-playback' &&
+          (ARAM_NATIVE_PROVIDER_CONTROLS || ARAM_AUTO_START_PLAYBACK)) attemptConfiguredAutoplay();
       else if(command==='quality')setQuality(payload);
       else if(command==='pause'){
         document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch(_){}});

@@ -135,21 +135,16 @@ void main() {
       expect(matches.single.pageUri.host, 'new-majed-domain.example');
     });
 
-    test('falls back to the HTTPS match page when JavaScript creates the player', () {
-      const html = '''
-        <html><body>
-          <div id="player-root"></div>
-          <script>
-            document.getElementById('player-root').appendChild(document.createElement('iframe'));
-          </script>
-        </body></html>
-      ''';
+    test('never falls back to the match page when no player frame is present', () {
+      const html = '<html><body><div id="player-root"></div></body></html>';
       final pageUri = Uri.parse('https://new-majed-domain.example/watch-match/');
-      final uri = MajedSportService.parsePlayerUriOrMatchPage(
-        html,
-        pageUri: pageUri,
+      expect(
+        () => MajedSportService.parsePlayerUriOrMatchPage(
+          html,
+          pageUri: pageUri,
+        ),
+        throwsFormatException,
       );
-      expect(uri, pageUri);
     });
 
     test('prefers an extracted player URL over the match-page fallback', () {

@@ -413,9 +413,9 @@ class MajedSportService {
     // Prefer a statically advertised iframe. If the provider creates its
     // player with JavaScript, load the validated match page itself in WebView
     // so the page scripts can build the player at runtime.
-    final playerUri = parsePlayerUriOrMatchPage(
+    final playerUri = parsePlayerUri(
       page.text,
-      pageUri: page.uri,
+      baseUri: page.uri,
     );
     // Do not promote a host seen only after a match-page redirect to the
     // canonical site allowlist. Canonical hosts are learned from a redirected
@@ -753,7 +753,10 @@ class MajedSportService {
   static Uri parsePlayerUri(String html, {required Uri baseUri}) {
     final document = html_parser.parse(html);
     final frames = document.querySelectorAll(
-      'iframe[src],iframe[data-src],iframe[data-url],iframe[data-embed],iframe[data-player],iframe[data-video]',
+      'iframe[src],iframe[data-src],iframe[data-lazy-src],iframe[data-url],'
+      'iframe[data-embed],iframe[data-player],iframe[data-video],'
+      'iframe[data-iframe],iframe[data-player-url],iframe[data-stream],'
+      'iframe[data-embed-url]',
     );
     if (frames.isEmpty) {
       throw const FormatException('لم يتم العثور على مشغل للمباراة.');
@@ -768,6 +771,11 @@ class MajedSportService {
       final frame = frames[frameIndex];
       final rawUrls = <String?>[
         frame.attributes['data-src'],
+        frame.attributes['data-lazy-src'],
+        frame.attributes['data-iframe'],
+        frame.attributes['data-player-url'],
+        frame.attributes['data-stream'],
+        frame.attributes['data-embed-url'],
         frame.attributes['src'],
         frame.attributes['data-url'],
         frame.attributes['data-embed'],
@@ -806,22 +814,14 @@ class MajedSportService {
     return candidates.first.uri;
   }
 
-  /// Uses a statically embedded player URL when available. Some sites instead
-  /// create the player after JavaScript executes; in that case, opening the
-  /// validated HTTPS match page in WebView lets the page construct it itself.
-  /// This fallback improves resilience, but cannot guarantee compatibility if
-  /// the site requires unsupported scripts, APIs, or browser capabilities.
+  /// Returns only a validated embedded player URL. A match-page URL is never
+  /// accepted as a player; JavaScript-created frames are resolved in a covered
+  /// WebView session by the source-one screen.
   static Uri parsePlayerUriOrMatchPage(
     String html, {
     required Uri pageUri,
-  }) {
-    try {
-      return parsePlayerUri(html, baseUri: pageUri);
-    } on FormatException {
-      if (!_isSafeSourceUri(pageUri)) rethrow;
-      return pageUri;
-    }
-  }
+  }) =>
+      parsePlayerUri(html, baseUri: pageUri);
 
   static String _titleFromUri(Uri uri) {
     // WordPress permalinks end with '/', leaving an empty final segment.
@@ -844,6 +844,19 @@ class MajedSportService {
   static bool isKnownSiteRedirectTarget(Uri uri, Set<String> knownSiteHosts) =>
       _isSafeSourceUri(uri) &&
       knownSiteHosts.contains(uri.host.toLowerCase());
+
+  /// Checks the currently configured and verified source hosts.
+  bool isKnownSourceUri(Uri uri) =>
+      _isSafeSourceUri(uri) && _knownSiteHosts.contains(uri.host.toLowerCase());
+
+  /// Safe HTTPS destinations for hidden player-frame resolution.
+  static bool isSafePlayerUri(Uri uri) =>
+      _isSafePublicHttpsUri(uri) && !_isAdvertisingHost(uri.host);
+
+  /// True only for a safe external URL that identifies itself as a player page.
+  static bool isPlayerPageUri(Uri uri) =>
+      isSafePlayerUri(uri) &&
+      _playerSignal.hasMatch('${uri.host} ${uri.path} ${uri.query}');
 
   Future<_DownloadedPage> _downloadPage(
     Uri uri, {
