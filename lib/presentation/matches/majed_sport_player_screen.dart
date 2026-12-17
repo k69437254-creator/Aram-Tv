@@ -16,12 +16,14 @@ class MajedSportPlayerScreen extends StatefulWidget {
     required this.matchTitle,
     required this.referrerUri,
     this.isTv = false,
+    this.sourcePagePlayerOnly = false,
   });
 
   final Uri playerUri;
   final String matchTitle;
   final Uri referrerUri;
   final bool isTv;
+  final bool sourcePagePlayerOnly;
 
   @override
   State<MajedSportPlayerScreen> createState() => _MajedSportPlayerScreenState();
@@ -124,6 +126,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   Future<void> _injectPlayerScript(InAppWebViewController controller) async {
     try {
       await controller.evaluateJavascript(source: _playerDomScriptWithAssets);
+      if (widget.sourcePagePlayerOnly) {
+        await controller.evaluateJavascript(source: _sourcePagePlayerOnlyScript);
+      }
     } catch (_) {
       // A frame may be navigating while the helper is installed.
     }
@@ -202,6 +207,12 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       forMainFrameOnly: false,
                     ),
+                    if (widget.sourcePagePlayerOnly)
+                      UserScript(
+                        source: _sourcePagePlayerOnlyScript,
+                        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+                        forMainFrameOnly: false,
+                      ),
                   ]),
                   initialSettings: InAppWebViewSettings(
                     javaScriptEnabled: true,
@@ -360,6 +371,284 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     );
   }
 
+  static const String _sourcePagePlayerOnlyScript = r'''(function () {
+    // This mode is only for a LiveHD match page loaded inside Aram's existing
+    // player. Never change nested provider/player frames.
+    if (window.top !== window) return;
+    const host = String(location.hostname || '').toLowerCase();
+    if (!(host === 'livehd.media' || host.endsWith('.livehd.media'))) return;
+    if (window.__aramLiveHdPlayerOnlyInstalled) return;
+    window.__aramLiveHdPlayerOnlyInstalled = true;
+
+    const state = {
+      styles: new Map(),
+      observer: null,
+      scheduled: false,
+      root: null,
+      media: null,
+      controls: null
+    };
+
+    function clean(value) {
+      return String(value || '').replace(/\s+/g, ' ').trim();
+    }
+
+    function saveStyle(element, property, value) {
+      if (!element || !element.style) return;
+      let props = state.styles.get(element);
+      if (!props) {
+        props = new Map();
+        state.styles.set(element, props);
+      }
+      if (!props.has(property)) {
+        props.set(property, {
+          value: element.style.getPropertyValue(property),
+          priority: element.style.getPropertyPriority(property)
+        });
+      }
+      element.style.setProperty(property, value, 'important');
+    }
+
+    function restoreStyles() {
+      for (const [element, props] of state.styles.entries()) {
+        for (const [property, saved] of props.entries()) {
+          try {
+            if (saved.value) element.style.setProperty(property, saved.value, saved.priority);
+            else element.style.removeProperty(property);
+          } catch (_) {}
+        }
+      }
+      state.styles.clear();
+    }
+
+    function isVisible(element) {
+      if (!element || !element.getBoundingClientRect) return false;
+      const rect = element.getBoundingClientRect();
+      if (rect.width < 90 || rect.height < 65) return false;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      return true;
+    }
+
+    function describe(element) {
+      return [
+        element.id, String(element.className || ''),
+        element.getAttribute && element.getAttribute('src'),
+        element.getAttribute && element.getAttribute('data-src'),
+        element.getAttribute && element.getAttribute('title'),
+        element.getAttribute && element.getAttribute('name'),
+        element.getAttribute && element.getAttribute('aria-label')
+      ].filter(Boolean).join(' ').toLowerCase();
+    }
+
+    function findMedia() {
+      let winner = null;
+      let winningScore = -1;
+      const candidates = Array.from(document.querySelectorAll('iframe,video,canvas,object,embed'));
+      for (const element of candidates) {
+        if (!isVisible(element)) continue;
+        const details = describe(element);
+        const looksLikePlayer = /player|video|stream|broadcast|embed|live|hls|m3u8|dash|match|watch/i.test(details);
+        const looksLikeAd = /doubleclick|googlesyndication|adserver|advert|popup|popunder|telegram|betting|casino|sponsor/i.test(details);
+        if (looksLikeAd && !looksLikePlayer) continue;
+        const rect = element.getBoundingClientRect();
+        let score = Math.min(rect.width * rect.height, window.innerWidth * window.innerHeight * 2);
+        if (looksLikePlayer) score += 120000;
+        if (element.tagName === 'VIDEO' || element.tagName === 'CANVAS') score += 60000;
+        if (element.tagName === 'IFRAME') score += 10000;
+        if (score > winningScore) {
+          winner = element;
+          winningScore = score;
+        }
+      }
+      return winner;
+    }
+
+    const serverLabel = /(?:\bserver|\bstream|\bplayer)\s*(?:no\.?\s*)?\d+|سيرفر\s*(?:رقم\s*)?\d+|بث\s*\d+|live\s*fhd/i;
+
+    function findServerControls() {
+      const selector = 'button,a,[role="button"],[onclick],[data-server],[data-player],[class*="server"],[id*="server"],[class*="player-tab"],[class*="stream-tab"]';
+      const seen = new Set();
+      const found = [];
+      for (const element of document.querySelectorAll(selector)) {
+        const interactive = element.matches('button,a,[role="button"],[onclick],[data-server],[data-player]');
+        // Avoid treating a whole wrapper containing the server bar and video
+        // as a single button; only use non-interactive class hooks when small.
+        if (!interactive && element.children.length > 1) continue;
+        const label = clean([
+          element.innerText, element.textContent,
+          element.getAttribute('aria-label'), element.getAttribute('title')
+        ].filter(Boolean).join(' '));
+        if (!label || label.length > 55 || !serverLabel.test(label)) continue;
+        const key = label.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        found.push(element);
+      }
+      return found;
+    }
+
+    function commonAncestor(elements) {
+      if (!elements || !elements.length) return null;
+      let node = elements[0];
+      while (node) {
+        if (elements.every(element => node === element || node.contains(element))) return node;
+        node = node.parentElement;
+      }
+      return document.body;
+    }
+
+    function fallbackPlayerRoot(media) {
+      let node = media;
+      let fallback = media.parentElement || media;
+      for (let depth = 0; node && node !== document.body && depth < 9; depth++, node = node.parentElement) {
+        const marker = ((node.id || '') + ' ' + String(node.className || '')).toLowerCase();
+        if (/player|video|stream|embed|broadcast/i.test(marker) && node.contains(media)) {
+          fallback = node;
+          break;
+        }
+      }
+      return fallback;
+    }
+
+    function hideOutsideRoot(root) {
+      if (!root || root === document.body || root === document.documentElement) return;
+      let branch = root;
+      let parent = branch.parentElement;
+      while (parent) {
+        for (const sibling of Array.from(parent.children)) {
+          if (sibling !== branch) saveStyle(sibling, 'display', 'none');
+        }
+        if (parent === document.body) break;
+        branch = parent;
+        parent = parent.parentElement;
+      }
+    }
+
+    function keepOnlyPlayerBranches(node, controlsRoot, media) {
+      if (!node || node === media || node === media.parentElement || node === controlsRoot) return;
+      for (const child of Array.from(node.children || [])) {
+        const keepsControls = !!controlsRoot && (child === controlsRoot || child.contains(controlsRoot));
+        const keepsMedia = child === media || child.contains(media);
+        if (!keepsControls && !keepsMedia) {
+          saveStyle(child, 'display', 'none');
+        } else if (child !== controlsRoot && child !== media && child !== media.parentElement) {
+          keepOnlyPlayerBranches(child, controlsRoot, media);
+        }
+      }
+    }
+
+    function applyPlayerOnlyLayout() {
+      restoreStyles();
+      const media = findMedia();
+      if (!media) return;
+
+      const controls = findServerControls();
+      const controlsRoot = controls.length >= 2 ? commonAncestor(controls) : null;
+      const root = controlsRoot ? commonAncestor([controlsRoot, media]) : fallbackPlayerRoot(media);
+      if (!root) return;
+
+      hideOutsideRoot(root);
+      keepOnlyPlayerBranches(root, controlsRoot, media);
+
+      for (const element of [document.documentElement, document.body]) {
+        saveStyle(element, 'width', '100vw');
+        saveStyle(element, 'height', '100vh');
+        saveStyle(element, 'min-height', '100vh');
+        saveStyle(element, 'margin', '0');
+        saveStyle(element, 'padding', '0');
+        saveStyle(element, 'overflow', 'hidden');
+        saveStyle(element, 'background', '#000');
+      }
+
+      // Remove layout constraints from the surviving ancestor chain without
+      // changing any player/server event handlers.
+      for (let parent = root.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        saveStyle(parent, 'transform', 'none');
+        saveStyle(parent, 'filter', 'none');
+        saveStyle(parent, 'perspective', 'none');
+        saveStyle(parent, 'contain', 'none');
+        saveStyle(parent, 'overflow', 'visible');
+      }
+
+      for (const [property, value] of Object.entries({
+        position: 'fixed', top: '0', right: '0', bottom: '0', left: '0',
+        width: '100vw', height: '100vh', minHeight: '100vh',
+        maxWidth: 'none', maxHeight: 'none', margin: '0', padding: '6px',
+        boxSizing: 'border-box', overflow: 'hidden', background: '#000',
+        zIndex: '2147483647', display: 'flex', flexDirection: 'column',
+        alignItems: 'stretch', justifyContent: 'flex-start'
+      })) {
+        const cssName = property.replace(/[A-Z]/g, match => '-' + match.toLowerCase());
+        saveStyle(root, cssName, value);
+      }
+
+      if (controlsRoot && controlsRoot !== root) {
+        for (const [property, value] of Object.entries({
+          display: 'flex', flexDirection: 'row', flexWrap: 'wrap',
+          alignItems: 'center', justifyContent: 'space-between',
+          gap: '5px', width: '100%', maxHeight: '22vh',
+          flex: '0 0 auto', boxSizing: 'border-box',
+          position: 'relative', zIndex: '2147483646'
+        })) {
+          const cssName = property.replace(/[A-Z]/g, match => '-' + match.toLowerCase());
+          saveStyle(controlsRoot, cssName, value);
+        }
+      }
+
+      // Make the media branch occupy all remaining space below the server bar.
+      for (let node = media.parentElement; node && node !== root; node = node.parentElement) {
+        for (const [property, value] of Object.entries({
+          display: 'flex', flexDirection: 'column', flex: '1 1 0%',
+          width: '100%', minHeight: '0', height: '100%', overflow: 'hidden'
+        })) {
+          const cssName = property.replace(/[A-Z]/g, match => '-' + match.toLowerCase());
+          saveStyle(node, cssName, value);
+        }
+      }
+      for (const [property, value] of Object.entries({
+        display: 'block', width: '100%', height: '100%', minHeight: '0',
+        maxWidth: '100%', maxHeight: '100%', border: '0', flex: '1 1 auto',
+        objectFit: 'contain', background: '#000'
+      })) {
+        const cssName = property.replace(/[A-Z]/g, match => '-' + match.toLowerCase());
+        saveStyle(media, cssName, value);
+      }
+
+      state.root = root;
+      state.media = media;
+      state.controls = controlsRoot;
+
+      // Once server controls are found, keep the layout stable; load/DOM events
+      // still re-evaluate it if the source replaces the actual iframe.
+      if (controlsRoot && state.observer) {
+        try { state.observer.disconnect(); } catch (_) {}
+        state.observer = null;
+      }
+    }
+
+    function scheduleLayout() {
+      if (state.scheduled) return;
+      state.scheduled = true;
+      window.requestAnimationFrame(() => {
+        state.scheduled = false;
+        try { applyPlayerOnlyLayout(); } catch (_) {}
+      });
+    }
+
+    state.observer = new MutationObserver(scheduleLayout);
+    try {
+      state.observer.observe(document.documentElement, {childList: true, subtree: true});
+    } catch (_) {}
+    document.addEventListener('load', scheduleLayout, true);
+    window.addEventListener('resize', scheduleLayout, true);
+    window.addEventListener('orientationchange', scheduleLayout, true);
+    scheduleLayout();
+    // Bounded retries cover pages that inject the player shortly after load.
+    window.setTimeout(scheduleLayout, 350);
+    window.setTimeout(scheduleLayout, 1000);
+    window.setTimeout(scheduleLayout, 2200);
+  })();''';
   static const String _playerDomScript = r'''(function () {
     if (window.__aramMajedUiInstalled) return;
     window.__aramMajedUiInstalled = true;

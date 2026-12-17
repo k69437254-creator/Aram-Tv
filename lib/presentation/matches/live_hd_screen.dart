@@ -431,6 +431,7 @@ class _LiveHdScreenState extends State<LiveHdScreen>
             matchTitle: title.trim().isEmpty ? _titleFromUri(uri) : title.trim(),
             referrerUri: referrer,
             isTv: widget.isTv,
+            sourcePagePlayerOnly: true,
           ),
         ),
       );
