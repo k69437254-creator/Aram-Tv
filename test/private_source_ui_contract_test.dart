@@ -108,7 +108,8 @@ void main() {
     expect(sourcePicker, contains('LiveHdScreen(isTv: isTv)'));
 
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('this.nativeProviderControls = false'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
     expect(player, contains('supportZoom: false'));
     expect(player, contains('safeBrowsingEnabled: true'));
   });

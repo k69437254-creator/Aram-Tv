@@ -11,12 +11,16 @@ void main() {
     expect(liveHd, contains('_collectPlayerFramesScript'));
     expect(liveHd, contains('_collectServerControlsScript'));
     expect(liveHd, contains('_discoverServerOptions'));
-    expect(liveHd, contains('serverOptions: serverOptions'));
+    expect(liveHd, contains('class _LiveHdMatchSession extends StatefulWidget'));
+    expect(liveHd, contains('onResolved: (found) {'));
+    expect(liveHd, contains('_serverOptions = List<MatchPlayerServerOption>.unmodifiable(found);'));
+    expect(liveHd, contains('playerUri: options.first.uri'));
+    expect(liveHd, contains('serverOptions: options'));
     expect(player, contains('class MatchPlayerServerOption'));
     expect(player, contains('widget.serverOptions.length > 1'));
     expect(player, contains('_selectExternalServer'));
     expect(player, isNot(contains('sourcePagePlayerOnly')));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
     expect(player, contains('required this.referrerUri'));
   });
