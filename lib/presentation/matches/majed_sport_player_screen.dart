@@ -78,30 +78,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   }
 
   Future<void> _loadBroadcastBrandAssets() async {
-    try {
-      final logo = await rootBundle.load(
-        'assets/images/aram_broadcast_logo.webp',
-      );
-      final banner = await rootBundle.load(
-        'assets/images/aram_broadcast_banner.webp',
-      );
-      final logoBytes = logo.buffer.asUint8List(
-        logo.offsetInBytes,
-        logo.lengthInBytes,
-      );
-      final bannerBytes = banner.buffer.asUint8List(
-        banner.offsetInBytes,
-        banner.lengthInBytes,
-      );
-      _broadcastLogoDataUri =
-          'data:image/webp;base64,' + base64Encode(logoBytes);
-      _broadcastBannerDataUri =
-          'data:image/webp;base64,' + base64Encode(bannerBytes);
-    } catch (_) {
-      // Optional branding must never prevent the live stream from opening.
-      _broadcastLogoDataUri = null;
-      _broadcastBannerDataUri = null;
-    }
+    // Disable only app-owned broadcast branding.
+    // Preserve the source-two resolver and all playback behavior.
+    _broadcastLogoDataUri = null;
+    _broadcastBannerDataUri = null;
   }
 
   String get _playerDomScriptWithAssets => _playerDomScript
