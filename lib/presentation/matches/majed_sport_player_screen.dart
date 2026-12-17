@@ -769,7 +769,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       }
       return result;
     }
-    function hideServerRows(buttons) {
+    function hideNativeProviderServerRows(buttons) {
+      // This helper is exclusive to source two's accepted native server UI.
+      // Keep the source-one provider's server buttons visible and interactive.
+      if (!ARAM_NATIVE_PROVIDER_CONTROLS) return;
       // Hide the actual provider buttons even when their shared wrapper also
       // contains the video iframe. The app's native server controls dispatch
       // click() to these retained DOM nodes when the user changes server.
@@ -814,7 +817,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       const bridge = window.flutter_inappwebview;
       if (!bridge || typeof bridge.callHandler !== 'function') return;
       if (window.__aramNativeProviderAcceptedSignature === signature) {
-        hideServerRows(buttons);
+        hideNativeProviderServerRows(buttons);
         return;
       }
       if (window.__aramNativeProviderPendingSignature === signature) return;
@@ -823,7 +826,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         window.__aramNativeProviderPendingSignature = '';
         if (result === true) {
           window.__aramNativeProviderAcceptedSignature = signature;
-          hideServerRows(buttons);
+          hideNativeProviderServerRows(buttons);
         }
       };
       try {
@@ -1297,7 +1300,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       // chance to activate it. Cleanup is intentionally gated by real playback.
       if (!playerIsPlaying()) return;
 
-      hideServerRows(collectServerButtons());
+      hideNativeProviderServerRows(collectServerButtons());
       const selectors = [
         '.vjs-control-bar','.vjs-big-play-button',
         '.plyr__controls','.plyr__control--overlaid',

@@ -172,10 +172,16 @@ void main() {
     expect(player, contains('characterData:true'));
   });
 
-  test('server selection does not trigger playback or hide server controls', () {
+  test('server selection stays manual and only source two hides native provider controls', () {
     expect(player, contains("if(command==='server')"));
     expect(player, contains('clickServer(payload&&payload.number)'));
-    expect(player, isNot(contains('hideServerRows(buttons);')));
+    expect(player, contains('function hideNativeProviderServerRows(buttons)'));
+    final start = player.indexOf('function hideNativeProviderServerRows(buttons)');
+    final end = player.indexOf('function publishNativeProviderServers(buttons)', start);
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+    final nativeServerCleanup = player.substring(start, end);
+    expect(nativeServerCleanup, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS) return;'));
     expect(player, isNot(contains('removeProviderControlsAfterPlay();')));
     expect(player, isNot(contains("command==='autoplay'")));
     expect(player, contains('window.__aramDispatch'));
