@@ -80,13 +80,33 @@ void main() {
   );
 
 
-  test('Aram channels open Majed matches with the protected player', () {
+  test('Aram channels open the source picker and retain the protected player', () {
     final phoneShell = _source('lib/presentation/phone/phone_shell.dart');
     final tvShell = _source('lib/presentation/tv/tv_shell.dart');
-    final player = _source('lib/presentation/matches/majed_sport_player_screen.dart');
+    final sourcePicker = _source(
+      'lib/presentation/matches/sports_source_picker_screen.dart',
+    );
     final matchScreen = _source('lib/presentation/matches/majed_sport_screen.dart');
-    expect(phoneShell, contains('const MajedSportScreen()'));
-    expect(tvShell, contains('const MajedSportScreen(isTv: true)'));
+    final player = _source('lib/presentation/matches/majed_sport_player_screen.dart');
+
+    expect(
+      phoneShell,
+      contains("import '../matches/sports_source_picker_screen.dart';"),
+    );
+    expect(phoneShell, contains('const SportsSourcePickerScreen()'));
+    expect(
+      tvShell,
+      contains("import '../matches/sports_source_picker_screen.dart';"),
+    );
+    expect(
+      tvShell,
+      contains('const SportsSourcePickerScreen(isTv: true)'),
+    );
+    expect(sourcePicker, contains("title: 'المصدر الأول'"));
+    expect(sourcePicker, contains("title: 'المصدر الثاني'"));
+    expect(sourcePicker, contains('MajedSportScreen(isTv: isTv)'));
+    expect(sourcePicker, contains('LiveHdScreen(isTv: isTv)'));
+
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
     expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
     expect(player, contains('supportZoom: false'));
