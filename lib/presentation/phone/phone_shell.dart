@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
@@ -19,6 +20,7 @@ class PhoneShell extends StatefulWidget {
 
 class _PhoneShellState extends State<PhoneShell> {
   int _index = 0;
+  double _horizontalDragDistance = 0;
 
   static const _items = [
     (icon: Icons.live_tv_rounded, labelKey: 'majed_sport'),
@@ -30,9 +32,31 @@ class _PhoneShellState extends State<PhoneShell> {
   ];
 
   void _selectTab(int index) {
+    if (index < 0 || index >= _items.length || index == _index) return;
     // Hidden TextFields in IndexedStack children must not retain the Android keyboard.
     FocusManager.instance.primaryFocus?.unfocus();
+    HapticFeedback.selectionClick();
     setState(() => _index = index);
+  }
+
+  void _onHorizontalDragStart(DragStartDetails details) {
+    _horizontalDragDistance = 0;
+  }
+
+  void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    _horizontalDragDistance += details.delta.dx;
+  }
+
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    // Search inputs keep full control of horizontal drags while the keyboard is active.
+    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) return;
+    final velocity = details.velocity.pixelsPerSecond.dx;
+    final distance = _horizontalDragDistance.abs() >= 72
+        ? _horizontalDragDistance
+        : velocity;
+    if (distance.abs() < 420 && _horizontalDragDistance.abs() < 72) return;
+    final target = distance < 0 ? _index + 1 : _index - 1;
+    if (target >= 0 && target < _items.length) _selectTab(target);
   }
 
   @override
@@ -50,7 +74,13 @@ class _PhoneShellState extends State<PhoneShell> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: IndexedStack(index: _index, children: screens),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragStart: _onHorizontalDragStart,
+              onHorizontalDragUpdate: _onHorizontalDragUpdate,
+              onHorizontalDragEnd: _onHorizontalDragEnd,
+              child: IndexedStack(index: _index, children: screens),
+            ),
           ),
           if (_index != 0)
             PositionedDirectional(

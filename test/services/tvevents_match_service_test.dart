@@ -132,6 +132,39 @@ void main() {
     );
   });
 
+  test('rejects secondary competitions instead of folding them into top leagues', () {
+    for (final league in [
+      'Premier League Cup',
+      'Premier League International Cup',
+      'Premier League 2 U21',
+      'LaLiga Youth',
+      'Ligue 1 Reserve',
+      'Serie A Primavera',
+      'Bundesliga Academy',
+      'Primeira Liga 2',
+      'Eredivisie Women',
+    ]) {
+      expect(
+        TvEventsCompetitionFilter.majorLeagueKey(league),
+        isNull,
+        reason: league,
+      );
+    }
+
+    expect(
+      TvEventsCompetitionFilter.majorLeagueKey('LaLiga EA Sports 2026/27'),
+      'laliga',
+    );
+    expect(
+      TvEventsCompetitionFilter.majorLeagueKey("Ligue 1 McDonald's"),
+      'ligue1',
+    );
+    expect(
+      TvEventsCompetitionFilter.majorLeagueKey('VriendenLoterij Eredivisie'),
+      'eredivisie',
+    );
+  });
+
   test('maps major leagues to distinct Arabic competition sections', () {
     expect(
       TvEventsCompetitionFilter.arabicLabel('Premier League'),

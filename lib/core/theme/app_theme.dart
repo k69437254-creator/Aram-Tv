@@ -73,6 +73,38 @@ class AppTheme {
 
     return base.copyWith(
       scaffoldBackgroundColor: AppColors.backgroundDeep,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.iOS: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+        },
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: AppColors.backgroundPanel,
+        foregroundColor: AppColors.textPrimary,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        titleTextStyle: textTheme.titleLarge?.copyWith(
+          color: AppColors.textPrimary,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.2,
+        ),
+        iconTheme: const IconThemeData(color: AppColors.accentPrimary),
+      ),
+      cardTheme: CardTheme(
+        color: AppColors.backgroundPanel,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: AppColors.goldHairline.withOpacity(0.18),
+          ),
+        ),
+      ),
       colorScheme: base.colorScheme.copyWith(
         surface: AppColors.backgroundPanel,
         primary: AppColors.accentPrimary,

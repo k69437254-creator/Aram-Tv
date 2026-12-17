@@ -629,12 +629,14 @@ class TvEventsCompetitionFilter {
     'bundesliga': ['germanbundesliga', 'bundesliga'],
     'ligue1': ['frenchligue1', 'ligue1'],
     'primeiraliga': ['portugueseprimeiraliga', 'primeiraliga', 'ligaportugal'],
-    'eredivisie': ['dutcheredivisie', 'eredivisie'],
+    'eredivisie': ['dutcheredivisie', 'eredivisie', 'vriendenloterijeredivisie'],
   };
 
   static String? majorLeagueKey(String rawLeague) {
     final key = _normalizeLeague(rawLeague);
     if (key.isEmpty) return null;
+
+    // Block lower divisions and age/reserve competitions before alias matching.
     for (final excluded in const [
       'premierleague2',
       'laliga2',
@@ -657,20 +659,51 @@ class TvEventsCompetitionFilter {
       'femenina',
       'youth',
       'reserve',
+      'academy',
+      'primavera',
+      'u17',
       'u18',
       'u19',
       'u20',
       'u21',
       'u23',
-    ].any((marker) => key.contains(marker)))
+    ].any((marker) => key.contains(marker))) {
       return null;
+    }
+
     for (final leagueKey in majorLeagueOrder) {
       for (final alias in _majorAliases[leagueKey]!) {
-        if (key == alias || key.startsWith(alias)) return leagueKey;
+        if (_matchesMajorAlias(key, alias, leagueKey)) return leagueKey;
       }
     }
     return null;
   }
+
+  static bool _matchesMajorAlias(String key, String alias, String leagueKey) {
+    if (key == alias) return true;
+    if (!key.startsWith(alias)) return false;
+
+    var suffix = key.substring(alias.length);
+    if (suffix.startsWith('season')) suffix = suffix.substring('season'.length);
+    if (_isSeasonSuffix(suffix)) return true;
+
+    const approvedSponsors = <String, List<String>>{
+      'laliga': ['easports'],
+      'seriea': ['tim', 'enilive'],
+      'ligue1': ['mcdonalds', 'ubereats'],
+      'primeiraliga': ['betclic', 'sagres'],
+    };
+    for (final sponsor in approvedSponsors[leagueKey] ?? const <String>[]) {
+      if (!suffix.startsWith(sponsor)) continue;
+      var season = suffix.substring(sponsor.length);
+      if (season.startsWith('season')) season = season.substring('season'.length);
+      return season.isEmpty || _isSeasonSuffix(season);
+    }
+    return false;
+  }
+
+  static bool _isSeasonSuffix(String suffix) =>
+      RegExp(r'^20\d{2}(?:(?:\d{2})|20\d{2})?$').hasMatch(suffix);
 
   static bool isRelevant(TvEventsMatch match) =>
       match.homeTeam.trim().isNotEmpty &&
