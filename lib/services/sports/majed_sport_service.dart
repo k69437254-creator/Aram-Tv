@@ -112,6 +112,7 @@ class MajedSportMatch {
     required this.status,
     required this.kickoffText,
     required this.league,
+    this.teamLogoUrls = const <String>[],
   });
 
   final String id;
@@ -121,6 +122,7 @@ class MajedSportMatch {
   final MajedSportMatchStatus status;
   final String? kickoffText;
   final String? league;
+  final List<String> teamLogoUrls;
 
   String get statusLabel => switch (status) {
     MajedSportMatchStatus.live => 'جارية الآن',
@@ -525,11 +527,80 @@ class MajedSportService {
           status: status,
           kickoffText: time,
           league: league == null || league.isEmpty ? null : league,
+          teamLogoUrls: _teamLogoUrlsFromCard(card, base),
         ),
       );
     }
 
     return List.unmodifiable(result);
+  }
+
+  /// Reads only labelled team images already embedded in this site's match card.
+  /// It does not query another service or affect the match/player URLs.
+  static List<String> _teamLogoUrlsFromCard(
+    html_dom.Element card,
+    Uri baseUri,
+  ) {
+    final seenLabels = <String>{};
+    final seenUrls = <String>{};
+    final urls = <String>[];
+
+    for (final image in card.querySelectorAll('img')) {
+      final label = <String?>[
+        image.attributes['alt'],
+        image.attributes['title'],
+        image.attributes['data-team'],
+        image.attributes['aria-label'],
+      ].map((value) => (value ?? '').replaceAll(RegExp(r'\s+'), ' ').trim())
+          .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+      if (label.isEmpty) continue;
+
+      final normalisedLabel = label.toLowerCase();
+      const genericLabels = <String>{
+        'logo', 'image', 'team', 'team logo', 'club', 'club logo',
+        'crest', 'badge', 'league logo', 'competition logo',
+      };
+      if (genericLabels.contains(normalisedLabel) ||
+          RegExp(r'^(?:team|club)\s*\d+$', caseSensitive: false)
+              .hasMatch(label) ||
+          RegExp(r'^(?:league|competition)\s+(?:logo|badge|crest)$', caseSensitive: false)
+              .hasMatch(label)) {
+        continue;
+      }
+
+      final rawSource = <String?>[
+        image.attributes['data-src'],
+        image.attributes['data-lazy-src'],
+        image.attributes['data-original'],
+        image.attributes['data-original-src'],
+        image.attributes['src'],
+      ].map((value) => value?.trim() ?? '').firstWhere(
+            (value) => value.isNotEmpty && value != 'about:blank',
+            orElse: () {
+              final srcSet = image.attributes['srcset']?.trim() ?? '';
+              if (srcSet.isEmpty) return '';
+              return srcSet.split(',').first.trim().split(RegExp(r'\s+')).first;
+            },
+          );
+      if (rawSource.isEmpty) continue;
+
+      final parsedSource = Uri.tryParse(rawSource);
+      if (parsedSource == null) continue;
+      final imageUri = baseUri.resolveUri(parsedSource);
+      if (!_isSafePublicHttpsUri(imageUri) ||
+          _isAdvertisingHost(imageUri.host)) {
+        continue;
+      }
+
+      final labelKey = normalisedLabel;
+      final url = imageUri.toString();
+      if (!seenLabels.add(labelKey) || !seenUrls.add(url)) continue;
+      urls.add(url);
+      if (urls.length == 2) break;
+    }
+
+    // Match cards use RTL team order; this mirrors source two's visual order.
+    return List<String>.unmodifiable(urls.reversed);
   }
 
   static bool _timeZoneDatabaseInitialized = false;

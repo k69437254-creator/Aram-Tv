@@ -326,6 +326,30 @@ void main() {
       );
     });
 
+    test('extracts only the two labelled team crests from a Majed match card', () {
+      const html = '''
+        <div class="AY_Match live">
+          <a href="/watch-match-al-hilal-vs-al-nassr/"></a>
+          <img alt="Al Hilal" src="/assets/al-hilal.png">
+          <img title="Al Nassr" data-src="/assets/al-nassr.png">
+          <img alt="Logo" src="/assets/league-logo.png">
+          <span>جارية الآن</span><span>الدوري السعودي</span>
+        </div>
+      ''';
+
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+        baseUri: Uri.parse('https://majedsport.lol/matches-today/'),
+      );
+
+      expect(matches, hasLength(1));
+      expect(matches.single.teamLogoUrls, <String>[
+        'https://majedsport.lol/assets/al-nassr.png',
+        'https://majedsport.lol/assets/al-hilal.png',
+      ]);
+    });
+
     test('maps yesterday, today, and tomorrow routes', () {
       expect(MajedSportDay.yesterday.path, 'matches-yesterday/');
       expect(MajedSportDay.today.path, 'matches-today/');
