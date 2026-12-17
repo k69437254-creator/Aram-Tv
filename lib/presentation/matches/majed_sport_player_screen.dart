@@ -51,6 +51,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
   bool _webViewReady = false;
   bool _loading = true;
   bool _failed = false;
+  bool _sourceTwoPlaybackPending = false;
   bool _isLandscape = false;
   int _selectedServerIndex = 0;
   List<_NativeProviderServerOption> _providerServerOptions = const [];
@@ -173,6 +174,9 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         await controller.evaluateJavascript(
           source: "if (window.__aramRefreshState) window.__aramRefreshState();",
         );
+        // Child-frame state is returned through postMessage; allow that reply
+        // to reach the top document before reading the aggregated state.
+        await Future<void>.delayed(const Duration(milliseconds: 180));
         final dynamic playing = await controller.evaluateJavascript(
           source: r"""(() => {
             try {
@@ -197,6 +201,21 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     return false;
+  }
+
+  Future<void> _monitorSourceTwoPlayback(
+    InAppWebViewController controller,
+    int generation,
+  ) async {
+    final ready = await _waitForSourceTwoPlayback(controller, generation);
+    if (!mounted || generation != _navigationGeneration) return;
+    setState(() {
+      _loading = false;
+      // A timeout means playback could not be confirmed automatically, not
+      // that the provider is offline. Keep the WebView visible for a real tap.
+      _failed = false;
+      _sourceTwoPlaybackPending = !ready;
+    });
   }
 
   Future<void> _selectExternalServer(int index) async {
@@ -246,6 +265,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       _providerServerUserSelected = true;
       _loading = true;
       _failed = false;
+      _sourceTwoPlaybackPending = false;
     });
     try {
       await controller.evaluateJavascript(
@@ -253,16 +273,13 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       );
       await Future<void>.delayed(const Duration(milliseconds: 850));
       await _injectPlayerScript(controller);
-      final ready = await _waitForSourceTwoPlayback(
-        controller,
-        _navigationGeneration,
-      );
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _failed = !ready;
-        });
-      }
+      final generation = _navigationGeneration;
+      if (!mounted || generation != _navigationGeneration) return;
+      setState(() {
+        _loading = false;
+        _failed = false;
+      });
+      unawaited(_monitorSourceTwoPlayback(controller, generation));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -426,6 +443,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       _providerServerOptions = const [];
                       _selectedProviderServerNumber = 0;
                       _providerServerUserSelected = false;
+                      _sourceTwoPlaybackPending = false;
                     });
                   },
                   onLoadStop: (controller, url) async {
@@ -437,13 +455,16 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       return;
                     }
                     await _injectPlayerScript(controller);
-                    final ready = await _waitForSourceTwoPlayback(controller, generation);
                     if (!mounted || generation != _navigationGeneration) return;
                     setState(() {
                       _loading = false;
-                      // Never expose the provider page if playback did not start.
-                      _failed = !ready;
+                      _failed = false;
+                      _sourceTwoPlaybackPending = false;
                     });
+                    // Keep the real provider surface touchable while playback
+                    // is confirmed in the background. If autoplay is rejected,
+                    // the viewer can use the provider's own play control.
+                    unawaited(_monitorSourceTwoPlayback(controller, generation));
                   },
                   onReceivedError: (controller, request, error) {
                     if (request.isForMainFrame == true && mounted) {
@@ -479,6 +500,10 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                         final isKnownServerHost = widget.serverOptions.any(
                           (server) => server.uri.host.toLowerCase() == uri.host.toLowerCase(),
                         );
+                        // Trust only the player URL discovered from LiveHD's
+                        // selected iframe and the explicit server-option URLs.
+                        // A redirect alone is not evidence that a new host is a
+                        // player: keep ad/tracker block rules active for redirects.
                         if (_adFilter.shouldBlock(uri) && !isKnownServerHost) {
                           return NavigationActionPolicy.CANCEL;
                         }
@@ -697,6 +722,32 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                           color: Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_sourceTwoPlaybackPending && widget.nativeProviderControls)
+                Positioned(
+                  top: widget.serverOptions.length > 1 ? 72 : 12,
+                  left: 10,
+                  right: 10,
+                  child: SafeArea(
+                    bottom: false,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xD90D1420),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0x66C9A75B)),
+                          ),
+                          child: const Text(
+                            'لم يتأكد التشغيل التلقائي — اضغط زر التشغيل داخل المشغّل',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ),

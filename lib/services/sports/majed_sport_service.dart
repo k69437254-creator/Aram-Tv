@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:html/dom.dart' as html_dom;
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -23,6 +27,81 @@ extension MajedSportDayLabel on MajedSportDay {
 }
 
 enum MajedSportMatchStatus { live, finished, upcoming }
+
+
+/// Read-only source configuration delivered through Firestore.
+/// The configured hosts are treated as trusted site origins only after the
+/// URL has passed strict HTTPS/host validation.
+class MajedSportSourceConfig {
+  const MajedSportSourceConfig({
+    required this.enabled,
+    this.primaryUrl,
+    this.fallbackUrls = const <Uri>[],
+  });
+
+  final bool enabled;
+  final Uri? primaryUrl;
+  final List<Uri> fallbackUrls;
+
+  List<Uri> get sourceUrls {
+    if (!enabled || primaryUrl == null) return const <Uri>[];
+    return List<Uri>.unmodifiable(<Uri>[primaryUrl!, ...fallbackUrls]);
+  }
+
+  static MajedSportSourceConfig? fromMap(Map<String, dynamic> data) {
+    if (data['enabled'] == false) {
+      return const MajedSportSourceConfig(enabled: false);
+    }
+
+    final primary = _parseBaseUrl(data['primaryUrl']);
+    if (primary == null) return null;
+
+    final fallbacks = <Uri>[];
+    final rawFallbacks = data['fallbackUrls'];
+    if (rawFallbacks is List) {
+      for (final raw in rawFallbacks) {
+        if (fallbacks.length >= 5) break;
+        final candidate = _parseBaseUrl(raw);
+        if (candidate == null ||
+            candidate == primary ||
+            fallbacks.contains(candidate)) {
+          continue;
+        }
+        fallbacks.add(candidate);
+      }
+    }
+
+    return MajedSportSourceConfig(
+      enabled: true,
+      primaryUrl: primary,
+      fallbackUrls: List<Uri>.unmodifiable(fallbacks),
+    );
+  }
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+        'enabled': enabled,
+        'primaryUrl': primaryUrl?.toString(),
+        'fallbackUrls': fallbackUrls.map((uri) => uri.toString()).toList(),
+      };
+
+  static Uri? _parseBaseUrl(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) return null;
+    final parsed = Uri.tryParse(raw.trim());
+    if (parsed == null ||
+        !MajedSportService._isSafeSourceUri(parsed) ||
+        parsed.hasQuery ||
+        parsed.hasFragment) {
+      return null;
+    }
+
+    final path = parsed.path.isEmpty
+        ? '/'
+        : parsed.path.endsWith('/')
+            ? parsed.path
+            : '${parsed.path}/';
+    return parsed.replace(path: path);
+  }
+}
 
 class MajedSportMatch {
   const MajedSportMatch({
@@ -64,20 +143,173 @@ class MajedSportFeed {
   final String? warning;
 }
 
+class MajedSportPlayerSource {
+  const MajedSportPlayerSource({
+    required this.playerUri,
+    required this.referrerUri,
+  });
+
+  final Uri playerUri;
+  final Uri referrerUri;
+}
+
+class _DownloadedPage {
+  const _DownloadedPage({required this.text, required this.uri});
+
+  final String text;
+  final Uri uri;
+}
+
 class MajedSportService {
   static const _site = 'https://majedsport.lol/';
+  static const _initialSiteHosts = <String>{
+    'majedsport.lol',
+    'www.majedsport.lol',
+  };
   static const refreshInterval = Duration(minutes: 1);
   static const _maxBytes = 4 * 1024 * 1024;
   // Football coverage, including stoppage/extra-time allowance. A stale
   // provider 'live' badge must not keep a match listed indefinitely.
   static const Duration _maximumMatchLiveWindow = Duration(hours: 2, minutes: 30);
-  static const _playerHosts = {
-    'yallashot.cyou',
-    'www.yallashot.cyou',
-    'yallashot.surf',
-  };
 
+  // Starts with the current host and learns a replacement only after an HTTPS
+  // redirect from an already-known source URL has succeeded.
+  final Set<String> _knownSiteHosts = {..._initialSiteHosts};
   final Map<MajedSportDay, MajedSportFeed> _cache = {};
+
+  static const String _sourceConfigCollection = 'app_config';
+  static const String _sourceConfigDocument = 'majed_source';
+  static const String _sourceConfigCacheKey = 'majed_source_config_v1';
+  static const Duration _sourceConfigRefreshInterval = Duration(minutes: 5);
+  static const Duration _sourceConfigRequestTimeout = Duration(seconds: 4);
+
+  MajedSportSourceConfig? _sourceConfig;
+  DateTime? _sourceConfigCheckedAt;
+  Future<MajedSportSourceConfig?>? _sourceConfigPending;
+
+  Future<MajedSportSourceConfig?> _resolveSourceConfig() async {
+    final now = DateTime.now();
+    final checkedAt = _sourceConfigCheckedAt;
+    if (checkedAt != null &&
+        now.difference(checkedAt) < _sourceConfigRefreshInterval) {
+      return _sourceConfig;
+    }
+
+    final pending = _sourceConfigPending;
+    if (pending != null) return pending;
+
+    final request = _fetchSourceConfig();
+    _sourceConfigPending = request;
+    try {
+      return await request;
+    } finally {
+      _sourceConfigPending = null;
+    }
+  }
+
+  Future<MajedSportSourceConfig?> _fetchSourceConfig() async {
+    final cached = _sourceConfig ?? _readCachedSourceConfig();
+    _sourceConfig = cached;
+
+    if (Firebase.apps.isEmpty) {
+      _sourceConfigCheckedAt = DateTime.now().subtract(
+        _sourceConfigRefreshInterval - const Duration(minutes: 1),
+      );
+      return cached;
+    }
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection(_sourceConfigCollection)
+          .doc(_sourceConfigDocument)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_sourceConfigRequestTimeout);
+      _sourceConfigCheckedAt = DateTime.now();
+
+      if (!snapshot.exists) return cached;
+      final data = snapshot.data();
+      if (data == null) return cached;
+
+      final remote = MajedSportSourceConfig.fromMap(data);
+      if (remote == null) {
+        _sourceConfigCheckedAt = DateTime.now().subtract(
+          _sourceConfigRefreshInterval - const Duration(minutes: 1),
+        );
+        return cached;
+      }
+
+      if (!remote.enabled) {
+        _sourceConfig = null;
+        await _deleteCachedSourceConfig();
+        return null;
+      }
+
+      _sourceConfig = remote;
+      await _writeCachedSourceConfig(remote);
+      return remote;
+    } catch (_) {
+      // Firestore is an optional discovery channel. Keep the last validated
+      // local configuration and retry soon; never block the match screen.
+      _sourceConfigCheckedAt = DateTime.now().subtract(
+        _sourceConfigRefreshInterval - const Duration(minutes: 1),
+      );
+      return cached;
+    }
+  }
+
+  MajedSportSourceConfig? _readCachedSourceConfig() {
+    try {
+      if (!Hive.isBoxOpen('app_settings')) return null;
+      final raw = Hive.box<dynamic>('app_settings').get(_sourceConfigCacheKey);
+      if (raw is! Map) return null;
+      return MajedSportSourceConfig.fromMap(Map<String, dynamic>.from(raw));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeCachedSourceConfig(
+    MajedSportSourceConfig config,
+  ) async {
+    try {
+      if (!Hive.isBoxOpen('app_settings')) return;
+      await Hive.box<dynamic>('app_settings').put(
+        _sourceConfigCacheKey,
+        config.toMap(),
+      );
+    } catch (_) {
+      // A cache-write failure must not interrupt live match discovery.
+    }
+  }
+
+  Future<void> _deleteCachedSourceConfig() async {
+    try {
+      if (!Hive.isBoxOpen('app_settings')) return;
+      await Hive.box<dynamic>('app_settings').delete(_sourceConfigCacheKey);
+    } catch (_) {
+      // Firestore's explicit disable flag still applies for this session.
+    }
+  }
+
+  /// Remote sources are tried in their configured order. The currently
+  /// shipped Majed host remains the final recovery option if every remote
+  /// entry is stale, unavailable, or misconfigured.
+  static List<Uri> sourceOrderForConfig(MajedSportSourceConfig? config) {
+    final ordered = <Uri>[];
+    for (final source in config?.sourceUrls ?? const <Uri>[]) {
+      if (!ordered.contains(source)) ordered.add(source);
+    }
+    final builtIn = Uri.parse(_site);
+    if (!ordered.contains(builtIn)) ordered.add(builtIn);
+    return List<Uri>.unmodifiable(ordered);
+  }
+
+  void _applyKnownSourceHosts(List<Uri> sources) {
+    _knownSiteHosts
+      ..clear()
+      ..addAll(_initialSiteHosts)
+      ..addAll(sources.map((uri) => uri.host.toLowerCase()));
+  }
 
   Future<MajedSportFeed> loadMatches(
     MajedSportDay day, {
@@ -96,19 +328,59 @@ class MajedSportService {
     }
 
     try {
-      final uri = Uri.parse(_site).resolve(day.path);
-      final matches = parseMatchList(
-        await _downloadText(uri),
-        day: day,
-        baseUri: uri,
-      );
-      final feed = MajedSportFeed(
-        matches: List.unmodifiable(matches),
-        fetchedAt: DateTime.now(),
-        fromCache: false,
-      );
-      _cache[day] = feed;
-      return feed;
+      final config = await _resolveSourceConfig();
+      final sources = sourceOrderForConfig(config);
+      _applyKnownSourceHosts(sources);
+
+      MajedSportFeed? firstEmptyFeed;
+      Object? lastError;
+      for (final source in sources) {
+        try {
+          final uri = source.resolve(day.path);
+          final page = await _downloadPage(
+            uri,
+            allowedRedirectHosts: Set<String>.of(_knownSiteHosts),
+          );
+          final matches = parseMatchList(
+            page.text,
+            day: day,
+            baseUri: page.uri,
+            allowedSiteHosts: _knownSiteHosts,
+          );
+          final feed = MajedSportFeed(
+            matches: List<MajedSportMatch>.unmodifiable(matches),
+            fetchedAt: DateTime.now(),
+            fromCache: false,
+          );
+
+          if (matches.isNotEmpty) {
+            _cache[day] = feed;
+            return feed;
+          }
+          firstEmptyFeed ??= feed;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+
+      if (firstEmptyFeed != null) {
+        // An empty parse can mean there are genuinely no matches, but it can
+        // also mean the provider markup changed temporarily. Preserve a
+        // previously known non-empty feed rather than replacing it with an
+        // unverified empty result. If no useful cache exists, return the empty
+        // feed without persisting it as the new cache value.
+        if (cached != null && cached.matches.isNotEmpty) {
+          return MajedSportFeed(
+            matches: cached.matches,
+            fetchedAt: cached.fetchedAt,
+            fromCache: true,
+            warning: 'تعذّر التحقق من قائمة المباريات الحالية؛ عُرضت آخر بيانات محفوظة.',
+          );
+        }
+        return firstEmptyFeed;
+      }
+      if (lastError != null) throw lastError;
+      throw const FormatException('لم يتم العثور على مصدر صالح لقائمة المباريات.');
     } catch (_) {
       if (cached != null) {
         return MajedSportFeed(
@@ -123,9 +395,32 @@ class MajedSportService {
   }
 
   Future<Uri> loadPlayerUri(MajedSportMatch match) async {
-    return parsePlayerUri(
-      await _downloadText(match.pageUri),
-      baseUri: match.pageUri,
+    return (await loadPlayerSource(match)).playerUri;
+  }
+
+  Future<MajedSportPlayerSource> loadPlayerSource(
+    MajedSportMatch match,
+  ) async {
+    final page = await _downloadPage(
+      match.pageUri,
+      // Match pages may redirect between known aliases or a site domain
+      // already learned from the match-list page, but may not silently jump
+      // to an unrelated public host.
+      allowedRedirectHosts: Set<String>.of(_knownSiteHosts),
+    );
+    // Prefer a statically advertised iframe. If the provider creates its
+    // player with JavaScript, load the validated match page itself in WebView
+    // so the page scripts can build the player at runtime.
+    final playerUri = parsePlayerUriOrMatchPage(
+      page.text,
+      pageUri: page.uri,
+    );
+    // Do not promote a host seen only after a match-page redirect to the
+    // canonical site allowlist. Canonical hosts are learned from a redirected
+    // match-list page only after real match cards have been parsed.
+    return MajedSportPlayerSource(
+      playerUri: playerUri,
+      referrerUri: page.uri,
     );
   }
 
@@ -134,6 +429,10 @@ class MajedSportService {
     required MajedSportDay day,
     Uri? baseUri,
     DateTime? nowInMecca,
+    Set<String> allowedSiteHosts = const {
+      'majedsport.lol',
+      'www.majedsport.lol',
+    },
   }) {
     _ensureTimeZoneDatabase();
     final cairo = tz.getLocation('Africa/Cairo');
@@ -152,8 +451,10 @@ class MajedSportService {
       if (href == null || href.isEmpty) continue;
 
       final pageUri = base.resolve(href);
+      final pageHost = pageUri.host.toLowerCase();
       if (pageUri.scheme != 'https' ||
-          !_isMajedHost(pageUri.host) ||
+          (pageHost != base.host.toLowerCase() &&
+              !allowedSiteHosts.contains(pageHost)) ||
           !seen.add(pageUri.toString())) {
         continue;
       }
@@ -287,34 +588,168 @@ class MajedSportService {
     return converted == null ? sourceTime : _formatMeccaTime(converted);
   }
 
+  static const _knownAdvertisingHostSuffixes = <String>{
+    'doubleclick.net',
+    'googlesyndication.com',
+    'googleadservices.com',
+    'adservice.google.com',
+    'popads.net',
+    'popcash.net',
+    'propellerads.com',
+    'exoclick.com',
+    'onclickalgo.com',
+    'juicyads.com',
+    'trafficjunky.net',
+    'adsterra.com',
+    'ad-maven.com',
+    'hilltopads.net',
+    'adcash.com',
+    'bidvertiser.com',
+    'taboola.com',
+    'outbrain.com',
+    'mgid.com',
+    'revcontent.com',
+    'zemanta.com',
+    'criteo.com',
+    'scorecardresearch.com',
+  };
+
+  static final RegExp _playerSignal = RegExp(
+    r'(?:player|embed(?:ding)?|stream|video|watch|live|match|sport|source|playback|m3u8|hls)',
+    caseSensitive: false,
+  );
+
+  static bool _isSafePublicHttpsUri(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    final publicDnsHost = RegExp(
+      r'^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$',
+      caseSensitive: false,
+    );
+    if (!publicDnsHost.hasMatch(host) ||
+        InternetAddress.tryParse(host) != null ||
+        host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        (uri.hasPort && uri.port != 443)) {
+      return false;
+    }
+    return true;
+  }
+
+  static bool _isSafeSourceUri(Uri uri) =>
+      _isSafePublicHttpsUri(uri) && (!uri.hasPort || uri.port == 443);
+
+  static bool _isAdvertisingHost(String rawHost) {
+    final host = rawHost.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+    for (final domain in _knownAdvertisingHostSuffixes) {
+      if (host == domain || host.endsWith('.$domain')) return true;
+    }
+    return RegExp(
+      r'(^|[.-])(ads?|advert|advertising|tracker|tracking|popunder|popup|banner)([.-]|$)',
+      caseSensitive: false,
+    ).hasMatch(host);
+  }
+
+  static int _playerFrameScore(html_dom.Element frame, Uri uri) {
+    final metadata = frame.attributes.entries
+        .map((entry) => '${entry.key} ${entry.value}')
+        .join(' ');
+    final route = '${uri.path} ${uri.query}';
+    var score = 0;
+    if (_playerSignal.hasMatch(metadata)) score += 4;
+    if (_playerSignal.hasMatch(route)) score += 3;
+    const semanticAttributes = {
+      'data-player',
+      'data-embed',
+      'data-video',
+      'data-stream',
+    };
+    if (semanticAttributes.any(
+      (key) => (frame.attributes[key] ?? '').trim().isNotEmpty,
+    )) {
+      score += 3;
+    }
+    if (frame.attributes.containsKey('data-src')) score += 1;
+    return score;
+  }
+
   static Uri parsePlayerUri(String html, {required Uri baseUri}) {
     final document = html_parser.parse(html);
-    final frames = document.querySelectorAll('iframe[data-src], iframe[src]');
+    final frames = document.querySelectorAll(
+      'iframe[src],iframe[data-src],iframe[data-url],iframe[data-embed],iframe[data-player],iframe[data-video]',
+    );
     if (frames.isEmpty) {
       throw const FormatException('لم يتم العثور على مشغل للمباراة.');
     }
 
-    // The source may place promotional iframes before the actual player. Only
-    // accept an HTTPS URL on an explicitly approved player host, and continue
-    // scanning if an earlier iframe belongs to an advertisement.
-    for (final frame in frames) {
-      final candidates = <String?>[
-        frame.attributes['data-src']?.trim(),
-        frame.attributes['src']?.trim(),
+    // Discover players by their embedding semantics instead of requiring a
+    // fixed provider hostname. Known ad networks and local/private targets are
+    // rejected before a candidate can be selected.
+    final candidates = <({Uri uri, int score, int frameIndex})>[];
+    final seenUris = <String>{};
+    for (var frameIndex = 0; frameIndex < frames.length; frameIndex++) {
+      final frame = frames[frameIndex];
+      final rawUrls = <String?>[
+        frame.attributes['data-src'],
+        frame.attributes['src'],
+        frame.attributes['data-url'],
+        frame.attributes['data-embed'],
+        frame.attributes['data-player'],
+        frame.attributes['data-video'],
       ];
-      for (final raw in candidates) {
+      for (final rawValue in rawUrls) {
+        final raw = rawValue?.trim();
         if (raw == null || raw.isEmpty) continue;
-        final uri = baseUri.resolve(raw);
-        if (uri.scheme == 'https' &&
-            _playerHosts.contains(uri.host.toLowerCase())) {
-          return uri;
+        Uri uri;
+        try {
+          uri = baseUri.resolve(raw);
+        } catch (_) {
+          continue;
         }
+        if (!_isSafePublicHttpsUri(uri) || _isAdvertisingHost(uri.host)) {
+          continue;
+        }
+        final score = _playerFrameScore(frame, uri);
+        if (score < 3 || !seenUris.add(uri.toString())) continue;
+        candidates.add((uri: uri, score: score, frameIndex: frameIndex));
       }
     }
 
-    throw const FormatException(
-      'تغيّر مصدر المشغل أو أصبح من نطاق غير معتمد. لم يتم فتحه لحماية التطبيق.',
-    );
+    if (candidates.isEmpty) {
+      throw const FormatException(
+        'لم يُعثر على رابط مشغّل HTTPS واضح في صفحة المباراة؛ تم رفض الإطارات غير المعرّفة أو الإعلانية.',
+      );
+    }
+    candidates.sort((a, b) {
+      final scoreOrder = b.score.compareTo(a.score);
+      return scoreOrder != 0
+          ? scoreOrder
+          : b.frameIndex.compareTo(a.frameIndex);
+    });
+    return candidates.first.uri;
+  }
+
+  /// Uses a statically embedded player URL when available. Some sites instead
+  /// create the player after JavaScript executes; in that case, opening the
+  /// validated HTTPS match page in WebView lets the page construct it itself.
+  /// This fallback improves resilience, but cannot guarantee compatibility if
+  /// the site requires unsupported scripts, APIs, or browser capabilities.
+  static Uri parsePlayerUriOrMatchPage(
+    String html, {
+    required Uri pageUri,
+  }) {
+    try {
+      return parsePlayerUri(html, baseUri: pageUri);
+    } on FormatException {
+      if (!_isSafeSourceUri(pageUri)) rethrow;
+      return pageUri;
+    }
   }
 
   static String _titleFromUri(Uri uri) {
@@ -333,15 +768,19 @@ class MajedSportService {
     return slug.isEmpty ? 'مباراة' : slug;
   }
 
-  static bool _isMajedHost(String host) =>
-      host.toLowerCase() == 'majedsport.lol' ||
-      host.toLowerCase() == 'www.majedsport.lol';
+  /// True only when a match-page redirect stays on a site host that was
+  /// already established by the match-list discovery flow.
+  static bool isKnownSiteRedirectTarget(Uri uri, Set<String> knownSiteHosts) =>
+      _isSafeSourceUri(uri) &&
+      knownSiteHosts.contains(uri.host.toLowerCase());
 
-  Future<String> _downloadText(Uri uri) async {
-    final allowedHost =
-        _isMajedHost(uri.host) || _playerHosts.contains(uri.host.toLowerCase());
-    if (uri.scheme != 'https' || !allowedHost) {
-      throw const FormatException('رابط مصدر المباريات غير صالح.');
+  Future<_DownloadedPage> _downloadPage(
+    Uri uri, {
+    Set<String>? allowedRedirectHosts,
+  }) async {
+    if (!_isSafeSourceUri(uri) ||
+        !_knownSiteHosts.contains(uri.host.toLowerCase())) {
+      throw const FormatException('رابط مصدر المباريات غير صالح أو غير معروف.');
     }
 
     final client = HttpClient()
@@ -349,21 +788,54 @@ class MajedSportService {
       ..maxConnectionsPerHost = 2;
 
     try {
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 20));
-      request.headers
-        ..set(HttpHeaders.userAgentHeader, 'AramTv-MajedSport/1.0')
-        ..set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml');
+      var effectiveUri = uri;
+      late HttpClientResponse response;
+      // Validate every redirect target before making a request to it. Relying
+      // on automatic redirects would contact the destination before this code
+      // had a chance to reject a private, literal-IP, or non-HTTPS URL.
+      for (var redirectCount = 0; ; redirectCount++) {
+        final request = await client
+            .getUrl(effectiveUri)
+            .timeout(const Duration(seconds: 20));
+        request.followRedirects = false;
+        request.headers
+          ..set(HttpHeaders.userAgentHeader, 'AramTv-MajedSport/2.0')
+          ..set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml');
 
-      final response = await request.close().timeout(
-        const Duration(seconds: 20),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
-          'تعذّر تحميل صفحة المصدر (HTTP ${response.statusCode}).',
-          uri: uri,
+        response = await request.close().timeout(
+          const Duration(seconds: 20),
         );
+        final status = response.statusCode;
+        if (status >= 300 && status < 400) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          await response.drain<void>().timeout(const Duration(seconds: 20));
+          if (location == null || location.trim().isEmpty || redirectCount >= 5) {
+            throw const FormatException(
+              'تم رفض تحويل المصدر: عنوان التحويل مفقود أو تجاوز الحد المسموح.',
+            );
+          }
+          final nextUri = effectiveUri.resolve(location.trim());
+          final redirectAllowed = allowedRedirectHosts == null
+              ? _isSafeSourceUri(nextUri)
+              : isKnownSiteRedirectTarget(nextUri, allowedRedirectHosts);
+          if (!redirectAllowed) {
+            throw FormatException(
+              allowedRedirectHosts == null
+                  ? 'تم رفض تحويل صفحة المصدر إلى عنوان غير آمن.'
+                  : 'تم رفض تحويل صفحة المباراة إلى نطاق غير معروف.',
+            );
+          }
+          effectiveUri = nextUri;
+          continue;
+        }
+
+        if (status < 200 || status >= 300) {
+          throw HttpException(
+            'تعذّر تحميل صفحة المصدر (HTTP $status).',
+            uri: effectiveUri,
+          );
+        }
+        break;
       }
 
       final bytes = <int>[];
@@ -373,7 +845,10 @@ class MajedSportService {
         }
         bytes.addAll(chunk);
       }
-      return utf8.decode(bytes, allowMalformed: true);
+      return _DownloadedPage(
+        text: utf8.decode(bytes, allowMalformed: true),
+        uri: effectiveUri,
+      );
     } finally {
       client.close(force: true);
     }

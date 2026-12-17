@@ -90,8 +90,10 @@ void main() {
   test('source two keeps the site covered until actual playback or unavailable state', () {
     final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
     expect(player, contains('Future<bool> _waitForSourceTwoPlayback('));
-    expect(player, contains('final ready = await _waitForSourceTwoPlayback(controller, generation);'));
-    expect(player, contains('_failed = !ready;'));
+    expect(player, contains('Future<void> _monitorSourceTwoPlayback('));
+    expect(player, contains('_sourceTwoPlaybackPending = !ready;'));
+    expect(player, isNot(contains('_failed = !ready;')));
+    expect(player, contains('IgnorePointer('));
     expect(player, contains('if (_loading && widget.nativeProviderControls)'));
     expect(player, contains('المباراة غير متاحة حاليًا'));
     expect(
@@ -155,7 +157,21 @@ test('source two renders club crests captured from the site match-card images', 
   expect(liveHd, contains('AramStadiumBackground()'));
   // The existing player route and server resolver remain part of the flow.
   expect(liveHd, contains('_LiveHdPlayerResolver'));
-  expect(liveHd, contains('MajedSportPlayerScreen('));
-  expect(liveHd, contains('options.first.uri'));
+    expect(liveHd, contains('MajedSportPlayerScreen('));
+    expect(liveHd, contains('options.first.uri'));
+    expect(liveHd, contains('final largeVisibleFrame = row['));
+    expect(liveHd, contains('attempt < 28'));
+    expect(liveHd, contains("dataVideo: get('data-video')"));
+    final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+    expect(player, contains('isProviderRedirect'));
+    expect(player, contains('_adFilter.registerPlayerDomain(uri);'));
 });
+
+  test('source two waits for late and generic same-site player iframes', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+    expect(liveHd, contains('largeVisibleFrame'));
+    expect(liveHd, contains('attempt < 28'));
+    expect(liveHd, contains('_retryPlayerScan'));
+    expect(liveHd, contains("uri.scheme != 'https' && uri.scheme != 'http'"));
+  });
 }

@@ -104,7 +104,7 @@ void main() {
       expect(matches.single.title, 'watch match 50%');
     });
 
-    test('ignores links outside the Majed Sport host', () {
+    test('ignores links outside the source origin', () {
       const html = """
         <div class="AY_Match live">
           <a href="https://not-majedsport.example/match"></a>
@@ -117,6 +117,53 @@ void main() {
         day: MajedSportDay.today,
       );
       expect(matches, isEmpty);
+    });
+
+    test('accepts same-origin match links on a redirected replacement domain', () {
+      const html = """
+        <div class="AY_Match live">
+          <a href="/watch-match-on-new-domain/"></a>
+          <span>Team A</span><span>جارية الآن</span>
+        </div>
+      """;
+      final matches = MajedSportService.parseMatchList(
+        html,
+        day: MajedSportDay.today,
+        baseUri: Uri.parse('https://new-majed-domain.example/matches-today/'),
+      );
+      expect(matches, hasLength(1));
+      expect(matches.single.pageUri.host, 'new-majed-domain.example');
+    });
+
+    test('falls back to the HTTPS match page when JavaScript creates the player', () {
+      const html = '''
+        <html><body>
+          <div id="player-root"></div>
+          <script>
+            document.getElementById('player-root').appendChild(document.createElement('iframe'));
+          </script>
+        </body></html>
+      ''';
+      final pageUri = Uri.parse('https://new-majed-domain.example/watch-match/');
+      final uri = MajedSportService.parsePlayerUriOrMatchPage(
+        html,
+        pageUri: pageUri,
+      );
+      expect(uri, pageUri);
+    });
+
+    test('prefers an extracted player URL over the match-page fallback', () {
+      const html = '''
+        <html><body>
+          <iframe data-src="https://new-provider.example/embed/opaque?id=42"></iframe>
+        </body></html>
+      ''';
+      final pageUri = Uri.parse('https://new-majed-domain.example/watch-match/');
+      final uri = MajedSportService.parsePlayerUriOrMatchPage(
+        html,
+        pageUri: pageUri,
+      );
+      expect(uri.host, 'new-provider.example');
     });
 
     test('extracts the player page advertised by iframe data-src', () {
@@ -168,10 +215,11 @@ void main() {
       expect(uri.path, '/player/zed-vs-petrojet/');
     });
 
-    test('rejects player links on unapproved hosts', () {
+    test('rejects opaque third-party iframes without player indicators', () {
       const html = """
         <html><body>
-          <iframe src="https://unexpected.example/player"></iframe>
+          <iframe src="https://unexpected.example/opaque/asset"></iframe>
+          <iframe src="https://ads.example/player/match"></iframe>
         </body></html>
       """;
 
@@ -181,6 +229,76 @@ void main() {
           baseUri: Uri.parse('https://majedsport.lol/match/'),
         ),
         throwsFormatException,
+      );
+    });
+
+    test('discovers a player on a previously unknown HTTPS domain', () {
+      const html = """
+        <html><body>
+          <iframe id="match-player" data-src="https://new-provider.example/embed/opaque?id=42"></iframe>
+        </body></html>
+      """;
+
+      final uri = MajedSportService.parsePlayerUri(
+        html,
+        baseUri: Uri.parse('https://new-majed-domain.example/match/'),
+      );
+      expect(uri.host, 'new-provider.example');
+      expect(uri.path, '/embed/opaque');
+      expect(uri.queryParameters['id'], '42');
+    });
+
+    test('rejects player iframe URLs on nonstandard ports and IP literals', () {
+      for (final playerUrl in <String>[
+        'https://new-provider.example:8443/embed/player',
+        'https://192.0.2.10/embed/player',
+      ]) {
+        final html = '<iframe src="$playerUrl" id="match-player"></iframe>';
+        expect(
+          () => MajedSportService.parsePlayerUri(
+            html,
+            baseUri: Uri.parse('https://new-majed-domain.example/match/'),
+          ),
+          throwsFormatException,
+          reason: 'must reject unsafe player URL: $playerUrl',
+        );
+      }
+    });
+
+    test('allows match-page redirects only to known safe site hosts', () {
+      final knownHosts = <String>{
+        'majedsport.lol',
+        'www.majedsport.lol',
+        'new-majed-domain.example',
+      };
+
+      expect(
+        MajedSportService.isKnownSiteRedirectTarget(
+          Uri.parse('https://new-majed-domain.example/watch-match/'),
+          knownHosts,
+        ),
+        isTrue,
+      );
+      expect(
+        MajedSportService.isKnownSiteRedirectTarget(
+          Uri.parse('https://unrelated.example/watch-match/'),
+          knownHosts,
+        ),
+        isFalse,
+      );
+      expect(
+        MajedSportService.isKnownSiteRedirectTarget(
+          Uri.parse('http://majedsport.lol/watch-match/'),
+          knownHosts,
+        ),
+        isFalse,
+      );
+      expect(
+        MajedSportService.isKnownSiteRedirectTarget(
+          Uri.parse('https://majedsport.lol:8443/watch-match/'),
+          knownHosts,
+        ),
+        isFalse,
       );
     });
 

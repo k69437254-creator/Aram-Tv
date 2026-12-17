@@ -1148,6 +1148,10 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         dataEmbed: get('data-embed'),
         dataIframe: get('data-iframe'),
         dataPlayer: get('data-player-url'),
+        dataVideo: get('data-video'),
+        dataStream: get('data-stream'),
+        dataEmbedUrl: get('data-embed-url'),
+        resolvedSrc: el.src || '',
         title: get('title'),
         name: get('name'),
         id: String(el.id || ''),
@@ -1267,7 +1271,11 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         '${row['dataEmbed'] ?? ''}',
         '${row['dataIframe'] ?? ''}',
         '${row['dataPlayer'] ?? ''}',
+        '${row['dataVideo'] ?? ''}',
+        '${row['dataStream'] ?? ''}',
+        '${row['dataEmbedUrl'] ?? ''}',
         '${row['dataUrl'] ?? ''}',
+        '${row['resolvedSrc'] ?? ''}',
         '${row['src'] ?? ''}',
       ];
       final seenForElement = <String>{};
@@ -1285,7 +1293,8 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         } catch (_) {
           continue;
         }
-        if (uri.scheme != 'https' || uri.host.isEmpty || _mediaFile.hasMatch(uri.path)) {
+        if ((uri.scheme != 'https' && uri.scheme != 'http') ||
+            uri.host.isEmpty || _mediaFile.hasMatch(uri.path)) {
           continue;
         }
         if (uri.toString() == widget.matchUri.toString()) continue;
@@ -1295,7 +1304,13 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         if (_adMarker.hasMatch(locationText) && !hasPlayerMarker) continue;
 
         final sameHost = uri.host.toLowerCase() == widget.matchUri.host.toLowerCase();
-        if (sameHost && !hasPlayerMarker) continue;
+        final frameWidth = row['width'] is num ? row['width'] as num : 0;
+        final frameHeight = row['height'] is num ? row['height'] as num : 0;
+        final largeVisibleFrame = row['visible'] == true &&
+            frameWidth >= 240 && frameHeight >= 120;
+        // Do not reject a real, large same-site player iframe merely because
+        // its URL is generic (for example /watch/123 or /view?id=...).
+        if (sameHost && !hasPlayerMarker && !largeVisibleFrame) continue;
 
         var score = tag == 'iframe' ? 100 : 25;
         if (sourceIndex < 2) score += 6;
@@ -1307,7 +1322,7 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         if (row['visible'] == false) score -= 55;
         if (row['width'] is num && (row['width'] as num) >= 280) score += 8;
         if (row['height'] is num && (row['height'] as num) >= 150) score += 8;
-        if (sourceIndex == 6) score += 30;
+        if (sourceIndex == sourceValues.length - 1) score += 30;
 
         candidates.add((uri: uri, score: score));
       }
@@ -1400,7 +1415,7 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
     final generation = ++_generation;
     await Future<void>.delayed(const Duration(milliseconds: 350));
 
-    for (var attempt = 0; attempt < 10; attempt++) {
+    for (var attempt = 0; attempt < 28; attempt++) {
       if (!mounted || _completed || generation != _generation) return;
       final controller = _controller;
       if (controller == null) break;
@@ -1423,7 +1438,7 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         // The website may create or replace its player iframe after page load.
       }
 
-      if (attempt < 9) {
+      if (attempt < 27) {
         await Future<void>.delayed(const Duration(milliseconds: 450));
       }
     }
@@ -1433,6 +1448,13 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
       _loading = false;
     });
     _searching = false;
+  }
+
+  void _retryPlayerScan() {
+    if (!mounted || _searching) return;
+    setState(() => _loading = true);
+    _completed = false;
+    unawaited(_scanForPlayer());
   }
 
   @override
@@ -1503,7 +1525,7 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                     Text(
                       _loading
                           ? 'جارٍ تجهيز مشغل المباراة'
-                          : 'المباراة غير متاحة حاليًا',
+                          : 'تعذّر العثور على إطار المشغّل بعد عدة محاولات',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: AppColors.textPrimary,
@@ -1511,6 +1533,14 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    if (!_loading) ...[
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: _retryPlayerScan,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('إعادة فحص المشغّل'),
+                      ),
+                    ],
                   ],
                 ),
               ),

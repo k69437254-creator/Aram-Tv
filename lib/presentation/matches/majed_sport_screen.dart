@@ -100,14 +100,14 @@ class _MajedSportScreenState extends State<MajedSportScreen>
     if (_openingMatchId != null) return;
     setState(() => _openingMatchId = match.id);
     try {
-      final playerUri = await _service.loadPlayerUri(match);
+      final playerSource = await _service.loadPlayerSource(match);
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => MajedSportPlayerScreen(
-            playerUri: playerUri,
+            playerUri: playerSource.playerUri,
             matchTitle: match.title,
-            referrerUri: match.pageUri,
+            referrerUri: playerSource.referrerUri,
             isTv: widget.isTv,
           ),
         ),
