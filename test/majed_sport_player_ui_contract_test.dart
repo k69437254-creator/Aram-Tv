@@ -31,7 +31,7 @@ void main() {
   });
 
   test('WebView native gesture policy is used without intercepting media play', () {
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
     expect(player, isNot(contains('prototype.play = function (...args)')));
     expect(player, isNot(contains('window.__aramUserPlaybackRequested')));
     expect(player, isNot(contains('function enforceManualPlaybackPolicy()')));
@@ -39,13 +39,16 @@ void main() {
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
-  test('source audio is unmuted only after an explicit play click', () {
+  test('source one stays manual while source two starts with audio enabled', () {
     expect(player, contains('function setMediaAudioEnabled()'));
     expect(player, contains('media.muted = false;'));
     expect(player, contains('media.volume = 1;'));
     expect(player, contains('player.setMute(false)'));
     expect(player, contains('player.setVolume(100)'));
     expect(player, contains('player.muted(false)'));
+    expect(player, contains('function attemptSourceTwoAutoplay()'));
+    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS) return false;'));
+    expect(player, contains("command==='source-two-autoplay'"));
   });
 
   test('server selection pauses only the previous source without a JavaScript play gate', () {
@@ -83,7 +86,7 @@ void main() {
 
 
   test('media autoplay is restricted by native WebView policy instead of an early JS gate', () {
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
     expect(player, isNot(contains('_manualPlaybackGateScript')));
     expect(player, isNot(contains('UserScriptInjectionTime.AT_DOCUMENT_START')));
     expect(player, contains('source: _playerDomScript'));
@@ -103,7 +106,7 @@ void main() {
     expect(player, isNot(contains('seekMediaToLiveEdge(this);')));
     expect(player, isNot(contains('seekVisibleLiveMedia();')));
     expect(player, isNot(contains('prototype.play = function (...args)')));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 
@@ -151,9 +154,12 @@ void main() {
     expect(player, contains('aram-landscape-player-host'));
   });
 
-  test('manual playback controls remain available and automatic activation is disabled', () {
+  test('provider start controls remain available and autoplay is source-two-only', () {
     expect(player, contains('function isPlaybackStartControl(element)'));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    expect(player, contains('function attemptSourceTwoAutoplay()'));
+    expect(player, contains('if (!ARAM_NATIVE_PROVIDER_CONTROLS) return false;'));
+    expect(player, contains("else if(command==='source-two-autoplay' && ARAM_NATIVE_PROVIDER_CONTROLS)"));
     expect(player, isNot(contains('function activateDefaultServerIfNeeded()')));
     expect(player, isNot(contains('removeProviderControlsAfterPlay();')));
   });
@@ -321,15 +327,19 @@ void main() {
     expect(player, contains("document.addEventListener('fullscreenchange', scheduleAramBroadcastUpdate, true)"));
     expect(player, contains("window.addEventListener('orientationchange'"));
     expect(player, contains("window.addEventListener('resize'"));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
-    expect(player, isNot(contains('media.play()')));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+    final identityStart = player.indexOf('function findAramBroadcastSurface()');
+    final identityEnd = player.indexOf('function ensureLandscapePlayerStyles()', identityStart);
+    expect(identityStart, greaterThanOrEqualTo(0));
+    expect(identityEnd, greaterThan(identityStart));
+    expect(player.substring(identityStart, identityEnd), isNot(contains('media.play()')));
   });
 
 
   test('match list uses only the Majed feed and the protected Aram player', () {
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
     expect(matchScreen, contains('MajedSportPlayerScreen('));
-    expect(player, contains('mediaPlaybackRequiresUserGesture: true'));
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
     expect(player, contains('function installManualPlaybackAudioHandler()'));
   });
 }

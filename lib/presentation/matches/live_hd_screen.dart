@@ -449,25 +449,22 @@ class _LiveHdScreenState extends State<LiveHdScreen>
     if (!mounted || _openingMatch || !_isMatchPage(uri)) return;
     setState(() => _openingMatch = true);
     try {
-      final serverOptions = await Navigator.of(context).push<List<MatchPlayerServerOption>?>(
-        MaterialPageRoute<List<MatchPlayerServerOption>?>(
-          builder: (_) => _LiveHdPlayerResolver(matchUri: uri),
-        ),
-      );
-      if (!mounted || serverOptions == null || serverOptions.isEmpty) return;
-
       final normalizedTitle = _LiveHdMatch.normaliseTitle(title);
+      final matchTitle = normalizedTitle.isEmpty
+          ? _LiveHdMatch.normaliseTitle(_titleFromUri(uri))
+          : normalizedTitle;
+      // A single opaque, zero-transition route owns resolving and playback.
+      // This prevents the source WebView from peeking through a pop/push gap.
       await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => MajedSportPlayerScreen(
-            playerUri: serverOptions.first.uri,
-            matchTitle: normalizedTitle.isEmpty
-                ? _LiveHdMatch.normaliseTitle(_titleFromUri(uri))
-                : normalizedTitle,
+        PageRouteBuilder<void>(
+          opaque: true,
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, __, ___) => _LiveHdMatchSession(
+            matchUri: uri,
+            matchTitle: matchTitle,
             referrerUri: uri,
             isTv: widget.isTv,
-            serverOptions: serverOptions,
-            nativeProviderControls: true,
           ),
         ),
       );
@@ -849,12 +846,63 @@ class _LiveHdScreenState extends State<LiveHdScreen>
   }
 }
 
-/// Reads LiveHD's player iframe and server tabs, then returns native server
-/// options to Aram. The site page stays behind an opaque loading surface only.
-class _LiveHdPlayerResolver extends StatefulWidget {
-  const _LiveHdPlayerResolver({required this.matchUri});
+/// One opaque route owns both phases. The resolver is replaced in-place by the
+/// native player, so navigation never reveals the hidden source WebView.
+class _LiveHdMatchSession extends StatefulWidget {
+  const _LiveHdMatchSession({
+    required this.matchUri,
+    required this.matchTitle,
+    required this.referrerUri,
+    required this.isTv,
+  });
 
   final Uri matchUri;
+  final String matchTitle;
+  final Uri referrerUri;
+  final bool isTv;
+
+  @override
+  State<_LiveHdMatchSession> createState() => _LiveHdMatchSessionState();
+}
+
+class _LiveHdMatchSessionState extends State<_LiveHdMatchSession> {
+  List<MatchPlayerServerOption>? _serverOptions;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = _serverOptions;
+    if (options == null) {
+      return _LiveHdPlayerResolver(
+        matchUri: widget.matchUri,
+        onResolved: (found) {
+          if (!mounted || found.isEmpty) return;
+          setState(() {
+            _serverOptions = List<MatchPlayerServerOption>.unmodifiable(found);
+          });
+        },
+      );
+    }
+    return MajedSportPlayerScreen(
+      playerUri: options.first.uri,
+      matchTitle: widget.matchTitle,
+      referrerUri: widget.referrerUri,
+      isTv: widget.isTv,
+      serverOptions: options,
+      nativeProviderControls: true,
+    );
+  }
+}
+
+/// Reads LiveHD's player iframe and server tabs while keeping the site page
+/// fully covered. A result is handed to the session without popping the route.
+class _LiveHdPlayerResolver extends StatefulWidget {
+  const _LiveHdPlayerResolver({
+    required this.matchUri,
+    required this.onResolved,
+  });
+
+  final Uri matchUri;
+  final ValueChanged<List<MatchPlayerServerOption>> onResolved;
 
   @override
   State<_LiveHdPlayerResolver> createState() => _LiveHdPlayerResolverState();
@@ -1147,9 +1195,11 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
         if (initialPlayerUri != null) {
           final options = await _discoverServerOptions(controller, initialPlayerUri);
           if (!mounted || _completed || generation != _generation) return;
-          _completed = true;
-          Navigator.of(context).pop<List<MatchPlayerServerOption>>(options);
-          return;
+          if (options.isNotEmpty) {
+            _completed = true;
+            widget.onResolved(List<MatchPlayerServerOption>.unmodifiable(options));
+            return;
+          }
         }
       } catch (_) {
         // The website may create or replace its player iframe after page load.
@@ -1232,10 +1282,6 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_loading) ...[
-                      const CircularProgressIndicator(color: AppColors.accentPrimary),
-                      const SizedBox(height: 14),
-                    ],
                     Text(
                       _loading
                           ? 'جارٍ تجهيز مشغل المباراة'

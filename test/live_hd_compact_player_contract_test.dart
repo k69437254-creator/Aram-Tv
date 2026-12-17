@@ -70,4 +70,31 @@ void main() {
     expect(resolver, isNot(contains('إعادة المحاولة')));
   });
 
+  test('source two resolves and plays inside one opaque route', () {
+    final liveHd = File('lib/presentation/matches/live_hd_screen.dart').readAsStringSync();
+    expect(liveHd, contains('class _LiveHdMatchSession extends StatefulWidget'));
+    expect(liveHd, contains('transitionDuration: Duration.zero'));
+    expect(liveHd, contains('reverseTransitionDuration: Duration.zero'));
+    expect(liveHd, contains('widget.onResolved(List<MatchPlayerServerOption>.unmodifiable(options));'));
+    expect(
+      liveHd,
+      isNot(contains('Navigator.of(context).pop<List<MatchPlayerServerOption>>(options);')),
+    );
+    expect(liveHd, isNot(contains('_LiveHdPlayerResolver(matchUri: uri)')));
+  });
+
+  test('source two keeps the site covered until actual playback or unavailable state', () {
+    final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+    expect(player, contains('Future<bool> _waitForSourceTwoPlayback('));
+    expect(player, contains('final ready = await _waitForSourceTwoPlayback(controller, generation);'));
+    expect(player, contains('_failed = !ready;'));
+    expect(player, contains('if (_loading && widget.nativeProviderControls)'));
+    expect(player, contains('المباراة غير متاحة حاليًا'));
+    expect(
+      player,
+      isNot(contains("await Future<void>.delayed(const Duration(milliseconds: 900));")),
+    );
+    expect(player, contains('mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true'));
+  });
+
 }

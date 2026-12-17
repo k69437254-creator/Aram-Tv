@@ -157,6 +157,48 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
     }
   }
 
+  Future<bool> _waitForSourceTwoPlayback(
+    InAppWebViewController controller,
+    int generation,
+  ) async {
+    // Bounded start attempts only; never leave a polling or autoplay loop running.
+    for (var attempt = 0; attempt < 30; attempt++) {
+      if (!mounted || generation != _navigationGeneration) return false;
+      try {
+        if (attempt == 0 || attempt % 4 == 0) {
+          await controller.evaluateJavascript(
+            source: "if (window.__aramDispatch) window.__aramDispatch('source-two-autoplay', {});",
+          );
+        }
+        await controller.evaluateJavascript(
+          source: "if (window.__aramRefreshState) window.__aramRefreshState();",
+        );
+        final dynamic playing = await controller.evaluateJavascript(
+          source: r"""(() => {
+            try {
+              const state = window.__aramGetState && window.__aramGetState();
+              if (state && state.playing === true) return true;
+            } catch (_) {}
+            try {
+              return Array.from(document.querySelectorAll('video')).some(video =>
+                !video.paused && !video.ended && video.readyState >= 2 &&
+                video.videoWidth > 0 && video.videoHeight > 0 &&
+                Number(video.currentTime) > 0
+              );
+            } catch (_) { return false; }
+          })()""",
+        );
+        if (playing == true || '$playing'.trim().toLowerCase() == 'true') {
+          return true;
+        }
+      } catch (_) {
+        // A player frame can be navigating while the source is being started.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return false;
+  }
+
   Future<void> _selectExternalServer(int index) async {
     if (index < 0 ||
         index >= widget.serverOptions.length ||
@@ -211,15 +253,23 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
       );
       await Future<void>.delayed(const Duration(milliseconds: 850));
       await _injectPlayerScript(controller);
-      try {
-        await controller.evaluateJavascript(
-          source: "if (window.__aramRefreshState) window.__aramRefreshState();",
-        );
-      } catch (_) {}
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (mounted) setState(() => _loading = false);
+      final ready = await _waitForSourceTwoPlayback(
+        controller,
+        _navigationGeneration,
+      );
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = !ready;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
     }
   }
 
@@ -301,7 +351,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                     javaScriptEnabled: true,
                     javaScriptCanOpenWindowsAutomatically: false,
                     supportMultipleWindows: false,
-                    mediaPlaybackRequiresUserGesture: true,
+                    mediaPlaybackRequiresUserGesture: widget.nativeProviderControls ? false : true,
                     supportZoom: false,
                     builtInZoomControls: false,
                     displayZoomControls: false,
@@ -387,16 +437,13 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                       return;
                     }
                     await _injectPlayerScript(controller);
-                    try {
-                      await controller.evaluateJavascript(
-                        source: "if (window.__aramRefreshState) window.__aramRefreshState();",
-                      );
-                    } catch (_) {}
-                    // Wait for the provider DOM and its server controls to be
-                    // cleaned before the opaque cover is removed.
-                    await Future<void>.delayed(const Duration(milliseconds: 900));
+                    final ready = await _waitForSourceTwoPlayback(controller, generation);
                     if (!mounted || generation != _navigationGeneration) return;
-                    setState(() => _loading = false);
+                    setState(() {
+                      _loading = false;
+                      // Never expose the provider page if playback did not start.
+                      _failed = !ready;
+                    });
                   },
                   onReceivedError: (controller, request, error) {
                     if (request.isForMainFrame == true && mounted) {
@@ -639,36 +686,17 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   ),
                 ),
               if (_failed && widget.nativeProviderControls)
-                Positioned.fill(
+                const Positioned.fill(
                   child: ColoredBox(
                     color: Colors.black,
                     child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.cloud_off_rounded, color: Colors.white70, size: 42),
-                            const SizedBox(height: 10),
-                            const Text(
-                              'تعذّر تحميل صفحة المشغّل. تحقق من الاتصال.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  _failed = false;
-                                  _loading = true;
-                                });
-                                _allowManualMainFrameReload = true;
-                                _controller?.reload();
-                              },
-                              icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('إعادة المحاولة'),
-                            ),
-                          ],
+                      child: Text(
+                        'المباراة غير متاحة حاليًا',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -679,21 +707,14 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
                   child: ColoredBox(
                     color: Colors.black,
                     child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircularProgressIndicator(color: Color(0xFFC9A75B)),
-                          SizedBox(height: 14),
-                          Text(
-                            'جارٍ تجهيز مشغل المباراة',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        'جارٍ تجهيز مشغل المباراة',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
@@ -1142,6 +1163,49 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
           });
         }
       } catch (_) {}
+    }
+
+    function attemptSourceTwoAutoplay() {
+      if (!ARAM_NATIVE_PROVIDER_CONTROLS) return false;
+      let attempted = false;
+      const tryMedia = media => {
+        if (!media) return;
+        try { media.muted = false; media.volume = 1; } catch (_) {}
+        if (!media.paused && !media.ended) return;
+        try {
+          const result = media.play();
+          if (result && typeof result.catch === 'function') result.catch(() => {});
+          attempted = true;
+        } catch (_) {}
+      };
+      for (const media of document.querySelectorAll('video,audio')) tryMedia(media);
+      try {
+        if (typeof window.jwplayer === 'function') {
+          const player = window.jwplayer();
+          if (player && typeof player.play === 'function' &&
+              (!player.getState || player.getState() !== 'playing')) {
+            player.play();
+            attempted = true;
+          }
+        }
+      } catch (_) {}
+      try {
+        if (window.videojs && typeof window.videojs.getPlayers === 'function') {
+          Object.values(window.videojs.getPlayers() || {}).forEach(player => {
+            try {
+              if (!player || typeof player.play !== 'function') return;
+              let paused = true;
+              if (typeof player.paused === 'function') paused = player.paused();
+              else if (typeof player.paused === 'boolean') paused = player.paused;
+              if (!paused) return;
+              const result = player.play();
+              if (result && typeof result.catch === 'function') result.catch(() => {});
+              attempted = true;
+            } catch (_) {}
+          });
+        }
+      } catch (_) {}
+      return attempted;
     }
 
     function notifyServerSelection() {
@@ -1899,6 +1963,7 @@ class _MajedSportPlayerScreenState extends State<MajedSportPlayerScreen> {
         clickServer(payload&&payload.number);
       }
       else if(command==='server-selected') pauseMediaForServerChange();
+      else if(command==='source-two-autoplay' && ARAM_NATIVE_PROVIDER_CONTROLS) attemptSourceTwoAutoplay();
       else if(command==='quality')setQuality(payload);
       else if(command==='pause'){
         document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch(_){}});
