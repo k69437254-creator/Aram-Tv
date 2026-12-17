@@ -1450,13 +1450,6 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
     _searching = false;
   }
 
-  void _retryPlayerScan() {
-    if (!mounted || _searching) return;
-    setState(() => _loading = true);
-    _completed = false;
-    unawaited(_scanForPlayer());
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1525,7 +1518,7 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                     Text(
                       _loading
                           ? 'جارٍ تجهيز مشغل المباراة'
-                          : 'تعذّر العثور على إطار المشغّل بعد عدة محاولات',
+                          : 'المباراة غير متاحة حاليًا',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: AppColors.textPrimary,
@@ -1533,14 +1526,7 @@ class _LiveHdPlayerResolverState extends State<_LiveHdPlayerResolver> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    if (!_loading) ...[
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: _retryPlayerScan,
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('إعادة فحص المشغّل'),
-                      ),
-                    ],
+
                   ],
                 ),
               ),

@@ -163,8 +163,10 @@ test('source two renders club crests captured from the site match-card images', 
     expect(liveHd, contains('attempt < 28'));
     expect(liveHd, contains("dataVideo: get('data-video')"));
     final player = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
-    expect(player, contains('isProviderRedirect'));
-    expect(player, contains('_adFilter.registerPlayerDomain(uri);'));
+    // Arbitrary redirects must never become trusted player hosts.
+    expect(player, isNot(contains('isProviderRedirect')));
+    expect(player, contains('if (_adFilter.shouldBlock(uri) && !isKnownServerHost)'));
+    expect(player, contains('_adFilter.registerPlayerDomain(widget.playerUri);'));
 });
 
   test('source two waits for late and generic same-site player iframes', () {
