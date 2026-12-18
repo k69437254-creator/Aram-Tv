@@ -761,7 +761,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
         final downloadPage = await fetch(downloadUri, userAgent: _userAgent, referer: page.finalUri.toString());
         final downloadDocument = html_parser.parse(downloadPage.body);
         for (final direct in downloadDocument.querySelectorAll(
-          'a[href*="downet.net"], a[href$=".mp4"], a.link-btn, a[href$=".m3u8"], a[href$=".mpd"]',
+          'a[href*="downet.net"], a[href\$=".mp4"], a.link-btn, a[href\$=".m3u8"], a[href\$=".mpd"]',
         )) {
           final target = direct.attributes['href'] ?? '';
           if (target.isEmpty) continue;
