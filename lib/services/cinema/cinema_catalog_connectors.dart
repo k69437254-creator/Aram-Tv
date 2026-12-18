@@ -1243,42 +1243,37 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
       return int.tryParse(match?.group(1) ?? '');
     }
 
-    void addCandidate(
+    final diagnostics = <String>[];
+
+    Future<void> addCandidate(
       String raw, {
       required Uri base,
       required String label,
       required String referer,
       int? quality,
-    }) {
+    }) async {
       if (output.length >= maxSources) return;
-      final parsedTarget = normalizeCandidate(raw, base);
-      if (parsedTarget == null || parsedTarget == episodeUri) return;
-      // Match Akwam's direct-link normalization, after resolving the page URL.
-      final target = Uri.tryParse(parsedTarget.toString().replaceFirst(
-        RegExp(r'^https://', caseSensitive: false),
-        'http://',
-      ));
-      if (target == null || !seen.add(target.toString())) return;
-      final headers = <String, String>{
-        HttpHeaders.userAgentHeader: _userAgent,
-        HttpHeaders.refererHeader: referer,
-        ...cookieHeader(target),
-      };
-      output.add(
-        CinemaStreamSource(
-          name: label,
-          url: target.toString(),
-          format: formatFor(target, ''),
-          headers: headers,
-          quality: quality,
-          // The source URL was explicitly returned by an Akwam playback or
-          // download selector, like CloudStream's ExtractorLink. It has not
-          // been claimed to be verified by a separate probe.
-          verified: false,
-          verificationNote:
-              'استُخرج الرابط من محددات المشاهدة/التنزيل الصريحة في Akwam؛ '
-              'لم يُشترط نجاح فحص Range المسبق لقبوله.',
-        ),
+      final target = normalizeCandidate(raw, base);
+      if (target == null ||
+          target == episodeUri ||
+          seen.contains(target.toString())) {
+        return;
+      }
+
+      // Keep the source's original HTTP/HTTPS scheme. A video URL is only
+      // forwarded to the native player after media validation; failed Range
+      // probes can remain unverified, but 404/410 and HTML pages are rejected.
+      await validateMedia(
+        output,
+        seen,
+        target,
+        userAgent: _userAgent,
+        referer: referer,
+        name: label,
+        cookie: cookieHeader(target)[HttpHeaders.cookieHeader] ?? '',
+        quality: quality,
+        explicitMedia: true,
+        diagnostics: diagnostics,
       );
     }
 
@@ -1321,7 +1316,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
           final detail = sizeText.isNotEmpty
               ? 'تنزيل $sizeText'
               : (anchorText.isNotEmpty ? 'تنزيل $anchorText' : 'سيرفر تنزيل');
-          addCandidate(
+          await addCandidate(
             rawUrl,
             base: downloadResponse.finalUri,
             label: 'Akwam · $detail',
@@ -1369,7 +1364,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
           final qualityText = sourceElement.attributes['size'] ??
               sourceElement.attributes['label'] ??
               '720p';
-          addCandidate(
+          await addCandidate(
             rawUrl,
             base: watchResponse.finalUri,
             label: 'Akwam · مشاهدة $qualityText',
