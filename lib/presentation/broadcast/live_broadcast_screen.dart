@@ -5,6 +5,7 @@ import '../bein_sports_screen.dart';
 import '../matches/sports_source_picker_screen.dart';
 import 'syria_live_screen.dart';
 import 'tv_garden_sports_screen.dart';
+import 'oscar_tv_screen.dart';
 import '../phone/screens/phone_home_screen.dart';
 import '../phone/screens/vip_screen.dart';
 import '../tv/screens/tv_home_screen.dart';
@@ -17,6 +18,7 @@ enum _BroadcastDestination {
   syriaLive,
   arabSports,
   worldSports,
+  oscarTv,
 }
 
 class _BroadcastSectionInfo {
@@ -108,6 +110,14 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       accent: Color(0xFF93B9FF),
       gradient: [Color(0xFF1B2940), Color(0xFF101722)],
     ),
+    _BroadcastSectionInfo(
+      destination: _BroadcastDestination.oscarTv,
+      title: 'قنوات أوسكار',
+      subtitle: 'قنوات أوسكار المباشرة وسيرفراتها',
+      icon: Icons.live_tv_rounded,
+      accent: Color(0xFF80CBC4),
+      gradient: [Color(0xFF173331), Color(0xFF101722)],
+    ),
   ];
 
   void _returnToHub() {
@@ -131,6 +141,8 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
         return TvGardenSportsScreen(isTv: widget.isTv, arabicOnly: true);
       case _BroadcastDestination.worldSports:
         return TvGardenSportsScreen(isTv: widget.isTv, arabicOnly: false);
+      case _BroadcastDestination.oscarTv:
+        return OscarTvScreen(isTv: widget.isTv);
     }
   }
 

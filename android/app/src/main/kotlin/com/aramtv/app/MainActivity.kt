@@ -20,10 +20,13 @@ import io.flutter.plugin.common.MethodChannel
 /// Android TV حقيقياً (عبر UiModeManager)، ليختار Dart الواجهة المناسبة.
 class MainActivity : FlutterActivity() {
     private val channelName = "aramtv/platform"
+    private val oscarLiveBridge by lazy { OscarLiveBridge(applicationContext) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureUpdaterChannel(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/oscar")
+            .setMethodCallHandler { call, result -> oscarLiveBridge.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
