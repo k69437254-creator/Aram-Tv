@@ -105,7 +105,7 @@ class YacineTvService {
 
   Future<List<YacineStream>> fetchStreams(String channelId) async {
     final safeId = Uri.encodeComponent(channelId.trim());
-    final data = await _fetchYacine('channel/$safeId');
+    final data = await _fetchChannelStreams(safeId);
     final result = <YacineStream>[];
     final seen = <String>{};
 
@@ -165,6 +165,47 @@ class YacineTvService {
   /// without requiring the user to find or paste an API/M3U address.
   Future<void> refreshApiEndpoint() async {
     await _syncDynamicApiUrl();
+  }
+
+  /// Match the upstream Yacine provider's stream-list request order:
+  /// saved endpoint over HTTP, main endpoint over HTTP, then HTTPS fallback.
+  /// Catalog endpoints continue to use HTTPS through _fetchYacine.
+  Future<List<Map<String, dynamic>>> _fetchChannelStreams(
+    String channelId,
+  ) async {
+    final savedHttpUrl = (await _getSavedApiUrl()).replaceFirst(
+      RegExp(r'^https://', caseSensitive: false),
+      'http://',
+    );
+    final mainHttpUrl = _defaultApiUrl.replaceFirst(
+      RegExp(r'^https://', caseSensitive: false),
+      'http://',
+    );
+    final initialEndpoints = <String>{
+      savedHttpUrl,
+      mainHttpUrl,
+      _fallbackApiUrl,
+    };
+
+    for (final baseUrl in initialEndpoints) {
+      final data = await _executeYacineRequest(baseUrl, 'channel/$channelId');
+      if (data != null) return data;
+    }
+
+    final dynamicUrl = await _syncDynamicApiUrl();
+    final dynamicHttpUrl = dynamicUrl.replaceFirst(
+      RegExp(r'^https://', caseSensitive: false),
+      'http://',
+    );
+    if (!initialEndpoints.contains(dynamicHttpUrl)) {
+      final data = await _executeYacineRequest(
+        dynamicHttpUrl,
+        'channel/$channelId',
+      );
+      if (data != null) return data;
+    }
+
+    throw const YacineTvException(_connectionError);
   }
 
   Future<List<Map<String, dynamic>>> _fetchYacine(String path) async {
