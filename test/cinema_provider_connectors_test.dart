@@ -378,6 +378,36 @@ void main() {
       },
     );
 
+    test(
+      'Anime4up extracts extensionless HLS URLs exposed as streamUrl',
+      () async {
+        const media = 'https://cdn.example/live/master?id=one-piece';
+        final transport = _ProviderFakeTransport(
+          <String, String>{
+            '/episode/one-piece-1':
+                '<script>let streamUrl = "$media";</script>',
+          },
+          probes: const <String, CinemaProbeResponse>{
+            media: CinemaProbeResponse(
+              statusCode: 200,
+              contentType: 'application/vnd.apple.mpegurl',
+              prefix: '#EXTM3U\n#EXT-X-VERSION:3',
+            ),
+          },
+        );
+        final connector = CinemaConfiguredProviderConnector(
+          cinemaProviderById('anime4up')!,
+          transport: transport,
+        );
+        final streams = await connector.resolve(
+          'https://w1.anime4up.rest/episode/one-piece-1',
+        );
+        expect(streams, hasLength(1));
+        expect(streams.single.url, media);
+        expect(streams.single.format, CinemaStreamFormat.hls);
+      },
+    );
+
     test('base64 server payloads resolve to embedded video URLs', () async {
       const media = 'https://cdn.example/encoded-server-720.mp4';
       final payload = base64Encode(

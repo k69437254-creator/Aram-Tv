@@ -14,6 +14,7 @@ class CinemaPlayerScreen extends StatefulWidget {
     super.key,
     required this.title,
     this.streamUrl,
+    this.streamFormat,
     this.headers = const <String, String>{},
     this.fallbackUrls = const <String>[],
     this.fallbackSources = const <CinemaStreamSource>[],
@@ -23,6 +24,7 @@ class CinemaPlayerScreen extends StatefulWidget {
 
   final String title;
   final String? streamUrl;
+  final CinemaStreamFormat? streamFormat;
   final Map<String, String> headers;
   final List<String> fallbackUrls;
   final List<CinemaStreamSource> fallbackSources;
@@ -102,7 +104,12 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     final result = <_CinemaPlaybackCandidate>[];
     final seen = <String>{};
 
-    void add(String rawUrl, Map<String, String> headers, String label) {
+    void add(
+      String rawUrl,
+      Map<String, String> headers,
+      String label,
+      CinemaStreamFormat? format,
+    ) {
       final url = rawUrl.trim();
       if (url.isEmpty) return;
       var referer = '';
@@ -119,23 +126,33 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
         url: url,
         headers: headers,
         label: label,
+        format: format,
       ));
     }
 
     final selectedUrl = widget.streamUrl;
     if (selectedUrl != null) {
-      add(selectedUrl, widget.headers, widget.title);
+      add(selectedUrl, widget.headers, widget.title, widget.streamFormat);
       for (final url in widget.fallbackUrls) {
-        add(url, widget.headers, widget.title + ' (بديل البروتوكول)');
+        add(url, widget.headers, widget.title + ' (بديل البروتوكول)', widget.streamFormat);
       }
     }
     for (final source in widget.fallbackSources) {
-      add(source.url, source.headers, source.name);
+      add(source.url, source.headers, source.name, source.format);
       for (final url in source.fallbackUrls) {
-        add(url, source.headers, source.name + ' (بديل البروتوكول)');
+        add(url, source.headers, source.name + ' (بديل البروتوكول)', source.format);
       }
     }
     return result.take(6).toList(growable: false);
+  }
+
+  VideoFormat? _formatHint(_CinemaPlaybackCandidate candidate) {
+    if (candidate.format == CinemaStreamFormat.hls) return VideoFormat.hls;
+    if (candidate.format == CinemaStreamFormat.dash) return VideoFormat.dash;
+    final path = Uri.tryParse(candidate.url)?.path.toLowerCase() ?? '';
+    if (path.endsWith('.m3u8') || path.endsWith('.m3u')) return VideoFormat.hls;
+    if (path.endsWith('.mpd')) return VideoFormat.dash;
+    return null;
   }
 
   Future<void> _initializePlayer() async {
@@ -159,6 +176,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
             ? VideoPlayerController.file(file)
             : VideoPlayerController.networkUrl(
                 Uri.parse(candidate!.url),
+                formatHint: _formatHint(candidate),
                 httpHeaders: candidate.headers,
               );
         _controller = controller;
@@ -481,11 +499,13 @@ class _CinemaPlaybackCandidate {
     required this.url,
     required this.headers,
     required this.label,
+    required this.format,
   });
 
   final String url;
   final Map<String, String> headers;
   final String label;
+  final CinemaStreamFormat? format;
 }
 
 class _PlayerError extends StatelessWidget {

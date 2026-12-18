@@ -3641,18 +3641,32 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
             .replaceAll(r'\u0026', '&')
             .replaceAll('&amp;', '&');
         final assignments = RegExp(
-          r'''["']?(?:file|src|source|hls|mp4|m3u8|dash|embed|player|url)["']?\s*[:=]\s*["']([^"']{4,})["']''',
+          r'''["']?(file|src|source|hls|mp4|m3u8|dash|embed|player|url|streamUrl|videoUrl|mediaUrl|hlsUrl|fileUrl|playUrl)["']?\s*[:=]\s*["']([^"']{4,})["']''',
           caseSensitive: false,
         );
         for (final match in assignments.allMatches(sourceText)) {
-          final raw = match.group(1) ?? '';
+          final field = (match.group(1) ?? '').toLowerCase();
+          final raw = match.group(2) ?? '';
           final target = absolute(raw, currentUri);
-          if (isMediaUri(target) || isPlayerUri(target)) {
+          final explicitMediaField = const <String>{
+            'streamurl',
+            'videourl',
+            'mediaurl',
+            'hlsurl',
+            'fileurl',
+            'playurl',
+            'hls',
+            'm3u8',
+            'mp4',
+            'dash',
+          }.contains(field);
+          if (explicitMediaField || isMediaUri(target) || isPlayerUri(target)) {
             await consider(
               raw,
               base: currentUri,
               referer: currentUri.toString(),
-              label: '${item.label} · script',
+              label: '${item.label} · script $field',
+              explicitMedia: explicitMediaField || isMediaUri(target),
               allowExternalPlayer: isPlayerUri(target),
               depth: item.depth,
             );

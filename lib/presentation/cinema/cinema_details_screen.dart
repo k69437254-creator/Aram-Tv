@@ -56,10 +56,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       final details = await connector
           .details(widget.work)
           .timeout(
-            const Duration(seconds: 22),
+            const Duration(seconds: 16),
             onTimeout: () => throw TimeoutException(
-              'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 22 ثانية. '
-              'يمكن فتح صفحة المصدر داخل المتصفح المدمج.',
+              'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 16 ثانية. '
+              'أوقفنا الانتظار حتى لا تبقى الواجهة معلّقة.',
             ),
           );
       if (!mounted || generation != _loadGeneration) return;
@@ -110,6 +110,11 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           builder: (_) => CinemaPlayerScreen(
             title: title,
             streamUrl: resolved.url,
+            streamFormat: resolved.name == 'قائمة بث HLS'
+                ? CinemaStreamFormat.hls
+                : resolved.name == 'بث MPEG-DASH'
+                    ? CinemaStreamFormat.dash
+                    : null,
             headers: resolved.headers,
             resumeKey: pageUrl,
           ),
@@ -162,6 +167,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           builder: (_) => CinemaPlayerScreen(
             title: title,
             streamUrl: selected.url,
+            streamFormat: selected.format,
             headers: selected.headers,
             fallbackUrls: selected.fallbackUrls,
             fallbackSources: sources
@@ -429,7 +435,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                       widget.work.title,
                     ),
                     icon: const Icon(Icons.open_in_browser_rounded),
-                    label: const Text('فتح المصدر دون انتظار التفاصيل'),
+                    label: const Text('استخراج التشغيل مباشرةً'),
                   ),
                 ],
               ),
