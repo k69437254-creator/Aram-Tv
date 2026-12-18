@@ -1,0 +1,183 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:aram_tv/services/cinema/cinema_catalog_connectors.dart';
+import 'package:aram_tv/services/cinema/cinema_models.dart';
+
+class _FakeTransport implements CinemaTransport {
+  _FakeTransport({required this.pages, this.probes = const <String, CinemaProbeResponse>{}});
+
+  final Map<String, String> pages;
+  final Map<String, CinemaProbeResponse> probes;
+  final List<Uri> requested = <Uri>[];
+  final List<Map<String, String>> requestHeaders = <Map<String, String>>[];
+
+  @override
+  Future<CinemaHttpResponse> get(Uri uri, {required Map<String, String> headers}) async {
+    requested.add(uri);
+    requestHeaders.add(headers);
+    final body = pages[uri.toString()] ?? pages[uri.path] ?? '';
+    return CinemaHttpResponse(
+      statusCode: body.isEmpty ? 404 : 200,
+      finalUri: uri,
+      headers: const <String, List<String>>{},
+      body: body,
+    );
+  }
+
+  @override
+  Future<CinemaProbeResponse> probe(Uri uri, {required Map<String, String> headers}) async {
+    requested.add(uri);
+    requestHeaders.add(headers);
+    return probes[uri.toString()] ?? const CinemaProbeResponse(
+      statusCode: 404,
+      contentType: 'text/html',
+      prefix: '<html>not found</html>',
+    );
+  }
+}
+
+void main() {
+  group('Cinema Akwam connector', () {
+    test('browse reads real card fields and resolves relative poster URLs', () async {
+      final transport = _FakeTransport(pages: <String, String>{
+        '/movies': '''
+          <div class="col-lg-auto col-md-4 col-6">
+            <h3 class="entry-title"><a href="/movie/example-film">Example Film</a></h3>
+            <img data-src="/images/poster.jpg">
+            <span class="year">2025</span>
+          </div>
+        ''',
+      });
+      final connector = CinemaAkwamConnector(transport: transport);
+      final results = await connector.browse(CinemaCategory.movie);
+
+      expect(results, hasLength(1));
+      expect(results.single.title, 'Example Film');
+      expect(results.single.url, 'https://akwam.ss/movie/example-film');
+      expect(results.single.posterUrl, 'https://akwam.ss/images/poster.jpg');
+      expect(transport.requested, isNotEmpty);
+    });
+
+    test('search sends the query to the Akwam search endpoint', () async {
+      final transport = _FakeTransport(pages: <String, String>{
+        '/search': '''
+          <div class="col-lg-auto col-md-4 col-6">
+            <h3 class="entry-title"><a href="/movie/search-hit">Search Hit</a></h3>
+            <img src="/poster.webp">
+          </div>
+        ''',
+      });
+      final connector = CinemaAkwamConnector(transport: transport);
+      final results = await connector.search('search hit', CinemaCategory.movie);
+
+      expect(results, hasLength(1));
+      expect(results.single.title, 'Search Hit');
+      expect(transport.requested.single.queryParameters['q'], 'search hit');
+    });
+
+    test('details extracts episode records and sorts them numerically', () async {
+      final transport = _FakeTransport(pages: <String, String>{
+        '/series/example': '''
+          <h1 class="entry-title">Example Series</h1>
+          <meta name="description" content="A real description">
+          <div id="series-episodes">
+            <div class="col-lg-4"><a href="/episode/10"><h2>الحلقة 10</h2></a></div>
+            <div class="col-lg-4"><a href="/episode/2"><h2>الحلقة 2</h2></a></div>
+          </div>
+        ''',
+      });
+      final connector = CinemaAkwamConnector(transport: transport);
+      final details = await connector.details(const CinemaWork(
+        title: 'Example Series',
+        url: 'https://akwam.ss/series/example',
+        category: CinemaCategory.series,
+        providerId: 'akwam',
+      ));
+
+      expect(details.title, 'Example Series');
+      expect(details.description, 'A real description');
+      expect(details.seasons, hasLength(1));
+      expect(details.seasons.single.episodes.map((item) => item.number), <int?>[2, 10]);
+    });
+
+    test('resolve only returns HLS after the response validates as a playlist', () async {
+      const streamUrl = 'https://cdn.example/episode/master.m3u8';
+      final transport = _FakeTransport(
+        pages: <String, String>{
+          '/movie/demo': '<a class="link-show" href="/watch/one">Watch</a>',
+          '/watch/one': '<video><source src="$streamUrl"></video>',
+          streamUrl: '#EXTM3U\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          streamUrl: CinemaProbeResponse(
+            statusCode: 200,
+            contentType: 'application/vnd.apple.mpegurl',
+            prefix: '#EXTM3U\n#EXTINF:6,',
+          ),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/demo');
+
+      expect(streams, hasLength(1));
+      expect(streams.single.url, streamUrl);
+      expect(streams.single.format, CinemaStreamFormat.hls);
+      expect(transport.requested.any((uri) => uri.toString() == streamUrl), isTrue);
+      expect(transport.requestHeaders.any((headers) => headers.keys.any((key) => key.toLowerCase() == 'referer')), isTrue);
+    });
+
+    test('resolve rejects HTML returned with a misleading video content type', () async {
+      const streamUrl = 'https://cdn.example/redirected/page.mp4';
+      final transport = _FakeTransport(
+        pages: <String, String>{
+          '/movie/demo': '<a class="link-show" href="/watch/one">Watch</a>',
+          '/watch/one': '<video><source src="$streamUrl"></video>',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          streamUrl: CinemaProbeResponse(
+            statusCode: 200,
+            contentType: 'video/mp4',
+            prefix: '<html><body>advertisement</body></html>',
+          ),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/demo');
+      expect(streams, isEmpty);
+    });
+
+    test('resolve rejects links when the media probe is forbidden', () async {
+      const streamUrl = 'https://cdn.example/private/video.mp4';
+      final transport = _FakeTransport(
+        pages: <String, String>{
+          '/movie/demo': '<a class="link-show" href="/watch/one">Watch</a>',
+          '/watch/one': '<video><source src="$streamUrl"></video>',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          streamUrl: CinemaProbeResponse(
+            statusCode: 403,
+            contentType: 'video/mp4',
+            prefix: 'ftyp',
+          ),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/demo');
+      expect(streams, isEmpty);
+    });
+  });
+
+  test('Dima Toon connector is isolated to the cartoon category', () {
+    expect(CinemaDimaToonConnector.instance.supports(CinemaCategory.cartoon), isTrue);
+    expect(CinemaDimaToonConnector.instance.supports(CinemaCategory.movie), isFalse);
+    expect(CinemaCatalogConnectors.forCategory(CinemaCategory.cartoon).map((item) => item.id),
+        contains('dima-toon'));
+  });
+
+  test('saved work maps reject invalid URL data', () {
+    expect(CinemaWork.tryFromMap(<String, dynamic>{
+      'title': 'bad',
+      'url': 'javascript:alert(1)',
+      'category': 'movie',
+    }), isNull);
+  });
+}

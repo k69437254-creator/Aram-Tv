@@ -3,633 +3,367 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../../services/cinema/cinema_models.dart';
+import 'cinema_details_screen.dart';
 import 'cinema_library_screens.dart';
-import 'cinema_source_browser_screen.dart';
 import 'cinema_search_screen.dart';
 
-class CinemaScreen extends StatefulWidget {
+class CinemaScreen extends StatelessWidget {
   const CinemaScreen({super.key, required this.isTv});
   final bool isTv;
 
   @override
-  State<CinemaScreen> createState() => _CinemaScreenState();
+  Widget build(BuildContext context) => CinemaCatalogScreen(isTv: isTv);
 }
 
-class _CinemaScreenState extends State<CinemaScreen> {
+class CinemaCatalogScreen extends StatefulWidget {
+  const CinemaCatalogScreen({super.key, required this.isTv});
+  final bool isTv;
+
+  @override
+  State<CinemaCatalogScreen> createState() => _CinemaCatalogScreenState();
+}
+
+class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
+  final ScrollController _scroll = ScrollController();
   CinemaCategory _category = CinemaCategory.movie;
-  final TextEditingController _sourceQuery = TextEditingController();
+  List<CinemaWork> _works = const <CinemaWork>[];
+  List<CinemaWork> _history = const <CinemaWork>[];
   bool _loading = true;
-  List<Map<String, dynamic>> _history = const [];
-  bool _showNotices = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  String? _error;
+  int _page = 1;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadLibrary());
-  }
-
-  Future<void> _loadLibrary() async {
-    try {
-      await CinemaLibraryService.initialize();
-      final showNotices =
-          CinemaLibraryService.setting(
-            'showSourceNotices',
-            defaultValue: true,
-          ) ==
-          true;
-      if (!mounted) return;
-      setState(() {
-        _history = CinemaLibraryService.getHistory(limit: 8);
-        _showNotices = showNotices;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('تعذر فتح مكتبة السينما: $error')));
-    }
+    _scroll.addListener(_onScroll);
+    unawaited(_load(reset: true));
   }
 
   @override
   void dispose() {
-    _sourceQuery.dispose();
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
     super.dispose();
   }
 
+  void _onScroll() {
+    if (!_scroll.hasClients || _loading || _loadingMore || !_hasMore) return;
+    if (_scroll.position.extentAfter < 600) unawaited(_loadMore());
+  }
+
+  Future<void> _load({bool reset = false}) async {
+    if (_loadingMore) return;
+    if (reset) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _page = 1;
+        _hasMore = true;
+        _works = const <CinemaWork>[];
+      });
+    }
+    try {
+      await CinemaLibraryService.initialize();
+      final connectors = CinemaCatalogConnectors.forCategory(_category);
+      final responses = await Future.wait(connectors.map(
+        (connector) => connector.browse(_category, page: _page),
+      ));
+      final items = responses.expand((value) => value).toList();
+      final seen = <String>{};
+      final unique = items.where((work) => seen.add(work.url)).toList();
+      final rawHistory = CinemaLibraryService.getHistory(limit: 10);
+      final history = rawHistory
+          .map(CinemaWork.tryFromMap)
+          .whereType<CinemaWork>()
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _works = unique;
+        _history = history;
+        _loading = false;
+        _loadingMore = false;
+        _hasMore = unique.isNotEmpty && connectors.any((connector) => connector.id == 'akwam');
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    final nextPage = _page + 1;
+    try {
+      final connectors = CinemaCatalogConnectors.forCategory(_category);
+      final responses = await Future.wait(connectors.map(
+        (connector) => connector.browse(_category, page: nextPage),
+      ));
+      final seen = _works.map((work) => work.url).toSet();
+      final additions = responses.expand((items) => items)
+          .where((work) => seen.add(work.url)).toList();
+      if (!mounted) return;
+      setState(() {
+        _page = nextPage;
+        _works = <CinemaWork>[..._works, ...additions];
+        _hasMore = additions.isNotEmpty && connectors.any((connector) => connector.id == 'akwam');
+        _loadingMore = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingMore = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  Future<void> _selectCategory(CinemaCategory category) async {
+    if (_category == category) return;
+    setState(() => _category = category);
+    await _load(reset: true);
+  }
+
+  Future<void> _openWork(CinemaWork work) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => CinemaDetailsScreen(work: work),
+    ));
+    if (mounted) {
+      await CinemaLibraryService.initialize();
+      setState(() {
+        _history = CinemaLibraryService.getHistory(limit: 10)
+            .map(CinemaWork.tryFromMap).whereType<CinemaWork>().toList();
+      });
+    }
+  }
+
   Future<void> _openFavorites() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const CinemaFavoritesScreen()),
-    );
-    if (mounted) await _loadLibrary();
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => const CinemaCatalogFavoritesScreen(),
+    ));
   }
 
   Future<void> _openDownloads() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const CinemaDownloadsScreen()),
-    );
-    if (mounted) await _loadLibrary();
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => const CinemaDownloadsScreen(),
+    ));
   }
 
   Future<void> _openSettings() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const CinemaSettingsScreen()),
-    );
-    if (mounted) await _loadLibrary();
-  }
-
-  Future<void> _openProvider(
-    CinemaProvider provider, {
-    String? searchQuery,
-  }) async {
-    if (provider.apiOnly) {
-      if (!mounted) return;
-      showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(provider.name),
-          content: Text(
-            provider.notice.isEmpty
-                ? 'هذه الإضافة تعتمد واجهة API خاصة وليست موقعًا يمكن عرضه مباشرة. تحتاج موصلًا مستقلًا داخل أرام قبل تفعيلها.'
-                : '${provider.notice}\n\nلن نحاول تجاوز تسجيل المصدر أو تقليد هوية تطبيق آخر.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('حسنًا'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-    final startUrl = searchQuery == null
-        ? provider.startUrl(_category)
-        : provider.searchUrl(searchQuery, _category);
-    if (startUrl == null) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => CinemaSourceBrowserScreen(
-          provider: provider,
-          category: _category,
-          initialUrl: startUrl,
-        ),
-      ),
-    );
-    if (mounted) await _loadLibrary();
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => const CinemaSettingsScreen(),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Scaffold(
-        backgroundColor: AppColors.backgroundDeep,
-        body: Center(
-          child: CircularProgressIndicator(color: AppColors.accentPrimary),
-        ),
-      );
-    }
-    final query = _sourceQuery.text.trim().toLowerCase();
-    final providers = cinemaProviders.where((provider) {
-      if (!provider.categories.contains(_category)) return false;
-      if (query.isEmpty) return true;
-      return provider.name.toLowerCase().contains(query) ||
-          provider.id.toLowerCase().contains(query) ||
-          provider.notice.toLowerCase().contains(query);
-    }).toList();
-    final crossAxisCount = widget.isTv ? 3 : 2;
-
+    final horizontal = widget.isTv ? 30.0 : 16.0;
+    final columns = widget.isTv ? 6 : 3;
     return Scaffold(
       backgroundColor: AppColors.backgroundDeep,
       body: SafeArea(
         bottom: false,
         child: CustomScrollView(
-          slivers: [
+          controller: _scroll,
+          slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  widget.isTv ? 30 : 16,
-                  14,
-                  widget.isTv ? 30 : 16,
-                  10,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: widget.isTv ? 60 : 48,
-                      height: widget.isTv ? 60 : 48,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(17),
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFE6CA8A), Color(0xFF87652C)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.movie_filter_rounded,
-                        color: Color(0xFF11151C),
-                        size: 29,
+                padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 12),
+                child: Row(children: <Widget>[
+                  Container(
+                    width: widget.isTv ? 58 : 48,
+                    height: widget.isTv ? 58 : 48,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      gradient: const LinearGradient(
+                        colors: <Color>[Color(0xFFE6CA8A), Color(0xFF87652C)],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'سينما أرام',
-                            style: TextStyle(
-                              color: AppColors.textPrimary,
-                              fontSize: widget.isTv ? 27 : 22,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          const Text(
-                            'أفلام • مسلسلات • أنمي • كرتون',
-                            style: TextStyle(
-                              color: AppColors.textMuted,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    _RoundAction(
-                      icon: Icons.search_rounded,
-                      tooltip: 'البحث عن عمل',
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              CinemaSearchScreen(initialCategory: _category),
-                        ),
-                      ),
-                      isTv: widget.isTv,
-                    ),
-                    const SizedBox(width: 5),
-                    _RoundAction(
-                      icon: Icons.favorite_border_rounded,
-                      tooltip: 'المفضلة',
-                      onTap: _openFavorites,
-                      isTv: widget.isTv,
-                    ),
-                    const SizedBox(width: 5),
-                    _RoundAction(
-                      icon: Icons.download_for_offline_rounded,
-                      tooltip: 'التحميلات',
-                      onTap: _openDownloads,
-                      isTv: widget.isTv,
-                    ),
-                    const SizedBox(width: 5),
-                    _RoundAction(
-                      icon: Icons.tune_rounded,
-                      tooltip: 'تخصيص السينما',
-                      onTap: _openSettings,
-                      isTv: widget.isTv,
-                    ),
-                  ],
-                ),
+                    child: const Icon(Icons.movie_filter_rounded, color: Color(0xFF11151C), size: 28),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text('سينما أرام', style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: widget.isTv ? 27 : 22,
+                        fontWeight: FontWeight.w900,
+                      )),
+                      const SizedBox(height: 3),
+                      const Text('مكتبة الأفلام والمسلسلات والأنمي والكرتون',
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                    ],
+                  )),
+                  _ActionIcon(icon: Icons.search_rounded, label: 'بحث', onTap: () {
+                    Navigator.of(context).push<void>(MaterialPageRoute<void>(
+                      builder: (_) => CinemaSearchScreen(initialCategory: _category, isTv: widget.isTv),
+                    ));
+                  }),
+                  _ActionIcon(icon: Icons.favorite_border_rounded, label: 'المفضلة', onTap: _openFavorites),
+                  _ActionIcon(icon: Icons.download_for_offline_outlined, label: 'التنزيلات', onTap: _openDownloads),
+                  _ActionIcon(icon: Icons.tune_rounded, label: 'الإعدادات', onTap: _openSettings),
+                ]),
               ),
             ),
             SliverToBoxAdapter(
-              child: _HeroBanner(
-                isTv: widget.isTv,
-                onSearch: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        CinemaSearchScreen(initialCategory: _category),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontal),
+                child: Container(
+                  padding: EdgeInsets.all(widget.isTv ? 22 : 17),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: <Color>[Color(0xFF25221B), Color(0xFF11151D)],
+                    ),
+                    border: Border.all(color: AppColors.goldHairline.withOpacity(0.35)),
                   ),
+                  child: Row(children: <Widget>[
+                    const Icon(Icons.local_movies_rounded, color: AppColors.accentGold, size: 34),
+                    const SizedBox(width: 12),
+                    Expanded(child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: const <Widget>[
+                        Text('اكتشف عملك القادم', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w900)),
+                        SizedBox(height: 4),
+                        Text('تصفح مكتبة متصلة بالمصادر، وافتح التفاصيل وشغّل المتاح داخل أرام.',
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 11, height: 1.4)),
+                      ],
+                    )),
+                  ]),
                 ),
-                onDownloads: _openDownloads,
               ),
             ),
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 54,
+                height: 58,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: widget.isTv ? 30 : 14,
-                    vertical: 7,
-                  ),
-                  children: [
-                    for (final category in CinemaCategory.values) ...[
+                  padding: EdgeInsets.fromLTRB(horizontal, 10, horizontal, 6),
+                  children: <Widget>[
+                    for (final category in CinemaCategory.values) ...<Widget>[
                       ChoiceChip(
                         selected: _category == category,
                         label: Text(category.labelAr),
-                        avatar: Icon(_categoryIcon(category), size: 17),
-                        onSelected: (_) => setState(() => _category = category),
-                      ),
-                      const SizedBox(width: 7),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  widget.isTv ? 30 : 16,
-                  8,
-                  widget.isTv ? 30 : 16,
-                  12,
-                ),
-                child: TextField(
-                  controller: _sourceQuery,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'ابحث عن مصدر ضمن ${_category.labelAr}',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _sourceQuery.text.isEmpty
-                        ? null
-                        : IconButton(
-                            onPressed: () {
-                              _sourceQuery.clear();
-                              setState(() {});
-                            },
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                  ),
-                ),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  widget.isTv ? 30 : 16,
-                  5,
-                  widget.isTv ? 30 : 16,
-                  10,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'مصادر ${_category.labelAr}',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${providers.length} مصدر',
-                      style: const TextStyle(
-                        color: AppColors.accentGold,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (providers.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(30),
-                  child: Center(
-                    child: Text(
-                      'لا توجد مصادر تطابق البحث.',
-                      style: TextStyle(color: AppColors.textMuted),
-                    ),
-                  ),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.isTv ? 30 : 14,
-                ),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: crossAxisCount,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: widget.isTv ? 2.25 : 1.28,
-                  ),
-                  delegate: SliverChildBuilderDelegate((context, index) {
-                    final provider = providers[index];
-                    return _ProviderCard(
-                      provider: provider,
-                      category: _category,
-                      showNotice: _showNotices,
-                      isTv: widget.isTv,
-                      onTap: () => _openProvider(provider),
-                    );
-                  }, childCount: providers.length),
-                ),
-              ),
-            if (_history.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    widget.isTv ? 30 : 16,
-                    25,
-                    widget.isTv ? 30 : 16,
-                    12,
-                  ),
-                  child: const Text(
-                    'تابع المشاهدة',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: widget.isTv ? 130 : 112,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.isTv ? 30 : 14,
-                    ),
-                    itemCount: _history.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 9),
-                    itemBuilder: (context, index) {
-                      final item = _history[index];
-                      final provider = cinemaProviderById(
-                        item['providerId']?.toString(),
-                      );
-                      if (provider == null || provider.apiOnly)
-                        return const SizedBox.shrink();
-                      return SizedBox(
-                        width: widget.isTv ? 260 : 220,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(15),
-                          onTap: () => Navigator.of(context)
-                              .push<void>(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => CinemaSourceBrowserScreen(
-                                    provider: provider,
-                                    category:
-                                        CinemaCategoryLabel.parse(
-                                          item['category'],
-                                        ) ??
-                                        _category,
-                                    initialUrl:
-                                        (item['url'] ?? provider.homeUrl!)
-                                            .toString(),
-                                  ),
-                                ),
-                              )
-                              .then((_) => _loadLibrary()),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.backgroundPanel,
-                              borderRadius: BorderRadius.circular(15),
-                              border: Border.all(
-                                color: AppColors.goldHairline.withOpacity(0.22),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(9),
-                                  child:
-                                      (item['posterUrl']
-                                              ?.toString()
-                                              .isNotEmpty ??
-                                          false)
-                                      ? Image.network(
-                                          item['posterUrl'].toString(),
-                                          width: 52,
-                                          height: 76,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) =>
-                                              _PosterPlaceholder(
-                                                category: _category,
-                                                width: 52,
-                                                height: 76,
-                                              ),
-                                        )
-                                      : _PosterPlaceholder(
-                                          category: _category,
-                                          width: 52,
-                                          height: 76,
-                                        ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        (item['title'] ?? provider.name)
-                                            .toString(),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: AppColors.textPrimary,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        provider.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: AppColors.textMuted,
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      const Text(
-                                        'فتح المصدر',
-                                        style: TextStyle(
-                                          color: AppColors.accentGold,
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ],
-            const SliverToBoxAdapter(child: SizedBox(height: 34)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  IconData _categoryIcon(CinemaCategory category) => switch (category) {
-    CinemaCategory.movie => Icons.local_movies_rounded,
-    CinemaCategory.series => Icons.video_library_rounded,
-    CinemaCategory.anime => Icons.auto_awesome_rounded,
-    CinemaCategory.cartoon => Icons.child_care_rounded,
-    CinemaCategory.asianDrama => Icons.theaters_rounded,
-  };
-}
-
-class _HeroBanner extends StatelessWidget {
-  const _HeroBanner({
-    required this.isTv,
-    required this.onSearch,
-    required this.onDownloads,
-  });
-  final bool isTv;
-  final VoidCallback onSearch;
-  final VoidCallback onDownloads;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(isTv ? 30 : 14, 5, isTv ? 30 : 14, 12),
-      child: Container(
-        height: isTv ? 185 : 155,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(23),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF26323B), Color(0xFF141E2C), Color(0xFF10141E)],
-          ),
-          border: Border.all(color: AppColors.accentGold.withOpacity(0.34)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.20),
-              blurRadius: 22,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            const PositionedDirectional(
-              end: 15,
-              top: 0,
-              bottom: 0,
-              child: Icon(
-                Icons.movie_creation_outlined,
-                size: 125,
-                color: Color(0x16F0D397),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(17),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text(
-                    'مكتبتك السينمائية',
-                    style: TextStyle(
-                      color: AppColors.accentGold,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    'اكتشف عملك القادم',
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: isTv ? 25 : 21,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  const Text(
-                    'المحتوى يُجلب من المصادر عند الطلب، ولا يُضمّن داخل حجم التطبيق.',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 11),
-                  Row(
-                    children: [
-                      FilledButton.icon(
-                        onPressed: onSearch,
-                        icon: const Icon(Icons.search_rounded, size: 17),
-                        label: const Text('ابحث عن عمل'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 36),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                        ),
+                        onSelected: (_) => _selectCategory(category),
                       ),
                       const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: onDownloads,
-                        icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const Text('مكتبتي'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 36),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                        ),
-                      ),
                     ],
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
+            if (_history.isNotEmpty) ...<Widget>[
+              SliverToBoxAdapter(child: Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 9),
+                child: const Text('تابع المشاهدة', style: TextStyle(
+                  color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w800,
+                )),
+              )),
+              SliverToBoxAdapter(child: SizedBox(
+                height: 108,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: horizontal),
+                  itemCount: _history.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 9),
+                  itemBuilder: (context, index) {
+                    final item = _history[index];
+                    return SizedBox(
+                      width: widget.isTv ? 270 : 210,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(13),
+                        onTap: () => _openWork(item),
+                        child: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: AppColors.backgroundPanel,
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(color: AppColors.goldHairline.withOpacity(0.2)),
+                          ),
+                          child: Row(children: <Widget>[
+                            _Poster(url: item.posterUrl, width: 54, height: 82),
+                            const SizedBox(width: 9),
+                            Expanded(child: Text(item.title, maxLines: 3, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700))),
+                          ]),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              )),
+            ],
+            SliverToBoxAdapter(child: Padding(
+              padding: EdgeInsets.fromLTRB(horizontal, 17, horizontal, 10),
+              child: Row(children: <Widget>[
+                Expanded(child: Text(_category.labelAr, style: const TextStyle(
+                  color: AppColors.textPrimary, fontSize: 19, fontWeight: FontWeight.w900,
+                ))),
+                Text(_works.length.toString() + ' عمل', style: const TextStyle(
+                  color: AppColors.accentGold, fontWeight: FontWeight.w700, fontSize: 12,
+                )),
+              ]),
+            )),
+            if (_loading)
+              const SliverFillRemaining(hasScrollBody: false, child: Center(
+                child: CircularProgressIndicator(color: AppColors.accentPrimary),
+              ))
+            else if (_error != null && _works.isEmpty)
+              SliverFillRemaining(hasScrollBody: false, child: _CatalogMessage(
+                title: 'تعذر جلب المكتبة', message: _error!,
+                actionLabel: 'إعادة المحاولة', onAction: () => _load(reset: true),
+              ))
+            else if (_works.isEmpty)
+              SliverFillRemaining(hasScrollBody: false, child: _CatalogMessage(
+                title: 'لا توجد نتائج من المصادر الحالية',
+                message: _category == CinemaCategory.anime
+                    ? 'لم يرجع مصدر أكوام عناصر مصنفة كأنمي في هذه الصفحة. جرّب البحث بعنوان محدد.'
+                    : 'لم تُرجع المصادر أعمالًا لهذا التصنيف في الوقت الحالي.',
+                actionLabel: 'تحديث', onAction: () => _load(reset: true),
+              ))
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 20),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: widget.isTv ? 16 : 10,
+                    mainAxisSpacing: widget.isTv ? 18 : 12,
+                    childAspectRatio: widget.isTv ? 0.58 : 0.57,
+                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final work = _works[index];
+                    return _WorkCard(
+                      work: work,
+                      isTv: widget.isTv,
+                      onTap: () => _openWork(work),
+                    );
+                  }, childCount: _works.length),
+                ),
+              ),
+            if (_loadingMore)
+              const SliverToBoxAdapter(child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(child: CircularProgressIndicator(color: AppColors.accentPrimary)),
+              )),
+            if (!_hasMore && _works.isNotEmpty)
+              const SliverToBoxAdapter(child: Padding(
+                padding: EdgeInsets.only(bottom: 24),
+                child: Center(child: Text('نهاية النتائج المتاحة', style: TextStyle(color: AppColors.textMuted, fontSize: 11))),
+              )),
           ],
         ),
       ),
@@ -637,196 +371,178 @@ class _HeroBanner extends StatelessWidget {
   }
 }
 
-class _ProviderCard extends StatelessWidget {
-  const _ProviderCard({
-    required this.provider,
-    required this.category,
-    required this.showNotice,
-    required this.isTv,
-    required this.onTap,
-  });
-  final CinemaProvider provider;
-  final CinemaCategory category;
-  final bool showNotice;
-  final bool isTv;
-  final VoidCallback onTap;
-
+class CinemaCatalogFavoritesScreen extends StatefulWidget {
+  const CinemaCatalogFavoritesScreen({super.key});
   @override
-  Widget build(BuildContext context) {
-    final icon = switch (category) {
-      CinemaCategory.movie => Icons.movie_outlined,
-      CinemaCategory.series => Icons.video_library_outlined,
-      CinemaCategory.anime => Icons.auto_awesome_outlined,
-      CinemaCategory.cartoon => Icons.child_care_outlined,
-      CinemaCategory.asianDrama => Icons.theaters_outlined,
-    };
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: provider.apiOnly ? onTap : onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Ink(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: AppColors.backgroundPanel,
-            border: Border.all(
-              color: provider.apiOnly
-                  ? AppColors.warning.withOpacity(0.38)
-                  : AppColors.goldHairline.withOpacity(0.23),
-            ),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF172433), Color(0xFF0D1420)],
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: isTv ? 42 : 34,
-                      height: isTv ? 42 : 34,
-                      decoration: BoxDecoration(
-                        color: AppColors.accentGold.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      child: Icon(
-                        icon,
-                        color: AppColors.accentGold,
-                        size: isTv ? 23 : 19,
-                      ),
-                    ),
-                    const Spacer(),
-                    Icon(
-                      provider.apiOnly
-                          ? Icons.build_circle_outlined
-                          : Icons.arrow_outward_rounded,
-                      size: 17,
-                      color: provider.apiOnly
-                          ? AppColors.warning
-                          : AppColors.textMuted,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  provider.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: isTv ? 17 : 14,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  provider.apiOnly
-                      ? 'موصل خاص مطلوب'
-                      : provider.notice.isNotEmpty && showNotice
-                      ? provider.notice
-                      : _domain(provider.homeUrl),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: provider.apiOnly
-                        ? AppColors.warning
-                        : AppColors.textMuted,
-                    fontSize: 10,
-                    height: 1.3,
-                  ),
-                ),
-                const Spacer(),
-                Row(
-                  children: [
-                    Icon(
-                      provider.apiOnly
-                          ? Icons.info_outline_rounded
-                          : Icons.language_rounded,
-                      size: 13,
-                      color: provider.apiOnly
-                          ? AppColors.warning
-                          : AppColors.accentPrimary,
-                    ),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        provider.apiOnly ? 'بحاجة إلى تكامل' : 'فتح المصدر',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: provider.apiOnly
-                              ? AppColors.warning
-                              : AppColors.accentGold,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _domain(String? url) {
-    if (url == null) return 'مصدر يحتاج موصلًا خاصًا';
-    return Uri.tryParse(url)?.host ?? url;
-  }
+  State<CinemaCatalogFavoritesScreen> createState() => _CinemaCatalogFavoritesScreenState();
 }
 
-class _RoundAction extends StatelessWidget {
-  const _RoundAction({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    required this.isTv,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool isTv;
+class _CinemaCatalogFavoritesScreenState extends State<CinemaCatalogFavoritesScreen> {
+  List<CinemaWork> _items = const <CinemaWork>[];
+  bool _ready = false;
+
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: tooltip,
-    onPressed: onTap,
-    icon: Icon(icon, size: isTv ? 25 : 21),
-    style: IconButton.styleFrom(
-      minimumSize: Size(isTv ? 48 : 38, isTv ? 48 : 38),
-      padding: EdgeInsets.all(isTv ? 11 : 7),
-    ),
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    await CinemaLibraryService.initialize();
+    if (!mounted) return;
+    setState(() {
+      _items = CinemaLibraryService.getBookmarks()
+          .map(CinemaWork.tryFromMap).whereType<CinemaWork>().toList();
+      _ready = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: AppColors.backgroundDeep,
+    appBar: AppBar(title: const Text('مفضلة السينما')),
+    body: !_ready
+        ? const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary))
+        : _items.isEmpty
+            ? const _CatalogMessage(title: 'مفضلتك فارغة', message: 'احفظ الأعمال من صفحة التفاصيل لتظهر هنا.')
+            : ListView.separated(
+                padding: const EdgeInsets.all(14),
+                itemCount: _items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 9),
+                itemBuilder: (context, index) {
+                  final work = _items[index];
+                  return ListTile(
+                    tileColor: AppColors.backgroundPanel,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    leading: _Poster(url: work.posterUrl, width: 48, height: 67),
+                    title: Text(work.title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+                    subtitle: Text(work.category.labelAr + ' · ' + work.providerId,
+                      style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                    onTap: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
+                      builder: (_) => CinemaDetailsScreen(work: work),
+                    )).then((_) => _load()),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+                      onPressed: () async {
+                        await CinemaLibraryService.removeBookmark(work.url);
+                        await _load();
+                      },
+                    ),
+                  );
+                },
+              ),
   );
 }
 
-class _PosterPlaceholder extends StatelessWidget {
-  const _PosterPlaceholder({
-    required this.category,
-    required this.width,
-    required this.height,
-  });
-  final CinemaCategory category;
-  final double width;
-  final double height;
+class _WorkCard extends StatelessWidget {
+  const _WorkCard({required this.work, required this.isTv, required this.onTap});
+  final CinemaWork work;
+  final bool isTv;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(15),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
+      Expanded(child: Stack(children: <Widget>[
+        Positioned.fill(child: _Poster(url: work.posterUrl, radius: 13)),
+        PositionedDirectional(
+          top: 7, start: 7,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            decoration: BoxDecoration(color: Colors.black.withOpacity(0.72), borderRadius: BorderRadius.circular(7)),
+            child: Text(work.providerId == 'dima-toon' ? 'Dima Toon' : 'Akwam',
+              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ])),
+      const SizedBox(height: 7),
+      Text(work.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: AppColors.textPrimary, fontSize: isTv ? 15 : 12, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 2),
+      Text(<String>[
+        if (work.year != null) work.year.toString(),
+        if (work.rating != null) '★ ' + work.rating!.toStringAsFixed(1),
+      ].join(' · ').isEmpty ? work.category.labelAr : <String>[
+        if (work.year != null) work.year.toString(),
+        if (work.rating != null) '★ ' + work.rating!.toStringAsFixed(1),
+      ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: AppColors.textMuted, fontSize: 10)),
+    ]),
+  );
+}
+
+class _Poster extends StatelessWidget {
+  const _Poster({this.url, this.width, this.height, this.radius = 12});
+  final String? url;
+  final double? width;
+  final double? height;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = url?.trim() ?? '';
+    final child = value.startsWith('http')
+        ? Image.network(value, fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const _PosterFallback())
+        : const _PosterFallback();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(width: width, height: height, child: child),
+    );
+  }
+}
+
+class _PosterFallback extends StatelessWidget {
+  const _PosterFallback();
   @override
   Widget build(BuildContext context) => Container(
-    width: width,
-    height: height,
     color: AppColors.backgroundElevated,
     alignment: Alignment.center,
-    child: Icon(switch (category) {
-      CinemaCategory.movie => Icons.movie_outlined,
-      CinemaCategory.series => Icons.video_library_outlined,
-      CinemaCategory.anime => Icons.auto_awesome_outlined,
-      CinemaCategory.cartoon => Icons.child_care_outlined,
-      CinemaCategory.asianDrama => Icons.theaters_outlined,
-    }, color: AppColors.accentGold),
+    child: const Icon(Icons.movie_outlined, color: AppColors.accentGold, size: 30),
+  );
+}
+
+class _ActionIcon extends StatelessWidget {
+  const _ActionIcon({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: label,
+    onPressed: onTap,
+    icon: Icon(icon, color: AppColors.textPrimary, size: 21),
+  );
+}
+
+class _CatalogMessage extends StatelessWidget {
+  const _CatalogMessage({
+    required this.title,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+  });
+  final String title;
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+        const Icon(Icons.video_library_outlined, size: 48, color: AppColors.accentGold),
+        const SizedBox(height: 12),
+        Text(title, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 7),
+        Text(message, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.4)),
+        if (actionLabel != null && onAction != null) ...<Widget>[
+          const SizedBox(height: 13),
+          OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
+        ],
+      ]),
+    ),
   );
 }

@@ -1,0 +1,970 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
+
+import 'cinema_models.dart';
+
+enum CinemaStreamFormat { progressive, hls, dash }
+
+class CinemaWork {
+  const CinemaWork({
+    required this.title,
+    required this.url,
+    required this.category,
+    required this.providerId,
+    this.posterUrl,
+    this.year,
+    this.rating,
+    this.description = '',
+    this.genres = const <String>[],
+  });
+
+  final String title;
+  final String url;
+  final CinemaCategory category;
+  final String providerId;
+  final String? posterUrl;
+  final int? year;
+  final double? rating;
+  final String description;
+  final List<String> genres;
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'title': title,
+    'url': url,
+    'providerId': providerId,
+    'category': category.name,
+    'posterUrl': posterUrl ?? '',
+    'year': year,
+    'rating': rating,
+    'description': description,
+    'genres': genres,
+  };
+
+  static CinemaWork? tryFromMap(Map<String, dynamic> value) {
+    final title = (value['title'] ?? '').toString().trim();
+    final rawUrl = (value['url'] ?? '').toString().trim();
+    final category = CinemaCategoryLabel.parse(value['category']);
+    final uri = Uri.tryParse(rawUrl);
+    if (title.isEmpty || category == null || uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    final rawGenres = value['genres'];
+    return CinemaWork(
+      title: title,
+      url: rawUrl,
+      category: category,
+      providerId: (value['providerId'] ?? 'akwam').toString(),
+      posterUrl: (value['posterUrl'] ?? '').toString().trim().isEmpty
+          ? null
+          : value['posterUrl'].toString(),
+      year: (value['year'] as num?)?.toInt(),
+      rating: (value['rating'] as num?)?.toDouble(),
+      description: (value['description'] ?? '').toString(),
+      genres: rawGenres is List
+          ? rawGenres.map((item) => item.toString()).toList()
+          : const <String>[],
+    );
+  }
+}
+
+class CinemaEpisode {
+  const CinemaEpisode({
+    required this.title,
+    required this.url,
+    this.season = 1,
+    this.number,
+    this.posterUrl,
+  });
+  final String title;
+  final String url;
+  final int season;
+  final int? number;
+  final String? posterUrl;
+}
+
+class CinemaSeason {
+  const CinemaSeason({
+    required this.number,
+    required this.title,
+    required this.episodes,
+  });
+  final int number;
+  final String title;
+  final List<CinemaEpisode> episodes;
+}
+
+class CinemaDetails {
+  const CinemaDetails({
+    required this.work,
+    required this.title,
+    required this.description,
+    required this.seasons,
+    this.backgroundUrl,
+    this.year,
+    this.rating,
+    this.genres = const <String>[],
+  });
+  final CinemaWork work;
+  final String title;
+  final String description;
+  final String? backgroundUrl;
+  final int? year;
+  final double? rating;
+  final List<String> genres;
+  final List<CinemaSeason> seasons;
+  bool get hasEpisodes => seasons.any((season) => season.episodes.isNotEmpty);
+}
+
+class CinemaStreamSource {
+  const CinemaStreamSource({
+    required this.name,
+    required this.url,
+    required this.format,
+    required this.headers,
+    this.quality,
+  });
+  final String name;
+  final String url;
+  final CinemaStreamFormat format;
+  final Map<String, String> headers;
+  final int? quality;
+
+  String get formatLabel {
+    switch (format) {
+      case CinemaStreamFormat.progressive:
+        return 'ملف مباشر';
+      case CinemaStreamFormat.hls:
+        return 'HLS';
+      case CinemaStreamFormat.dash:
+        return 'MPEG-DASH';
+    }
+  }
+}
+
+class CinemaHttpResponse {
+  const CinemaHttpResponse({
+    required this.statusCode,
+    required this.finalUri,
+    required this.headers,
+    required this.body,
+  });
+  final int statusCode;
+  final Uri finalUri;
+  final Map<String, List<String>> headers;
+  final String body;
+}
+
+class CinemaProbeResponse {
+  const CinemaProbeResponse({
+    required this.statusCode,
+    required this.contentType,
+    required this.prefix,
+  });
+  final int statusCode;
+  final String contentType;
+  final String prefix;
+}
+
+abstract interface class CinemaTransport {
+  Future<CinemaHttpResponse> get(
+    Uri uri, {
+    required Map<String, String> headers,
+  });
+  Future<CinemaProbeResponse> probe(
+    Uri uri, {
+    required Map<String, String> headers,
+  });
+}
+
+class IoCinemaTransport implements CinemaTransport {
+  IoCinemaTransport({HttpClient? client}) : _client = client ?? HttpClient() {
+    _client.connectionTimeout = const Duration(seconds: 18);
+    _client.idleTimeout = const Duration(seconds: 20);
+  }
+
+  final HttpClient _client;
+
+  @override
+  Future<CinemaHttpResponse> get(
+    Uri uri, {
+    required Map<String, String> headers,
+  }) async {
+    final request = await _client.getUrl(uri).timeout(const Duration(seconds: 20));
+    request.followRedirects = true;
+    request.maxRedirects = 8;
+    headers.forEach((name, value) => request.headers.set(name, value));
+    final response = await request.close().timeout(const Duration(seconds: 30));
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response) {
+      bytes.add(chunk);
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw const FormatException('استجابة المصدر تجاوزت الحد المسموح');
+      }
+    }
+    final responseHeaders = <String, List<String>>{};
+    response.headers.forEach((name, values) {
+      responseHeaders[name.toLowerCase()] = List<String>.from(values);
+    });
+    var finalUri = uri;
+    for (final redirect in response.redirects) {
+      finalUri = finalUri.resolveUri(redirect.location);
+    }
+    return CinemaHttpResponse(
+      statusCode: response.statusCode,
+      finalUri: finalUri,
+      headers: responseHeaders,
+      body: utf8.decode(bytes.takeBytes(), allowMalformed: true),
+    );
+  }
+
+  @override
+  Future<CinemaProbeResponse> probe(
+    Uri uri, {
+    required Map<String, String> headers,
+  }) async {
+    final request = await _client.getUrl(uri).timeout(const Duration(seconds: 20));
+    request.followRedirects = true;
+    request.maxRedirects = 8;
+    headers.forEach((name, value) => request.headers.set(name, value));
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-8191');
+    final response = await request.close().timeout(const Duration(seconds: 25));
+    List<int> prefix = const <int>[];
+    try {
+      prefix = await response.first.timeout(const Duration(seconds: 12));
+    } on StateError {
+      prefix = const <int>[];
+    } on TimeoutException {
+      prefix = const <int>[];
+    }
+    return CinemaProbeResponse(
+      statusCode: response.statusCode,
+      contentType: response.headers.contentType?.mimeType ?? '',
+      prefix: utf8.decode(prefix, allowMalformed: true),
+    );
+  }
+
+  void close() => _client.close(force: true);
+}
+
+abstract interface class CinemaCatalogConnector {
+  String get id;
+  String get name;
+  bool supports(CinemaCategory category);
+  Future<List<CinemaWork>> browse(CinemaCategory category, {int page = 1});
+  Future<List<CinemaWork>> search(String query, CinemaCategory category, {int page = 1});
+  Future<CinemaDetails> details(CinemaWork work);
+  Future<List<CinemaStreamSource>> resolve(String mediaPageUrl);
+}
+
+class _CinemaConnectorBase {
+  _CinemaConnectorBase({CinemaTransport? transport})
+      : transport = transport ?? IoCinemaTransport();
+
+  final CinemaTransport transport;
+  final Map<String, Map<String, String>> cookies = <String, Map<String, String>>{};
+
+  Map<String, String> cookieHeader(Uri uri) {
+    final values = <String, String>{};
+    for (final entry in cookies.entries) {
+      if (uri.host == entry.key || uri.host.endsWith('.' + entry.key)) {
+        values.addAll(entry.value);
+      }
+    }
+    return <String, String>{
+      if (values.isNotEmpty)
+        HttpHeaders.cookieHeader: values.entries
+            .map((entry) => entry.key + '=' + entry.value)
+            .join('; '),
+    };
+  }
+
+  void captureCookies(CinemaHttpResponse response) {
+    final values = response.headers['set-cookie'] ?? const <String>[];
+    if (values.isEmpty) return;
+    final jar = cookies.putIfAbsent(response.finalUri.host, () => <String, String>{});
+    for (final raw in values) {
+      final pair = raw.split(';').first.trim();
+      final separator = pair.indexOf('=');
+      if (separator <= 0) continue;
+      final name = pair.substring(0, separator).trim();
+      final value = pair.substring(separator + 1).trim();
+      if (name.isEmpty) continue;
+      if (value.isEmpty) {
+        jar.remove(name);
+      } else {
+        jar[name] = value;
+      }
+    }
+  }
+
+  Future<CinemaHttpResponse> fetch(
+    Uri uri, {
+    required String userAgent,
+    required String referer,
+    Map<String, String> extraHeaders = const <String, String>{},
+  }) async {
+    final headers = <String, String>{
+      HttpHeaders.userAgentHeader: userAgent,
+      HttpHeaders.acceptHeader: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      HttpHeaders.acceptLanguageHeader: 'ar,en-US;q=0.8,en;q=0.6',
+      HttpHeaders.refererHeader: referer,
+      ...cookieHeader(uri),
+      ...extraHeaders,
+    };
+    final response = await transport.get(uri, headers: headers);
+    captureCookies(response);
+    if (response.statusCode < 200 || response.statusCode >= 400) {
+      throw HttpException('استجابة المصدر HTTP ' + response.statusCode.toString(), uri: uri);
+    }
+    return response;
+  }
+
+  Uri absolute(String raw, Uri base) {
+    final value = raw.trim();
+    if (value.isEmpty) return base;
+    final parsed = Uri.tryParse(value);
+    if (parsed == null) return base;
+    return parsed.hasScheme ? parsed : base.resolveUri(parsed);
+  }
+
+  String poster(dom.Element element, Uri base) {
+    final image = element.querySelector('img');
+    final raw = image?.attributes['data-src'] ??
+        image?.attributes['data-image'] ??
+        image?.attributes['data-lazy-src'] ??
+        image?.attributes['data-original'] ??
+        image?.attributes['src'] ?? '';
+    return raw.trim().isEmpty ? '' : absolute(raw, base).toString();
+  }
+
+  int? yearFrom(String text) {
+    final match = RegExp(r'\b(?:19|20)\d{2}\b').firstMatch(text);
+    return int.tryParse(match?.group(0) ?? '');
+  }
+
+  double? ratingFrom(String text) {
+    final values = RegExp(r'\d+(?:\.\d+)?')
+        .allMatches(text)
+        .map((match) => double.tryParse(match.group(0) ?? ''))
+        .whereType<double>()
+        .toList();
+    if (values.isEmpty) return null;
+    return values.first;
+  }
+
+  String plotFrom(dom.Document document) {
+    for (final heading in document.querySelectorAll('h2, h3, h4')) {
+      if (!heading.text.contains('قصة')) continue;
+      final next = heading.nextElementSibling;
+      if (next != null && next.text.trim().isNotEmpty) return next.text.trim();
+      final parentText = heading.parent?.text.trim() ?? '';
+      if (parentText.length > heading.text.length) {
+        return parentText.replaceFirst(heading.text, '').trim();
+      }
+    }
+    return document.querySelector('meta[name="description"]')?.attributes['content']?.trim() ??
+        document.querySelector('meta[property="og:description"]')?.attributes['content']?.trim() ?? '';
+  }
+
+  int? episodeNumber(String title) {
+    final values = RegExp(r'\d+')
+        .allMatches(title)
+        .map((match) => int.tryParse(match.group(0) ?? ''))
+        .whereType<int>()
+        .toList();
+    return values.isEmpty ? null : values.last;
+  }
+
+  int seasonNumber(String title) {
+    final numeric = episodeNumber(title);
+    if (numeric != null) return numeric;
+    const arabic = <String, int>{
+      'الأول': 1, 'الاول': 1, 'الثاني': 2, 'الثالث': 3,
+      'الرابع': 4, 'الخامس': 5, 'السادس': 6, 'السابع': 7,
+      'الثامن': 8, 'التاسع': 9, 'العاشر': 10, 'الحادي عشر': 11,
+      'الثاني عشر': 12,
+    };
+    for (final entry in arabic.entries) {
+      if (title.contains(entry.key)) return entry.value;
+    }
+    return 1;
+  }
+
+  CinemaStreamFormat formatFor(Uri uri, String contentType) {
+    final path = uri.path.toLowerCase();
+    final type = contentType.toLowerCase();
+    if (path.endsWith('.m3u8') || type.contains('mpegurl') || type.contains('vnd.apple')) {
+      return CinemaStreamFormat.hls;
+    }
+    if (path.endsWith('.mpd') || type.contains('dash+xml')) return CinemaStreamFormat.dash;
+    return CinemaStreamFormat.progressive;
+  }
+
+  bool looksLikeMedia(Uri uri, CinemaProbeResponse probe) {
+    if (probe.statusCode < 200 || probe.statusCode >= 300) return false;
+    final type = probe.contentType.toLowerCase();
+    final path = uri.path.toLowerCase();
+    final prefix = probe.prefix.trimLeft();
+    if (path.endsWith('.m3u8') || type.contains('mpegurl')) return prefix.startsWith('#EXTM3U');
+    if (path.endsWith('.mpd') || type.contains('dash+xml')) {
+      return prefix.contains('<MPD') || prefix.contains(':MPD');
+    }
+    final looksLikeHtml = prefix.toLowerCase().startsWith('<!doctype') ||
+        prefix.toLowerCase().startsWith('<html') ||
+        prefix.toLowerCase().startsWith('<head') ||
+        prefix.toLowerCase().startsWith('<body');
+    if (looksLikeHtml) return false;
+    if (type.startsWith('video/')) return true;
+    if (path.endsWith('.mp4') || path.endsWith('.m4v') ||
+        path.endsWith('.webm') || path.endsWith('.mov')) {
+      return prefix.contains('ftyp') || prefix.toLowerCase().contains('webm');
+    }
+    return false;
+  }
+
+  Future<void> validateMedia(
+    List<CinemaStreamSource> output,
+    Set<String> seen,
+    Uri uri, {
+    required String userAgent,
+    required String referer,
+    required String name,
+    required String cookie,
+    int? quality,
+    int depth = 0,
+  }) async {
+    if ((uri.scheme != 'http' && uri.scheme != 'https') || !seen.add(uri.toString())) return;
+    final cookieForUri = cookieHeader(uri)[HttpHeaders.cookieHeader] ?? cookie;
+    final headers = <String, String>{
+      HttpHeaders.userAgentHeader: userAgent,
+      HttpHeaders.refererHeader: referer,
+      if (cookieForUri.isNotEmpty) HttpHeaders.cookieHeader: cookieForUri,
+    };
+    try {
+      final probe = await transport.probe(uri, headers: headers);
+      if (!looksLikeMedia(uri, probe)) return;
+      final format = formatFor(uri, probe.contentType);
+      if (format == CinemaStreamFormat.hls && depth < 2) {
+        final playlist = await transport.get(uri, headers: headers);
+        if (playlist.statusCode < 200 || playlist.statusCode >= 400 ||
+            !playlist.body.trimLeft().startsWith('#EXTM3U')) return;
+        final lines = playlist.body.split(RegExp(r'\r?\n'));
+        var variants = 0;
+        for (var index = 0; index < lines.length; index++) {
+          final line = lines[index].trim();
+          if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+          var next = '';
+          for (var nextIndex = index + 1; nextIndex < lines.length; nextIndex++) {
+            final candidate = lines[nextIndex].trim();
+            if (candidate.isNotEmpty && !candidate.startsWith('#')) {
+              next = candidate;
+              break;
+            }
+          }
+          if (next.isEmpty) continue;
+          final height = int.tryParse(
+            RegExp(r'RESOLUTION=\d+x(\d+)').firstMatch(line)?.group(1) ?? '',
+          );
+          await validateMedia(
+            output, seen, absolute(next, playlist.finalUri),
+            userAgent: userAgent,
+            referer: uri.toString(),
+            name: height == null ? name + ' (Auto)' : name + ' (' + height.toString() + 'p)',
+            cookie: cookie,
+            quality: height,
+            depth: depth + 1,
+          );
+          variants++;
+        }
+        if (variants > 0) return;
+      }
+      output.add(CinemaStreamSource(
+        name: name,
+        url: uri.toString(),
+        format: format,
+        headers: headers,
+        quality: quality,
+      ));
+    } catch (_) {
+      // Invalid, expired, or blocked stream URLs are never offered to the player.
+    }
+  }
+}
+
+class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalogConnector {
+  CinemaAkwamConnector({super.transport});
+  static final CinemaAkwamConnector instance = CinemaAkwamConnector();
+  static const String _userAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  Uri _baseUri = Uri.parse('https://akwam.ss/');
+
+  @override
+  String get id => 'akwam';
+  @override
+  String get name => 'Akwam';
+  @override
+  bool supports(CinemaCategory category) => category != CinemaCategory.cartoon;
+
+  @override
+  Future<List<CinemaWork>> browse(CinemaCategory category, {int page = 1}) async {
+    if (!supports(category)) return const <CinemaWork>[];
+    if (page < 1) throw ArgumentError.value(page, 'page');
+    final paths = <String>[];
+    switch (category) {
+      case CinemaCategory.movie:
+        paths.add('/movies');
+        break;
+      case CinemaCategory.series:
+        paths.add('/series');
+        break;
+      case CinemaCategory.asianDrama:
+        paths.add('/series?section=33&category=0&rating=0&year=0&language=0&formats=0&quality=0');
+        break;
+      case CinemaCategory.anime:
+        paths.add('/movies');
+        paths.add('/series');
+        break;
+      case CinemaCategory.cartoon:
+        break;
+    }
+    final output = <CinemaWork>[];
+    final seen = <String>{};
+    for (final path in paths) {
+      final route = _baseUri.resolve(path);
+      final uri = page <= 1 ? route : route.replace(queryParameters: <String, String>{
+        ...route.queryParameters,
+        'page': page.toString(),
+      });
+      try {
+        final response = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
+        if (response.finalUri.host.endsWith('akwam.ss')) {
+          _baseUri = Uri(scheme: response.finalUri.scheme, host: response.finalUri.host);
+        }
+        final document = html_parser.parse(response.body);
+        for (final card in document.querySelectorAll(
+          'div.col-lg-auto.col-md-4.col-6, div.col-lg-4.col-md-6',
+        )) {
+          final anchor = card.querySelector('h3.entry-title a') ?? card.querySelector('h3 a');
+          final title = anchor?.text.trim() ?? '';
+          final rawUrl = anchor?.attributes['href'] ??
+              card.querySelector('a[href]')?.attributes['href'] ?? '';
+          if (title.isEmpty || rawUrl.isEmpty) continue;
+          final itemUri = absolute(rawUrl, response.finalUri).replace(fragment: '');
+          if (!_matchesCategory(category, title + ' ' + card.text, itemUri, route)) continue;
+          if (!seen.add(itemUri.toString())) continue;
+          final image = poster(card, response.finalUri);
+          output.add(CinemaWork(
+            title: title,
+            url: itemUri.toString(),
+            category: category,
+            providerId: id,
+            posterUrl: image.isEmpty ? null : image,
+            year: yearFrom(card.text),
+            rating: ratingFrom(card.querySelector('span.mx-2, .rating, .score')?.text ?? ''),
+          ));
+        }
+      } catch (_) {
+        // Category routes are independent; preserve successful route results.
+      }
+    }
+    return output;
+  }
+
+  bool _matchesCategory(CinemaCategory category, String text, Uri itemUri, Uri route) {
+    switch (category) {
+      case CinemaCategory.movie:
+        return !itemUri.path.contains('/series/') && !itemUri.path.contains('/episode/');
+      case CinemaCategory.series:
+        return itemUri.path.contains('/series/') || route.path == '/series';
+      case CinemaCategory.anime:
+        final lower = text.toLowerCase();
+        return lower.contains('انمي') || lower.contains('أنمي') || lower.contains('anime');
+      case CinemaCategory.asianDrama:
+        return route.queryParameters['section'] == '33' ||
+            RegExp(r'آسيو|اسيو|كوري|كورية|صيني|صينية|ياباني|يابانية|تايلند').hasMatch(text);
+      case CinemaCategory.cartoon:
+        return false;
+    }
+  }
+
+  @override
+  Future<List<CinemaWork>> search(String query, CinemaCategory category, {int page = 1}) async {
+    final term = query.trim();
+    if (!supports(category) || term.isEmpty) return const <CinemaWork>[];
+    final parameters = <String, String>{'q': term};
+    if (page > 1) parameters['page'] = page.toString();
+    final uri = _baseUri.replace(path: '/search', queryParameters: parameters);
+    final response = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
+    final document = html_parser.parse(response.body);
+    final output = <CinemaWork>[];
+    final seen = <String>{};
+    for (final card in document.querySelectorAll('div.col-lg-auto.col-md-4.col-6')) {
+      final anchor = card.querySelector('h3.entry-title a') ?? card.querySelector('h3 a');
+      final title = anchor?.text.trim() ?? '';
+      final rawUrl = anchor?.attributes['href'] ?? '';
+      if (title.isEmpty || rawUrl.isEmpty) continue;
+      final itemUri = absolute(rawUrl, response.finalUri).replace(fragment: '');
+      if (!_matchesCategory(category, title + ' ' + card.text, itemUri, uri)) continue;
+      if (!seen.add(itemUri.toString())) continue;
+      final image = poster(card, response.finalUri);
+      output.add(CinemaWork(
+        title: title,
+        url: itemUri.toString(),
+        category: category,
+        providerId: id,
+        posterUrl: image.isEmpty ? null : image,
+        year: yearFrom(card.text),
+      ));
+    }
+    return output;
+  }
+
+  List<CinemaEpisode> _episodesFrom(dom.Document document, Uri base, int season) {
+    final result = <CinemaEpisode>[];
+    final seen = <String>{};
+    for (final container in document.querySelectorAll(
+      '#series-episodes div.col-lg-4, #series-episodes div.col-md-6',
+    )) {
+      final anchor = container.querySelector('a[href*="/episode/"]');
+      final raw = anchor?.attributes['href'] ?? '';
+      final title = anchor?.querySelector('h2')?.text.trim() ?? anchor?.text.trim() ?? '';
+      if (raw.isEmpty || title.isEmpty) continue;
+      final uri = absolute(raw, base).replace(fragment: '');
+      if (!seen.add(uri.toString())) continue;
+      final image = poster(container, base);
+      result.add(CinemaEpisode(
+        title: title,
+        url: uri.toString(),
+        season: season,
+        number: episodeNumber(title),
+        posterUrl: image.isEmpty ? null : image,
+      ));
+    }
+    result.sort((a, b) => (a.number ?? 9999).compareTo(b.number ?? 9999));
+    return result;
+  }
+
+  @override
+  Future<CinemaDetails> details(CinemaWork work) async {
+    final pageUri = Uri.parse(work.url).replace(fragment: '');
+    final response = await fetch(pageUri, userAgent: _userAgent, referer: _baseUri.toString());
+    final document = html_parser.parse(response.body);
+    final heading = document.querySelector('h1.entry-title');
+    final title = heading?.text.trim().isNotEmpty == true ? heading!.text.trim() : work.title;
+    final image = document.querySelector('meta[property="og:image"]')?.attributes['content'] ?? work.posterUrl ?? '';
+    final description = plotFrom(document);
+    final rating = ratingFrom(document.querySelector('span.mx-2')?.text ?? '') ?? work.rating;
+    final yearLink = document.querySelector('div.font-size-16.text-white a[href*="/year/"]');
+    final year = int.tryParse(yearLink?.text.trim() ?? '') ?? work.year;
+    final genres = document.querySelectorAll(
+      'div.font-size-16.text-white a[href*="/genre/"], div.font-size-16.text-white a[href*="/category/"]',
+    ).map((item) => item.text.trim()).where((item) => item.isNotEmpty).toSet().toList();
+    final seasonLinks = <String, String>{pageUri.toString(): title};
+    for (final anchor in document.querySelectorAll('div.widget-body > a.btn[href*="/series/"]')) {
+      final raw = anchor.attributes['href'] ?? '';
+      final seasonTitle = anchor.text.trim();
+      if (raw.isNotEmpty && seasonTitle.isNotEmpty) {
+        final seasonUri = absolute(raw, response.finalUri).replace(fragment: '');
+        seasonLinks[seasonUri.toString()] = seasonTitle;
+      }
+    }
+    final allEpisodes = <CinemaEpisode>[];
+    final directEpisodes = _episodesFrom(document, response.finalUri, 1);
+    final isSeries = seasonLinks.length > 1 || directEpisodes.isNotEmpty;
+    final seasons = <CinemaSeason>[];
+    if (isSeries) {
+      final sorted = seasonLinks.entries.toList()
+        ..sort((a, b) => seasonNumber(a.value).compareTo(seasonNumber(b.value)));
+      for (final season in sorted) {
+        final number = seasonNumber(season.value);
+        if (season.key == pageUri.toString() && directEpisodes.isNotEmpty) {
+          allEpisodes.addAll(directEpisodes.map((episode) => CinemaEpisode(
+            title: episode.title,
+            url: episode.url,
+            season: number,
+            number: episode.number,
+            posterUrl: episode.posterUrl,
+          )));
+          continue;
+        }
+        try {
+          final seasonResponse = await fetch(
+            Uri.parse(season.key),
+            userAgent: _userAgent,
+            referer: response.finalUri.toString(),
+          );
+          allEpisodes.addAll(_episodesFrom(html_parser.parse(seasonResponse.body), seasonResponse.finalUri, number));
+        } catch (_) {
+          // Keep available seasons when one season request fails.
+        }
+      }
+      final grouped = <int, List<CinemaEpisode>>{};
+      for (final episode in allEpisodes) {
+        grouped.putIfAbsent(episode.season, () => <CinemaEpisode>[]).add(episode);
+      }
+      for (final entry in grouped.entries) {
+        final labels = sorted.where((item) => seasonNumber(item.value) == entry.key)
+            .map((item) => item.value).toList();
+        seasons.add(CinemaSeason(
+          number: entry.key,
+          title: labels.isEmpty ? 'الموسم ' + entry.key.toString() : labels.first,
+          episodes: List<CinemaEpisode>.unmodifiable(entry.value),
+        ));
+      }
+      seasons.sort((a, b) => a.number.compareTo(b.number));
+    }
+    final updatedWork = CinemaWork(
+      title: title,
+      url: pageUri.toString(),
+      category: work.category,
+      providerId: id,
+      posterUrl: image.isEmpty ? work.posterUrl : absolute(image, response.finalUri).toString(),
+      year: year,
+      rating: rating,
+      description: description,
+      genres: genres,
+    );
+    return CinemaDetails(
+      work: updatedWork,
+      title: title,
+      description: description,
+      backgroundUrl: updatedWork.posterUrl,
+      year: year,
+      rating: rating,
+      genres: genres,
+      seasons: seasons,
+    );
+  }
+
+  @override
+  Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async {
+    final uri = Uri.tryParse(mediaPageUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw const FormatException('رابط صفحة العمل غير صالح');
+    }
+    final page = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
+    final document = html_parser.parse(page.body);
+    final output = <CinemaStreamSource>[];
+    final seen = <String>{};
+    final cookie = cookieHeader(page.finalUri)[HttpHeaders.cookieHeader] ?? '';
+    for (final element in document.querySelectorAll('a.link-download, a[href*="/download/"]')) {
+      final raw = element.attributes['href'] ?? '';
+      if (raw.isEmpty) continue;
+      final downloadUri = absolute(raw, page.finalUri);
+      try {
+        final downloadPage = await fetch(downloadUri, userAgent: _userAgent, referer: page.finalUri.toString());
+        final downloadDocument = html_parser.parse(downloadPage.body);
+        for (final direct in downloadDocument.querySelectorAll(
+          'a[href*="downet.net"], a[href$=".mp4"], a.link-btn, a[href$=".m3u8"], a[href$=".mpd"]',
+        )) {
+          final target = direct.attributes['href'] ?? '';
+          if (target.isEmpty) continue;
+          await validateMedia(
+            output, seen, absolute(target, downloadPage.finalUri),
+            userAgent: _userAgent,
+            referer: downloadPage.finalUri.toString(),
+            name: 'Akwam · ' + (direct.text.trim().isEmpty ? 'سيرفر مباشر' : direct.text.trim()),
+            cookie: cookie,
+          );
+        }
+      } catch (_) {
+        // Try remaining download servers.
+      }
+    }
+    for (final element in document.querySelectorAll('a.link-show, a[href*="/watch/"]')) {
+      final raw = element.attributes['href'] ?? '';
+      if (raw.isEmpty) continue;
+      try {
+        final watchUri = absolute(raw, page.finalUri);
+        final watchPage = await fetch(watchUri, userAgent: _userAgent, referer: page.finalUri.toString());
+        final watchDocument = html_parser.parse(watchPage.body);
+        for (final media in watchDocument.querySelectorAll('source[src], video[src]')) {
+          final rawMedia = media.attributes['src'] ?? '';
+          if (rawMedia.isEmpty) continue;
+          final label = media.attributes['size'] ?? media.attributes['label'] ?? 'تلقائي';
+          await validateMedia(
+            output, seen, absolute(rawMedia, watchPage.finalUri),
+            userAgent: _userAgent,
+            referer: watchPage.finalUri.toString(),
+            name: 'Akwam Stream · ' + label,
+            cookie: cookie,
+            quality: int.tryParse(RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? ''),
+          );
+        }
+      } catch (_) {
+        // Try other watch pages.
+      }
+    }
+    return output;
+  }
+}
+
+class CinemaDimaToonConnector extends _CinemaConnectorBase implements CinemaCatalogConnector {
+  CinemaDimaToonConnector({super.transport});
+  static final CinemaDimaToonConnector instance = CinemaDimaToonConnector();
+  static const String _userAgent =
+      'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  final Uri _baseUri = Uri.parse('https://www.dima-toon.com/');
+
+  @override
+  String get id => 'dima-toon';
+  @override
+  String get name => 'Dima Toon';
+  @override
+  bool supports(CinemaCategory category) => category == CinemaCategory.cartoon;
+
+  CinemaWork? _parseCard(dom.Element card, Uri base) {
+    final anchor = card.querySelector('a.eael-grid-post-link') ?? card.querySelector('a[href]');
+    final altTitle = card.querySelector('p, .episode-title')?.text.trim() ?? '';
+    final title = anchor?.text.trim().isNotEmpty == true ? anchor!.text.trim() : altTitle;
+    final raw = anchor?.attributes['href'] ?? '';
+    if (title.isEmpty || raw.isEmpty) return null;
+    final uri = absolute(raw, base).replace(fragment: '');
+    final image = poster(card, base);
+    return CinemaWork(
+      title: title,
+      url: uri.toString(),
+      category: CinemaCategory.cartoon,
+      providerId: id,
+      posterUrl: image.isEmpty ? null : image,
+    );
+  }
+
+  @override
+  Future<List<CinemaWork>> browse(CinemaCategory category, {int page = 1}) async {
+    if (!supports(category) || page != 1) return const <CinemaWork>[];
+    final response = await fetch(_baseUri, userAgent: _userAgent, referer: _baseUri.toString());
+    final document = html_parser.parse(response.body);
+    final output = <CinemaWork>[];
+    final seen = <String>{};
+    for (final card in document.querySelectorAll(
+      '#cartoon-list div.cartoon-item, #cartoon-episodes-container div.episode-card',
+    )) {
+      final work = _parseCard(card, response.finalUri);
+      if (work != null && seen.add(work.url)) output.add(work);
+    }
+    return output;
+  }
+
+  @override
+  Future<List<CinemaWork>> search(String query, CinemaCategory category, {int page = 1}) async {
+    final term = query.trim();
+    if (!supports(category) || term.isEmpty || page != 1) return const <CinemaWork>[];
+    final uri = _baseUri.replace(queryParameters: <String, String>{'s': term});
+    final response = await fetch(
+      uri,
+      userAgent: _userAgent,
+      referer: _baseUri.toString(),
+      extraHeaders: const <String, String>{'X-Requested-With': 'XMLHttpRequest'},
+    );
+    final document = html_parser.parse(response.body);
+    final output = <CinemaWork>[];
+    final seen = <String>{};
+    for (final card in document.querySelectorAll('article.eael-grid-post')) {
+      final work = _parseCard(card, response.finalUri);
+      if (work != null && seen.add(work.url)) output.add(work);
+    }
+    return output;
+  }
+
+  @override
+  Future<CinemaDetails> details(CinemaWork work) async {
+    final uri = Uri.parse(work.url);
+    final response = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
+    final document = html_parser.parse(response.body);
+    final isEpisode = uri.path.contains('/cartoon-episode/');
+    final title = isEpisode
+        ? (document.querySelector('h1.xpro-post-title')?.text.trim() ??
+            document.querySelector('title')?.text.split('|').first.trim() ?? work.title)
+        : (document.querySelector('h1.anime-title')?.text.trim() ?? work.title);
+    final posterUrl = isEpisode
+        ? document.querySelector('div.elementor-element-e7ee95b img')?.attributes['src']
+        : document.querySelector('div.cartoon-image img')?.attributes['src'];
+    final description = isEpisode
+        ? document.querySelector('div.elementor-element-024e1d8')?.text.trim() ?? ''
+        : document.querySelector('div.brief-story p')?.text.trim() ?? '';
+    final episodes = <CinemaEpisode>[];
+    if (!isEpisode) {
+      for (final anchor in document.querySelectorAll('div.episodes-grid div.episode-box a')) {
+        final raw = anchor.attributes['href'] ?? '';
+        final episodeTitle = anchor.text.trim();
+        if (raw.isEmpty || episodeTitle.isEmpty) continue;
+        episodes.add(CinemaEpisode(
+          title: episodeTitle,
+          url: absolute(raw, response.finalUri).toString(),
+          number: episodeNumber(episodeTitle),
+          season: 1,
+        ));
+      }
+      episodes.sort((a, b) => (a.number ?? 9999).compareTo(b.number ?? 9999));
+    }
+    final resolvedPoster = posterUrl == null || posterUrl.trim().isEmpty
+        ? work.posterUrl : absolute(posterUrl, response.finalUri).toString();
+    final updatedWork = CinemaWork(
+      title: title,
+      url: work.url,
+      category: CinemaCategory.cartoon,
+      providerId: id,
+      posterUrl: resolvedPoster,
+      description: description,
+    );
+    return CinemaDetails(
+      work: updatedWork,
+      title: title,
+      description: description,
+      backgroundUrl: resolvedPoster,
+      seasons: episodes.isEmpty ? const <CinemaSeason>[] : <CinemaSeason>[
+        CinemaSeason(number: 1, title: 'الحلقات', episodes: episodes),
+      ],
+    );
+  }
+
+  @override
+  Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async {
+    final uri = Uri.tryParse(mediaPageUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw const FormatException('رابط الحلقة غير صالح');
+    }
+    final response = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
+    final document = html_parser.parse(response.body);
+    final raw = document.querySelector('video.easy-video-player > source')?.attributes['src']?.trim() ?? '';
+    if (raw.isEmpty) return const <CinemaStreamSource>[];
+    final target = absolute(raw, response.finalUri);
+    if (!target.path.toLowerCase().endsWith('.mp4') &&
+        !target.path.toLowerCase().endsWith('.m3u8')) {
+      return const <CinemaStreamSource>[];
+    }
+    final output = <CinemaStreamSource>[];
+    await validateMedia(
+      output, <String>{}, target,
+      userAgent: _userAgent,
+      referer: _baseUri.toString(),
+      name: 'Dima Toon',
+      cookie: cookieHeader(response.finalUri)[HttpHeaders.cookieHeader] ?? '',
+    );
+    return output;
+  }
+}
+
+class CinemaCatalogConnectors {
+  static final List<CinemaCatalogConnector> all = <CinemaCatalogConnector>[
+    CinemaAkwamConnector.instance,
+    CinemaDimaToonConnector.instance,
+  ];
+
+  static CinemaCatalogConnector? forWork(CinemaWork work) {
+    for (final connector in all) {
+      if (connector.id == work.providerId) return connector;
+    }
+    return null;
+  }
+
+  static List<CinemaCatalogConnector> forCategory(CinemaCategory category) =>
+      all.where((connector) => connector.supports(category)).toList();
+}

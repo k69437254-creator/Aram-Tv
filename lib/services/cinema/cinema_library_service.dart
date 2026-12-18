@@ -230,6 +230,29 @@ class CinemaLibraryService {
     await _settings.put('cinema.$key', value);
   }
 
+  /// Stored per media page URL so refreshed stream URLs can resume safely.
+  static int watchPositionMilliseconds(String mediaPageUrl) {
+    final value = _settings.get(
+      'cinema.watchPosition.' + mediaPageUrl,
+      defaultValue: 0,
+    );
+    return value is num ? value.toInt().clamp(0, 1 << 62).toInt() : 0;
+  }
+
+  static Future<void> saveWatchPosition(
+    String mediaPageUrl,
+    Duration position,
+  ) async {
+    await initialize();
+    final key = 'cinema.watchPosition.' + mediaPageUrl;
+    final milliseconds = position.inMilliseconds;
+    if (milliseconds < 1500) {
+      await _settings.delete(key);
+    } else {
+      await _settings.put(key, milliseconds);
+    }
+  }
+
   static int _dateMillis(dynamic value) {
     if (value is int) return value;
     if (value is num) return value.toInt();
