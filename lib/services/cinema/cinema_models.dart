@@ -205,7 +205,11 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     id: 'brstej',
     name: 'Brstej',
     homeUrl: 'https://hd1.brstej.com',
-    categories: {CinemaCategory.movie, CinemaCategory.series},
+    categories: {
+      CinemaCategory.movie,
+      CinemaCategory.series,
+      CinemaCategory.anime,
+    },
   ),
   CinemaProvider(
     id: 'carateen',
@@ -236,7 +240,11 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     id: 'cimalight',
     name: 'CimaLight',
     homeUrl: 'https://r.cimalight.co',
-    categories: {CinemaCategory.movie, CinemaCategory.series},
+    categories: {
+      CinemaCategory.movie,
+      CinemaCategory.series,
+      CinemaCategory.anime,
+    },
     searchMode: CinemaSearchMode.cimaLight,
     categoryPaths: {
       CinemaCategory.movie: 'movies.php',
@@ -254,7 +262,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     id: 'dima-toon',
     name: 'Dima Toon',
     homeUrl: 'https://www.dima-toon.com',
-    categories: {CinemaCategory.cartoon},
+    categories: {CinemaCategory.cartoon, CinemaCategory.anime},
   ),
   CinemaProvider(
     id: 'egywatch',

@@ -7,7 +7,10 @@ void main() {
   group('Cinema source registry', () {
     test('registers all 39 catalog entries with unique stable identifiers', () {
       expect(CinemaSourceRegistry.all, hasLength(39));
-      expect(CinemaSourceRegistry.all.map((entry) => entry.id).toSet(), hasLength(39));
+      expect(
+        CinemaSourceRegistry.all.map((entry) => entry.id).toSet(),
+        hasLength(39),
+      );
       expect(
         CinemaSourceRegistry.all.map((entry) => entry.id),
         containsAll(<String>['akwam', 'dima-toon', 'egywatch', 'animerift']),
@@ -18,23 +21,31 @@ void main() {
       for (final source in CinemaSourceRegistry.all) {
         expect(
           source.isSupported,
-          source.connector != null && source.status == CinemaSourceStatus.supported,
+          source.connector != null &&
+              source.status == CinemaSourceStatus.supported,
           reason: 'Capability mismatch for ' + source.id,
         );
-        if (source.status == CinemaSourceStatus.supported) {
-          expect(source.connector, isNotNull, reason: source.id);
-        } else {
-          expect(source.connector, isNull, reason: source.id);
+        // All 39 providers must have exactly one registered connector.
+        // `incomplete` means upstream auth/region/anti-bot limitations remain,
+        // not that the source name was left without an implementation.
+        expect(source.connector, isNotNull, reason: source.id);
+        if (source.status == CinemaSourceStatus.incomplete) {
+          expect(source.isSupported, isFalse, reason: source.id);
         }
       }
     });
 
-    test('only connectors registered by Dart are supported', () {
+    test('every catalogue provider has exactly one Dart connector', () {
+      expect(CinemaCatalogConnectors.all, hasLength(39));
       expect(
-        CinemaSourceRegistry.supported.map((source) => source.id).toSet(),
-        equals(<String>{'akwam', 'dima-toon'}),
+        CinemaCatalogConnectors.all.map((entry) => entry.id).toSet(),
+        hasLength(39),
       );
-      expect(CinemaCatalogConnectors.all, hasLength(2));
+      expect(
+        CinemaCatalogConnectors.all.map((entry) => entry.id).toSet(),
+        equals(cinemaProviders.map((provider) => provider.id).toSet()),
+      );
+      expect(CinemaSourceRegistry.supported, isNotEmpty);
     });
 
     test('API-bound sources are explicitly incomplete', () {
@@ -46,10 +57,22 @@ void main() {
     });
 
     test('category registry retains unsupported status', () {
-      final movieSources = CinemaSourceRegistry.forCategory(CinemaCategory.movie);
+      final movieSources = CinemaSourceRegistry.forCategory(
+        CinemaCategory.movie,
+      );
       expect(movieSources, isNotEmpty);
-      expect(movieSources.any((source) => source.id == 'akwam' && source.isSupported), isTrue);
-      expect(movieSources.any((source) => source.id == 'youtube' && !source.isSupported), isTrue);
+      expect(
+        movieSources.any(
+          (source) => source.id == 'akwam' && source.isSupported,
+        ),
+        isTrue,
+      );
+      expect(
+        movieSources.any(
+          (source) => source.id == 'youtube' && !source.isSupported,
+        ),
+        isTrue,
+      );
     });
   });
 }

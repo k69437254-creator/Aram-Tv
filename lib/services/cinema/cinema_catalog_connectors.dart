@@ -7,6 +7,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 import 'cinema_models.dart';
+import 'cinema_provider_profiles.dart';
 
 enum CinemaStreamFormat { progressive, hls, dash }
 
@@ -1294,6 +1295,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         ),
       );
     }
+
     final episodeResponse = await fetch(
       episodeUri,
       userAgent: _userAgent,
@@ -1321,7 +1323,8 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         ).timeout(const Duration(seconds: 8));
         final downloadDocument = html_parser.parse(downloadResponse.body);
         final sizeText =
-            downloadElement.querySelector('span.font-size-14')?.text.trim() ?? '';
+            downloadElement.querySelector('span.font-size-14')?.text.trim() ??
+            '';
         final directElements = downloadDocument.querySelectorAll(
           'a[href*="downet.net"], a[href*=".mp4"], a.link-btn',
         );
@@ -1372,13 +1375,15 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         );
         for (final sourceElement in sourceElements) {
           if (output.length >= maxSources) break;
-          final rawUrl = sourceElement.attributes['src'] ??
+          final rawUrl =
+              sourceElement.attributes['src'] ??
               sourceElement.attributes['data-src'] ??
               sourceElement.attributes['data-url'] ??
               sourceElement.attributes['data-hls'] ??
               '';
           if (rawUrl.trim().isEmpty) continue;
-          final qualityText = sourceElement.attributes['size'] ??
+          final qualityText =
+              sourceElement.attributes['size'] ??
               sourceElement.attributes['label'] ??
               '720p';
           await addCandidate(
@@ -1823,9 +1828,10 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
   @override
   String get name => 'Dima Toon';
   @override
-  bool supports(CinemaCategory category) => category == CinemaCategory.cartoon;
+  bool supports(CinemaCategory category) =>
+      category == CinemaCategory.cartoon || category == CinemaCategory.anime;
 
-  CinemaWork? _parseCard(dom.Element card, Uri base) {
+  CinemaWork? _parseCard(dom.Element card, Uri base, CinemaCategory category) {
     final anchor =
         card.querySelector('a.eael-grid-post-link') ??
         card.querySelector('a[href]');
@@ -1840,7 +1846,7 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
     return CinemaWork(
       title: title,
       url: uri.toString(),
-      category: CinemaCategory.cartoon,
+      category: category,
       providerId: id,
       posterUrl: image.isEmpty ? null : image,
     );
@@ -1863,7 +1869,7 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
     for (final card in document.querySelectorAll(
       '#cartoon-list div.cartoon-item, #cartoon-episodes-container div.episode-card',
     )) {
-      final work = _parseCard(card, response.finalUri);
+      final work = _parseCard(card, response.finalUri, category);
       if (work != null && seen.add(work.url)) output.add(work);
     }
     return output;
@@ -1891,7 +1897,7 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
     final output = <CinemaWork>[];
     final seen = <String>{};
     for (final card in document.querySelectorAll('article.eael-grid-post')) {
-      final work = _parseCard(card, response.finalUri);
+      final work = _parseCard(card, response.finalUri, category);
       if (work != null && seen.add(work.url)) output.add(work);
     }
     return output;
@@ -1949,7 +1955,7 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
     final updatedWork = CinemaWork(
       title: title,
       url: work.url,
-      category: CinemaCategory.cartoon,
+      category: work.category,
       providerId: id,
       posterUrl: resolvedPoster,
       description: description,
@@ -2015,11 +2021,1242 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
   }
 }
 
+/// Native best-effort adapter for catalogue providers whose public HTML
+/// structure can be parsed without loading the CloudStream plugin runtime.
+/// Site-specific selectors live in cinema_provider_profiles.dart.
+class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
+    with _CinemaCatalogOperations
+    implements CinemaCatalogConnector {
+  CinemaConfiguredProviderConnector(this.provider, {CinemaTransport? transport})
+    : super(transport: transport);
+
+  final CinemaProvider provider;
+  static const String _userAgent =
+      'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+  CinemaProviderProfile get _profile =>
+      cinemaProviderProfiles[provider.id] ??
+      CinemaProviderProfile(
+        id: provider.id,
+        cardSelectors: 'article, .card, .item, [class*="GridItem"]',
+      );
+
+  @override
+  String get id => provider.id;
+  @override
+  String get name => provider.name;
+
+  Uri get _siteUri {
+    final raw = _profile.baseUrl ?? provider.homeUrl;
+    if (raw == null || raw.trim().isEmpty) {
+      throw StateError('المصدر لا يوفّر عنوان ويب عامًا.');
+    }
+    var uri = Uri.parse(raw.trim());
+    if (uri.scheme != 'http' && uri.scheme != 'https') {
+      throw const FormatException('عنوان المصدر غير صالح.');
+    }
+    // Preserve path-based home pages such as /alooytv when resolving relatives.
+    if (uri.path.isNotEmpty &&
+        !uri.path.endsWith('/') &&
+        _profile.apiKind != 'restricted') {
+      uri = uri.replace(path: '${uri.path}/');
+    }
+    return uri;
+  }
+
+  bool get _apiV2 => _profile.apiKind == 'catalogV2';
+  bool get _restrictedApi => _profile.apiKind == 'restricted';
+
+  @override
+  bool supports(CinemaCategory category) =>
+      provider.categories.contains(category);
+
+  Map<String, dynamic> _stringMap(dynamic value) {
+    if (value is Map) {
+      return value.map((key, item) => MapEntry(key.toString(), item));
+    }
+    return <String, dynamic>{};
+  }
+
+  String _firstText(Map<String, dynamic> value, List<String> keys) {
+    for (final key in keys) {
+      final raw = value[key];
+      if (raw == null) continue;
+      if (raw is Map || raw is List) continue;
+      final text = raw.toString().trim();
+      if (text.isNotEmpty && text != 'null') return text;
+    }
+    return '';
+  }
+
+  List<Map<String, dynamic>> _jsonRows(dynamic value) {
+    if (value is List) {
+      return value.map(_stringMap).where((map) => map.isNotEmpty).toList();
+    }
+    final map = _stringMap(value);
+    for (final key in const <String>[
+      'data',
+      'items',
+      'results',
+      'videos',
+      'media',
+      'content',
+      'list',
+      'episodes',
+      'seasons',
+      'result',
+    ]) {
+      final nested = map[key];
+      if (nested is List) {
+        return nested.map(_stringMap).where((item) => item.isNotEmpty).toList();
+      }
+      if (nested is Map) {
+        final rows = _jsonRows(nested);
+        if (rows.isNotEmpty) return rows;
+      }
+    }
+    return map.isEmpty ? <Map<String, dynamic>>[] : <Map<String, dynamic>>[map];
+  }
+
+  Uri _apiUri(
+    String endpoint, [
+    Map<String, String> params = const <String, String>{},
+  ]) {
+    final site = _siteUri;
+    return Uri(
+      scheme: site.scheme,
+      userInfo: site.userInfo,
+      host: site.host,
+      port: site.hasPort ? site.port : null,
+      path: '/api/android/${endpoint.replaceFirst(RegExp(r'^/+'), '')}',
+      queryParameters: params.isEmpty ? null : params,
+    );
+  }
+
+  Future<CinemaHttpResponse> _apiGet(
+    String endpoint, [
+    Map<String, String> params = const <String, String>{},
+  ]) async {
+    return fetch(
+      _apiUri(endpoint, params),
+      userAgent: _userAgent,
+      referer: _siteUri.toString(),
+      extraHeaders: const <String, String>{
+        'Accept': 'application/json, text/plain, */*',
+        'Content-Type': 'application/json',
+      },
+    ).timeout(const Duration(seconds: 12));
+  }
+
+  dynamic _decodeJson(String body) {
+    try {
+      return jsonDecode(body);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  String _apiItemUrl(String itemId, {bool episode = false}) {
+    final site = _siteUri;
+    final kind = episode ? '__aram_api_episode__' : '__aram_api_item__';
+    return site
+        .replace(path: '/$kind/${Uri.encodeComponent(itemId)}')
+        .toString();
+  }
+
+  String _apiIdFromUrl(String raw) {
+    final uri = Uri.tryParse(raw);
+    if (uri == null || uri.pathSegments.isEmpty) return '';
+    return Uri.decodeComponent(uri.pathSegments.last);
+  }
+
+  CinemaWork? _apiWorkFromMap(
+    Map<String, dynamic> item,
+    CinemaCategory category,
+  ) {
+    final itemId = _firstText(item, <String>[
+      'nb',
+      'id',
+      'featured_id',
+      'videoId',
+      'video_id',
+      'media_id',
+      'idVideo',
+    ]);
+    final title = _firstText(item, <String>[
+      'ar_title',
+      'title',
+      'name',
+      'videoTitle',
+      'titleAr',
+      'en_title',
+    ]);
+    if (itemId.isEmpty || title.isEmpty) return null;
+    final image = _firstText(item, <String>[
+      'imgObjUrl',
+      'poster_path',
+      'poster',
+      'image',
+      'imageUrl',
+      'thumbnail',
+    ]);
+    final parsedPoster = image.isEmpty
+        ? null
+        : absolute(image, _siteUri).toString();
+    final year = int.tryParse(
+      _firstText(item, <String>['year', 'release_year']),
+    );
+    final rating = double.tryParse(
+      _firstText(item, <String>['stars', 'rating', 'rate']),
+    );
+    return CinemaWork(
+      title: title,
+      url: _apiItemUrl(itemId),
+      category: category,
+      providerId: id,
+      posterUrl: parsedPoster,
+      year: year,
+      rating: rating,
+      description: _firstText(item, <String>[
+        'ar_content',
+        'en_content',
+        'description',
+        'plot',
+      ]),
+    );
+  }
+
+  @override
+  Future<List<CinemaWork>> browse(
+    CinemaCategory category, {
+    int page = 1,
+  }) async {
+    if (!supports(category) || page < 1) return const <CinemaWork>[];
+    if (_restrictedApi) return const <CinemaWork>[];
+    if (_apiV2) {
+      try {
+        return await _browseApiV2(category, page: page);
+      } catch (_) {
+        return const <CinemaWork>[];
+      }
+    }
+
+    final uris = _browseUris(category, page);
+    final results = <CinemaWork>[];
+    final seen = <String>{};
+    for (final uri in uris.take(2)) {
+      try {
+        final response = await fetch(
+          uri,
+          userAgent: _userAgent,
+          referer: _siteUri.toString(),
+        ).timeout(const Duration(seconds: 12));
+        final document = html_parser.parse(response.body);
+        for (final card in document.querySelectorAll(_profile.cardSelectors)) {
+          final work = _parseCard(card, response.finalUri, category);
+          if (work != null &&
+              _matchesCategory(work, category) &&
+              seen.add(work.url)) {
+            results.add(work);
+          }
+        }
+        if (results.isNotEmpty) break;
+      } catch (_) {
+        // Each provider is isolated: a blocked domain must not break other sources.
+      }
+    }
+    return results;
+  }
+
+  List<Uri> _browseUris(CinemaCategory category, int page) {
+    final site = _siteUri;
+    final configured =
+        _profile.categoryPaths[category] ?? provider.categoryPaths[category];
+    final routes = <Uri>[];
+    if (configured != null && configured.trim().isNotEmpty) {
+      final parsed = Uri.tryParse(configured.trim());
+      final uri = parsed != null && parsed.hasScheme
+          ? parsed
+          : site.resolve(configured.trim());
+      routes.add(uri);
+      if (site.toString() != uri.toString()) routes.add(site);
+    } else {
+      final start = provider.startUrl(category);
+      var parsed = start == null ? site : (Uri.tryParse(start) ?? site);
+      if (parsed.path.isEmpty) parsed = parsed.replace(path: '/');
+      routes.add(parsed);
+    }
+    return routes
+        .map((uri) {
+          if (page <= 1) return uri;
+          if (uri.queryParameters.isNotEmpty) {
+            return uri.replace(
+              queryParameters: <String, String>{
+                ...uri.queryParameters,
+                'page': page.toString(),
+              },
+            );
+          }
+          final cleanPath = uri.path.endsWith('/') ? uri.path : '${uri.path}/';
+          return uri.replace(path: '${cleanPath}page/$page/');
+        })
+        .toList(growable: false);
+  }
+
+  bool _matchesCategory(CinemaWork work, CinemaCategory category) {
+    final path = (Uri.tryParse(work.url)?.path ?? '').toLowerCase();
+    if (category == CinemaCategory.movie &&
+        RegExp(r'/(series|season|episode|episodes)(/|$)').hasMatch(path))
+      return false;
+    if (category == CinemaCategory.series &&
+        RegExp(r'/(movie|movies|film|films)(/|$)').hasMatch(path))
+      return false;
+    return true;
+  }
+
+  CinemaWork? _parseCard(dom.Element card, Uri base, CinemaCategory category) {
+    dom.Element? anchor;
+    if ((card.localName ?? '').toLowerCase() == 'a' &&
+        (card.attributes['href'] ?? '').isNotEmpty) {
+      anchor = card;
+    }
+    anchor ??= card.querySelector('a[href]');
+    final rawUrl = (anchor?.attributes['href'] ?? card.attributes['href'] ?? '')
+        .trim();
+    if (rawUrl.isEmpty || rawUrl == '#' || rawUrl.startsWith('javascript:'))
+      return null;
+    final uri = absolute(rawUrl, base).removeFragment();
+    if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+    final titleElement = card.querySelector(_profile.titleSelectors);
+    var title = (titleElement?.text ?? '').trim();
+    if (title.isEmpty) title = (anchor?.text ?? card.text).trim();
+    if (title.isEmpty)
+      title = (anchor?.attributes['title'] ?? card.attributes['title'] ?? '')
+          .trim();
+    if (title.isEmpty)
+      title = (card.querySelector('img')?.attributes['alt'] ?? '').trim();
+    title = title.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (title.length < 2 || title.length > 240) return null;
+    if (uri.path.toLowerCase().endsWith('.jpg') ||
+        uri.path.toLowerCase().endsWith('.png') ||
+        uri.path.toLowerCase().endsWith('.webp') ||
+        uri.path.toLowerCase().endsWith('.css') ||
+        uri.path.toLowerCase().endsWith('.js'))
+      return null;
+    final image = poster(card, base);
+    final text = card.text;
+    return CinemaWork(
+      title: title,
+      url: uri.toString(),
+      category: category,
+      providerId: id,
+      posterUrl: image.isEmpty ? null : image,
+      year: yearFrom(text),
+      rating: ratingFrom(text),
+    );
+  }
+
+  @override
+  Future<List<CinemaWork>> search(
+    String query,
+    CinemaCategory category, {
+    int page = 1,
+  }) async {
+    final term = query.trim();
+    if (!supports(category) || term.isEmpty || page < 1 || _restrictedApi) {
+      return const <CinemaWork>[];
+    }
+    if (_apiV2) {
+      try {
+        return await _searchApiV2(term, category, page: page);
+      } catch (_) {
+        return const <CinemaWork>[];
+      }
+    }
+    String? raw;
+    if (provider.id == 'youtube') {
+      raw = _siteUri
+          .replace(
+            path: '/results',
+            queryParameters: <String, String>{'search_query': term},
+          )
+          .toString();
+    } else {
+      raw = provider.searchUrl(term, category);
+    }
+    if (raw == null || raw.trim().isEmpty) return const <CinemaWork>[];
+    var uri = Uri.tryParse(raw.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return const <CinemaWork>[];
+    }
+    if (page > 1) {
+      uri = uri.replace(
+        queryParameters: <String, String>{
+          ...uri.queryParameters,
+          'page': page.toString(),
+        },
+      );
+    }
+    try {
+      final response = await fetch(
+        uri,
+        userAgent: _userAgent,
+        referer: _siteUri.toString(),
+      ).timeout(const Duration(seconds: 12));
+      final document = html_parser.parse(response.body);
+      final output = <CinemaWork>[];
+      final seen = <String>{};
+      for (final card in document.querySelectorAll(_profile.cardSelectors)) {
+        final work = _parseCard(card, response.finalUri, category);
+        if (work != null &&
+            _matchesCategory(work, category) &&
+            seen.add(work.url)) {
+          output.add(work);
+        }
+      }
+      return output;
+    } catch (_) {
+      return const <CinemaWork>[];
+    }
+  }
+
+  @override
+  Future<CinemaDetails> details(CinemaWork work) async {
+    if (_restrictedApi) {
+      throw CinemaResolutionException(
+        'لا يمكن لهذا المصدر تحميل التفاصيل بهذه النسخة: ${_profile.limitation}',
+      );
+    }
+    if (_apiV2) return _detailsApiV2(work);
+
+    final pageUri = Uri.tryParse(work.url);
+    if (pageUri == null ||
+        (pageUri.scheme != 'http' && pageUri.scheme != 'https')) {
+      throw const FormatException('رابط صفحة العمل غير صالح.');
+    }
+    final response = await fetch(
+      pageUri,
+      userAgent: _userAgent,
+      referer: _siteUri.toString(),
+    ).timeout(const Duration(seconds: 12));
+    final document = html_parser.parse(response.body);
+    final title =
+        _firstNodeText(document, _profile.titleSelectors) ??
+        _firstNodeText(document, 'h1, [property="og:title"], title') ??
+        work.title;
+    final posterRaw =
+        document
+            .querySelector('meta[property="og:image"]')
+            ?.attributes['content'] ??
+        document
+            .querySelector('meta[name="twitter:image"]')
+            ?.attributes['content'] ??
+        poster(document.body ?? document.documentElement!, response.finalUri);
+    final posterUrl = posterRaw.trim().isEmpty
+        ? work.posterUrl
+        : absolute(posterRaw, response.finalUri).toString();
+    final description =
+        _firstNodeText(document, 'meta[name="description"]') ??
+        _firstNodeText(document, 'meta[property="og:description"]') ??
+        plotFrom(document);
+    final year = yearFrom(document.text) ?? work.year;
+    final genres = document
+        .querySelectorAll(
+          'a[href*="genre"], a[href*="category"], .genre a, .genres a',
+        )
+        .map((element) => element.text.trim())
+        .where((value) => value.isNotEmpty && value.length < 50)
+        .toSet()
+        .toList(growable: false);
+
+    final episodeGroups = <int, List<CinemaEpisode>>{};
+    final seenEpisodes = <String>{};
+    final episodeAnchors = document.querySelectorAll(_profile.episodeSelectors);
+    for (final anchor in episodeAnchors) {
+      final raw = (anchor.attributes['href'] ?? '').trim();
+      if (raw.isEmpty || raw == '#' || raw.startsWith('javascript:')) continue;
+      final episodeUri = absolute(raw, response.finalUri).removeFragment();
+      if ((episodeUri.scheme != 'http' && episodeUri.scheme != 'https') ||
+          episodeUri.host.isEmpty ||
+          episodeUri == response.finalUri ||
+          _looksLikeAsset(episodeUri) ||
+          !seenEpisodes.add(episodeUri.toString()))
+        continue;
+      var episodeTitle = anchor.text.trim();
+      if (episodeTitle.isEmpty)
+        episodeTitle = (anchor.attributes['title'] ?? '').trim();
+      if (episodeTitle.isEmpty)
+        episodeTitle = (anchor.attributes['aria-label'] ?? '').trim();
+      if (episodeTitle.isEmpty || episodeTitle.length > 240) continue;
+      final contextText = '${anchor.parent?.text ?? ''} ${anchor.text}';
+      final seasonMatch = RegExp(
+        r'(?:season|الموسم|موسم)\s*[-#:]?\s*(\d+)',
+        caseSensitive: false,
+      ).firstMatch(contextText);
+      final season = int.tryParse(seasonMatch?.group(1) ?? '') ?? 1;
+      episodeGroups
+          .putIfAbsent(season, () => <CinemaEpisode>[])
+          .add(
+            CinemaEpisode(
+              title: episodeTitle,
+              url: episodeUri.toString(),
+              season: season,
+              number: episodeNumber(episodeTitle),
+              posterUrl: poster(anchor, response.finalUri),
+            ),
+          );
+    }
+
+    // Some sites list seasons as separate pages. Follow only links found in a
+    // season selector, with a strict cap; one inaccessible season is non-fatal.
+    final seasonLinks = <Uri>[];
+    for (final anchor in document.querySelectorAll(_profile.seasonSelectors)) {
+      final raw = (anchor.attributes['href'] ?? '').trim();
+      if (raw.isEmpty || raw == '#') continue;
+      final target = absolute(raw, response.finalUri).removeFragment();
+      if (target.host == response.finalUri.host &&
+          target != response.finalUri &&
+          !_looksLikeAsset(target) &&
+          !seasonLinks.contains(target))
+        seasonLinks.add(target);
+    }
+    for (final seasonUri in seasonLinks.take(8)) {
+      try {
+        final seasonResponse = await fetch(
+          seasonUri,
+          userAgent: _userAgent,
+          referer: response.finalUri.toString(),
+        ).timeout(const Duration(seconds: 8));
+        final seasonDoc = html_parser.parse(seasonResponse.body);
+        final seasonTitle =
+            '${seasonDoc.querySelector('h1, h2')?.text ?? ''} ${seasonUri.path}';
+        final seasonNumber = this.seasonNumber(seasonTitle);
+        final list = episodeGroups.putIfAbsent(
+          seasonNumber,
+          () => <CinemaEpisode>[],
+        );
+        for (final anchor in seasonDoc.querySelectorAll(
+          _profile.episodeSelectors,
+        )) {
+          final raw = (anchor.attributes['href'] ?? '').trim();
+          if (raw.isEmpty || raw == '#') continue;
+          final target = absolute(
+            raw,
+            seasonResponse.finalUri,
+          ).removeFragment();
+          if (_looksLikeAsset(target) || !seenEpisodes.add(target.toString()))
+            continue;
+          var episodeTitle = anchor.text.trim();
+          if (episodeTitle.isEmpty)
+            episodeTitle = anchor.attributes['title'] ?? '';
+          if (episodeTitle.trim().isEmpty) continue;
+          list.add(
+            CinemaEpisode(
+              title: episodeTitle.trim(),
+              url: target.toString(),
+              season: seasonNumber,
+              number: episodeNumber(episodeTitle),
+            ),
+          );
+        }
+      } catch (_) {
+        // Keep episodes from the main page if this season is unavailable.
+      }
+    }
+
+    final seasons = episodeGroups.entries.map((entry) {
+      entry.value.sort(
+        (a, b) => (a.number ?? 99999).compareTo(b.number ?? 99999),
+      );
+      return CinemaSeason(
+        number: entry.key,
+        title: entry.key == 1 ? 'الحلقات' : 'الموسم ${entry.key}',
+        episodes: List<CinemaEpisode>.unmodifiable(entry.value),
+      );
+    }).toList()..sort((a, b) => a.number.compareTo(b.number));
+    final updatedWork = CinemaWork(
+      title: title,
+      url: work.url,
+      category: work.category,
+      providerId: provider.id,
+      posterUrl: posterUrl,
+      year: year,
+      rating: ratingFrom(document.text) ?? work.rating,
+      description: description,
+      genres: genres,
+    );
+    return CinemaDetails(
+      work: updatedWork,
+      title: title,
+      description: description,
+      backgroundUrl: posterUrl,
+      year: year,
+      rating: ratingFrom(document.text) ?? work.rating,
+      genres: genres,
+      seasons: seasons,
+    );
+  }
+
+  String? _firstNodeText(dom.Document document, String selectors) {
+    final node = document.querySelector(selectors);
+    if (node == null) return null;
+    final content = node.attributes['content'];
+    final value = (content ?? node.text).trim();
+    return value.isEmpty ? null : value;
+  }
+
+  bool _looksLikeAsset(Uri uri) {
+    final path = uri.path.toLowerCase();
+    return RegExp(
+      r'\.(?:jpg|jpeg|png|gif|webp|svg|css|js|woff2?|ttf|ico|mp3|zip|rar|pdf)$',
+    ).hasMatch(path);
+  }
+
+  @override
+  Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async {
+    final start = Uri.tryParse(mediaPageUrl.trim());
+    if (start == null ||
+        (start.scheme != 'http' && start.scheme != 'https') ||
+        start.host.isEmpty) {
+      throw const FormatException('رابط صفحة المشاهدة غير صالح.');
+    }
+    if (_restrictedApi) {
+      throw CinemaResolutionException(
+        'لا يتوفر مستخرج بث صالح لهذا المصدر: ${_profile.limitation}',
+      );
+    }
+    if (_apiV2) return _resolveApiV2(start);
+
+    const maxPages = 7;
+    const maxSources = 7;
+    final deadline = DateTime.now().add(const Duration(seconds: 22));
+    final output = <CinemaStreamSource>[];
+    final seen = <String>{};
+    final queued = <String>{};
+    final pending = <({Uri uri, String referer, String label, int depth})>[];
+
+    bool isMediaUri(Uri uri) => RegExp(
+      r'\.(?:m3u8|mpd|mp4|m4v|webm|mov|mkv|ts)(?:$)',
+      caseSensitive: false,
+    ).hasMatch(uri.path);
+    bool isPlayerUri(Uri uri) => RegExp(
+      r'/(?:watch|embed|player|server|download|play|video)(?:/|$)',
+      caseSensitive: false,
+    ).hasMatch(uri.path);
+    bool isIgnoredHost(String host) => const <String>[
+      'facebook.com',
+      'instagram.com',
+      'tiktok.com',
+      'twitter.com',
+      'x.com',
+      'telegram.me',
+      't.me',
+      'pinterest.com',
+      'imdb.com',
+      'themoviedb.org',
+      'wikipedia.org',
+      'google.com',
+      'googleusercontent.com',
+    ].any((domain) => host == domain || host.endsWith('.$domain'));
+
+    void enqueue(Uri uri, String referer, String label, int depth) {
+      if (pending.length >= 14 ||
+          depth > 3 ||
+          uri.host.isEmpty ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          isIgnoredHost(uri.host))
+        return;
+      if (queued.add(uri.toString()) && !seen.contains(uri.toString())) {
+        pending.add((uri: uri, referer: referer, label: label, depth: depth));
+      }
+    }
+
+    Future<void> consider(
+      String raw, {
+      required Uri base,
+      required String referer,
+      required String label,
+      bool explicitMedia = false,
+      bool allowExternalPlayer = false,
+      int depth = 0,
+    }) async {
+      if (output.length >= maxSources || DateTime.now().isAfter(deadline))
+        return;
+      var value = raw
+          .trim()
+          .replaceAll('&amp;', '&')
+          .replaceAll(r'\/', '/')
+          .replaceAll(r'\u0026', '&')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#038;', '&')
+          .replaceAll('\\/', '/');
+      value = value.replaceFirst(RegExp(r'''[)'";,]+$'''), '');
+      if (value.isEmpty ||
+          value == '#' ||
+          value.startsWith('javascript:') ||
+          value.startsWith('blob:'))
+        return;
+      final parsed = Uri.tryParse(value);
+      if (parsed == null) return;
+      final target = (parsed.hasScheme ? parsed : base.resolveUri(parsed))
+          .removeFragment();
+      if (target.host.isEmpty || target == base || isIgnoredHost(target.host))
+        return;
+      final candidateIsMedia = explicitMedia || isMediaUri(target);
+      if (candidateIsMedia) {
+        if (seen.contains(target.toString())) return;
+        final headers = <String, String>{
+          HttpHeaders.userAgentHeader: _userAgent,
+          HttpHeaders.refererHeader: referer,
+          ...cookieHeader(target),
+        };
+        try {
+          await validateMedia(
+            output,
+            seen,
+            target,
+            userAgent: _userAgent,
+            referer: referer,
+            name: label,
+            cookie: headers[HttpHeaders.cookieHeader] ?? '',
+            explicitMedia: true,
+          ).timeout(deadline.difference(DateTime.now()));
+        } on TimeoutException {
+          // Do not block playback forever on a mirror's range probe.
+        } catch (_) {
+          // Continue to other URLs discovered on the same page.
+        }
+        return;
+      }
+      if (depth < 3 && (allowExternalPlayer || isPlayerUri(target))) {
+        enqueue(target, referer, label, depth + 1);
+      }
+    }
+
+    if (isMediaUri(start)) {
+      await validateMedia(
+        output,
+        seen,
+        start,
+        userAgent: _userAgent,
+        referer: _siteUri.toString(),
+        name: provider.name,
+        cookie: cookieHeader(start)[HttpHeaders.cookieHeader] ?? '',
+        explicitMedia: true,
+      );
+      if (output.isNotEmpty) return output;
+    }
+
+    enqueue(start, _siteUri.toString(), provider.name, 0);
+    var pageCount = 0;
+    while (pending.isNotEmpty &&
+        pageCount < maxPages &&
+        output.length < maxSources &&
+        DateTime.now().isBefore(deadline)) {
+      final item = pending.removeAt(0);
+      if (!seen.add('page:${item.uri}')) continue;
+      pageCount++;
+      CinemaHttpResponse response;
+      try {
+        response = await fetch(
+          item.uri,
+          userAgent: _userAgent,
+          referer: item.referer,
+        ).timeout(const Duration(seconds: 9));
+      } catch (_) {
+        // One failed iframe is normal; carry on with other mirrors.
+        continue;
+      }
+      final document = html_parser.parse(response.body);
+      final currentUri = response.finalUri;
+      final currentCookies =
+          cookieHeader(currentUri)[HttpHeaders.cookieHeader] ?? '';
+
+      for (final element in document.querySelectorAll(
+        'video[src], source[src], video[data-src], source[data-src], video[data-url], source[data-url], video[data-hls], source[data-hls], source[data-file], video[data-file]',
+      )) {
+        final raw =
+            element.attributes['src'] ??
+            element.attributes['data-src'] ??
+            element.attributes['data-url'] ??
+            element.attributes['data-hls'] ??
+            element.attributes['data-file'] ??
+            '';
+        final quality =
+            element.attributes['label'] ?? element.attributes['size'] ?? '';
+        await consider(
+          raw,
+          base: currentUri,
+          referer: currentUri.toString(),
+          label: '${item.label}${quality.isEmpty ? '' : ' · $quality'}',
+          explicitMedia: true,
+          depth: item.depth,
+        );
+      }
+      for (final element in document.querySelectorAll(
+        'iframe[src], iframe[data-src], iframe[data-lazy-src], [data-embed], [data-player], [data-server], [data-hls], [data-file], [data-video], [data-url]',
+      )) {
+        final tag = (element.localName ?? '').toLowerCase();
+        final identity = '${element.id} ${element.className}'.toLowerCase();
+        final playerContext =
+            tag == 'iframe' ||
+            RegExp(r'player|server|embed|watch|stream|video')
+                .hasMatch(identity) ||
+            <String>[
+              'data-embed',
+              'data-player',
+              'data-server',
+              'data-hls',
+              'data-file',
+              'data-video',
+            ].any(element.attributes.containsKey);
+        if (!playerContext) continue;
+        for (final key in const <String>[
+          'src',
+          'data-src',
+          'data-lazy-src',
+          'data-embed',
+          'data-player',
+          'data-server',
+          'data-hls',
+          'data-file',
+          'data-video',
+          'data-url',
+        ]) {
+          final raw = element.attributes[key];
+          if (raw != null && raw.trim().isNotEmpty) {
+            await consider(
+              raw,
+              base: currentUri,
+              referer: currentUri.toString(),
+              label: '${item.label} · مشغل',
+              allowExternalPlayer: true,
+              depth: item.depth,
+            );
+          }
+        }
+      }
+      for (final anchor in document.querySelectorAll(
+        'a[href], button[onclick], [role="button"][onclick]',
+      )) {
+        final rawHref = (anchor.attributes['href'] ?? '').trim();
+        final identity = '${anchor.className} ${anchor.id} ${anchor.text}'
+            .toLowerCase();
+        final likelyServer = RegExp(
+          r'player|server|watch|embed|stream|مشاهدة|سيرفر|مشغل',
+        ).hasMatch(identity);
+        if (rawHref.isNotEmpty &&
+            (likelyServer || isMediaUri(absolute(rawHref, currentUri)))) {
+          await consider(
+            rawHref,
+            base: currentUri,
+            referer: currentUri.toString(),
+            label:
+                '${item.label} · ${anchor.text.trim().isEmpty ? 'سيرفر' : anchor.text.trim()}',
+            allowExternalPlayer: likelyServer,
+            depth: item.depth,
+          );
+        }
+        final onclick = anchor.attributes['onclick'] ?? '';
+        if (likelyServer && onclick.isNotEmpty) {
+          final urlPattern = RegExp(
+            r'''(?:https?:\/\/|\/)[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+''',
+          );
+          for (final match in urlPattern.allMatches(onclick)) {
+            await consider(
+              match.group(0) ?? '',
+              base: currentUri,
+              referer: currentUri.toString(),
+              label: '${item.label} · server action',
+              allowExternalPlayer: true,
+              depth: item.depth,
+            );
+          }
+        }
+      }
+      for (final script in document.querySelectorAll('script')) {
+        final sourceText = script.text
+            .replaceAll(r'\/', '/')
+            .replaceAll(r'\u0026', '&')
+            .replaceAll('&amp;', '&');
+        final assignments = RegExp(
+          r'''(?:file|src|source|hls|mp4|m3u8|dash|embed|player|url)\s*[:=]\s*["']([^"']{4,})["']''',
+          caseSensitive: false,
+        );
+        for (final match in assignments.allMatches(sourceText)) {
+          final raw = match.group(1) ?? '';
+          final target = absolute(raw, currentUri);
+          if (isMediaUri(target) || isPlayerUri(target)) {
+            await consider(
+              raw,
+              base: currentUri,
+              referer: currentUri.toString(),
+              label: '${item.label} · script',
+              allowExternalPlayer: isPlayerUri(target),
+              depth: item.depth,
+            );
+          }
+        }
+        final urls = RegExp(r'''https?://[^"'<>\s\\]+''');
+        for (final match in urls.allMatches(sourceText)) {
+          final raw = match.group(0) ?? '';
+          final target = Uri.tryParse(raw);
+          if (target != null && (isMediaUri(target) || isPlayerUri(target))) {
+            await consider(
+              raw,
+              base: currentUri,
+              referer: currentUri.toString(),
+              label: '${item.label} · embedded url',
+              allowExternalPlayer: isPlayerUri(target),
+              depth: item.depth,
+            );
+          }
+        }
+      }
+      // `currentCookies` is intentionally captured before following the next
+      // page; fetch() keeps the per-host cookies in the connector base.
+      if (currentCookies.isNotEmpty) {
+        // Cookie state is already stored by _CinemaConnectorBase.captureCookies.
+      }
+    }
+    if (output.isEmpty) {
+      throw CinemaResolutionException(
+        'لم يتم العثور على مصدر فيديو مباشر في صفحات المصدر المتاحة.',
+        <String>[
+          'المصدر: ${provider.name}.',
+          if (_profile.limitation.isNotEmpty) _profile.limitation,
+          'قد يحتاج الموقع إلى JavaScript أو تسجيل/مصادقة أو مستخرج لا يمكن استنتاجه من HTML وحده.',
+        ],
+      );
+    }
+    return output;
+  }
+
+  Future<List<CinemaWork>> _browseApiV2(
+    CinemaCategory category, {
+    required int page,
+  }) async {
+    if (category != CinemaCategory.movie && category != CinemaCategory.series)
+      return const <CinemaWork>[];
+    final kind = category == CinemaCategory.movie ? '1' : '2';
+    final response = await _apiGet('video/V/2', <String, String>{
+      'videoKind': kind,
+      'langNb': '',
+      'itemsPerPage': '30',
+      'pageNumber': (page - 1).toString(),
+      'level': '0',
+      'sortParam': 'desc',
+    });
+    final raw = _decodeJson(response.body);
+    final output = <CinemaWork>[];
+    final seen = <String>{};
+    for (final row in _jsonRows(raw)) {
+      final work = _apiWorkFromMap(row, category);
+      if (work != null && seen.add(work.url)) output.add(work);
+    }
+    return output;
+  }
+
+  Future<List<CinemaWork>> _searchApiV2(
+    String query,
+    CinemaCategory category, {
+    required int page,
+  }) async {
+    if (category != CinemaCategory.movie && category != CinemaCategory.series)
+      return const <CinemaWork>[];
+    final year = DateTime.now().year;
+    final params = <String, String>{
+      'level': '0',
+      'videoTitle': query,
+      'staffTitle': query,
+      'year': '1900,$year',
+      'page': (page - 1).toString(),
+      'type': category == CinemaCategory.movie ? 'movies' : 'series',
+      'itemsPerPage': '30',
+    };
+    final response = await _apiGet('AdvancedSearch', params);
+    final output = <CinemaWork>[];
+    final seen = <String>{};
+    for (final row in _jsonRows(_decodeJson(response.body))) {
+      final work = _apiWorkFromMap(row, category);
+      if (work != null && seen.add(work.url)) output.add(work);
+    }
+    return output;
+  }
+
+  Future<CinemaDetails> _detailsApiV2(CinemaWork work) async {
+    final itemId = _apiIdFromUrl(work.url);
+    if (itemId.isEmpty) throw const FormatException('معرّف العمل غير صالح.');
+    final response = await _apiGet(
+      'allVideoInfo/id/${Uri.encodeComponent(itemId)}',
+    );
+    final root = _stringMap(_decodeJson(response.body));
+    final nested = root['data'] is Map
+        ? _stringMap(root['data'])
+        : root['item'] is Map
+        ? _stringMap(root['item'])
+        : root;
+    final title =
+        _firstText(nested, <String>[
+          'ar_title',
+          'en_title',
+          'title',
+          'name',
+        ]).isEmpty
+        ? work.title
+        : _firstText(nested, <String>['ar_title', 'en_title', 'title', 'name']);
+    final posterRaw = _firstText(nested, <String>[
+      'imgObjUrl',
+      'poster_path',
+      'poster',
+      'image',
+    ]);
+    final posterUrl = posterRaw.isEmpty
+        ? work.posterUrl
+        : absolute(posterRaw, _siteUri).toString();
+    final description = _firstText(nested, <String>[
+      'ar_content',
+      'en_content',
+      'description',
+      'plot',
+    ]);
+    final kind = _firstText(nested, <String>['kind', 'videoKind', 'type']);
+    final isSeries =
+        work.category == CinemaCategory.series ||
+        kind == '2' ||
+        kind.toLowerCase() == 'series';
+    final episodes = <CinemaEpisode>[];
+    final seasonGroups = <int, List<CinemaEpisode>>{};
+    if (isSeries) {
+      try {
+        final seasonResponse = await _apiGet(
+          'videoSeason/id/${Uri.encodeComponent(itemId)}',
+        );
+        final rows = _jsonRows(_decodeJson(seasonResponse.body));
+        for (final row in rows) {
+          final nestedEpisodes =
+              row['episodes'] ?? row['items'] ?? row['videos'];
+          final seasonNumber =
+              int.tryParse(
+                _firstText(row, <String>[
+                  'season',
+                  'seasonNumber',
+                  'season_number',
+                  'number',
+                ]),
+              ) ??
+              1;
+          if (nestedEpisodes is List) {
+            for (final rawEpisode in nestedEpisodes) {
+              final epMap = _stringMap(rawEpisode);
+              final episodeId = _firstText(epMap, <String>[
+                'nb',
+                'id',
+                'videoId',
+                'video_id',
+                'episode_id',
+              ]);
+              final epTitle = _firstText(epMap, <String>[
+                'episodeTitle',
+                'episode_title',
+                'ar_title',
+                'title',
+                'name',
+                'episodeNummer',
+              ]);
+              if (episodeId.isEmpty || epTitle.isEmpty) continue;
+              seasonGroups
+                  .putIfAbsent(seasonNumber, () => <CinemaEpisode>[])
+                  .add(
+                    CinemaEpisode(
+                      title: epTitle,
+                      url: _apiItemUrl(episodeId, episode: true),
+                      season: seasonNumber,
+                      number:
+                          int.tryParse(
+                            _firstText(epMap, <String>[
+                              'episodeNummer',
+                              'episode_number',
+                              'episodeNumber',
+                              'number',
+                            ]),
+                          ) ??
+                          episodeNumber(epTitle),
+                    ),
+                  );
+            }
+          } else {
+            final episodeId = _firstText(row, <String>[
+              'episode_id',
+              'episodeId',
+              'videoId',
+              'video_id',
+              'nb',
+              'id',
+            ]);
+            final epTitle = _firstText(row, <String>[
+              'episodeTitle',
+              'episode_title',
+              'ar_title',
+              'title',
+              'name',
+              'episodeNummer',
+            ]);
+            if (episodeId.isNotEmpty &&
+                epTitle.isNotEmpty &&
+                (row.containsKey('episodeNummer') ||
+                    row.containsKey('episode_number') ||
+                    row.containsKey('episodeId'))) {
+              seasonGroups
+                  .putIfAbsent(seasonNumber, () => <CinemaEpisode>[])
+                  .add(
+                    CinemaEpisode(
+                      title: epTitle,
+                      url: _apiItemUrl(episodeId, episode: true),
+                      season: seasonNumber,
+                      number:
+                          int.tryParse(
+                            _firstText(row, <String>[
+                              'episodeNummer',
+                              'episode_number',
+                              'episodeNumber',
+                              'number',
+                            ]),
+                          ) ??
+                          episodeNumber(epTitle),
+                    ),
+                  );
+            }
+          }
+        }
+      } catch (_) {
+        // Keep the series detail usable even if the provider's episode endpoint is unavailable.
+      }
+    }
+    for (final entry in seasonGroups.entries) {
+      entry.value.sort(
+        (a, b) => (a.number ?? 99999).compareTo(b.number ?? 99999),
+      );
+      episodes.addAll(entry.value);
+    }
+    final seasons =
+        seasonGroups.entries
+            .map(
+              (entry) => CinemaSeason(
+                number: entry.key,
+                title: entry.key == 1 ? 'الحلقات' : 'الموسم ${entry.key}',
+                episodes: List<CinemaEpisode>.unmodifiable(entry.value),
+              ),
+            )
+            .toList()
+          ..sort((a, b) => a.number.compareTo(b.number));
+    final updated = CinemaWork(
+      title: title,
+      url: work.url,
+      category: work.category,
+      providerId: id,
+      posterUrl: posterUrl,
+      year:
+          int.tryParse(_firstText(nested, <String>['year', 'release_year'])) ??
+          work.year,
+      rating:
+          double.tryParse(
+            _firstText(nested, <String>['stars', 'rating', 'rate']),
+          ) ??
+          work.rating,
+      description: description,
+    );
+    return CinemaDetails(
+      work: updated,
+      title: title,
+      description: description,
+      backgroundUrl: posterUrl,
+      year: updated.year,
+      rating: updated.rating,
+      seasons: seasons,
+    );
+  }
+
+  Future<List<CinemaStreamSource>> _resolveApiV2(Uri page) async {
+    final isEpisode =
+        page.pathSegments.length >= 2 &&
+        page.pathSegments[page.pathSegments.length - 2] ==
+            '__aram_api_episode__';
+    final itemId = _apiIdFromUrl(page.toString());
+    if (itemId.isEmpty) throw const FormatException('معرّف البث غير صالح.');
+    final response = await _apiGet(
+      'transcoddedFiles/id/${Uri.encodeComponent(itemId)}',
+    );
+    final output = <CinemaStreamSource>[];
+    final seen = <String>{};
+    for (final row in _jsonRows(_decodeJson(response.body))) {
+      final raw = _firstText(row, <String>[
+        'videoUrl',
+        'url',
+        'file',
+        'video_url',
+        'streamUrl',
+        'src',
+      ]);
+      if (raw.isEmpty) continue;
+      final target = absolute(raw, _siteUri);
+      if ((target.scheme != 'http' && target.scheme != 'https') ||
+          !seen.add(target.toString()))
+        continue;
+      final quality = _firstText(row, <String>[
+        'resolution',
+        'quality',
+        'label',
+      ]);
+      output.add(
+        CinemaStreamSource(
+          name: '${provider.name}${quality.isEmpty ? '' : ' · $quality'}',
+          url: target.toString(),
+          format: formatFor(
+            target,
+            _firstText(row, <String>['mime', 'contentType', 'type']),
+          ),
+          headers: <String, String>{
+            HttpHeaders.userAgentHeader: _userAgent,
+            HttpHeaders.refererHeader: page.toString(),
+          },
+          quality: int.tryParse(
+            RegExp(r'\d{3,4}').firstMatch(quality)?.group(0) ?? '',
+          ),
+          verified: false,
+          verificationNote:
+              'رابط مباشر من API؛ سيحسم المشغّل نجاح الاستجابة الفعلية.',
+        ),
+      );
+      if (output.length >= 8) break;
+    }
+    if (output.isEmpty) {
+      throw CinemaResolutionException(
+        'لم تُرجع واجهة المصدر ملفات تشغيل لهذا المعرّف.',
+        <String>[
+          'API: /transcoddedFiles/id/$itemId',
+          if (provider.id == 'cinemana')
+            'قد يقيّد المصدر الطلب حسب الشبكة/المنطقة.',
+          if (isEpisode) 'تم التعامل مع الحلقة كمعرّف مستقل.',
+        ],
+      );
+    }
+    return output;
+  }
+}
+
 class CinemaCatalogConnectors {
-  static final List<CinemaCatalogConnector> all = <CinemaCatalogConnector>[
-    CinemaAkwamConnector.instance,
-    CinemaDimaToonConnector.instance,
-  ];
+  static final List<CinemaCatalogConnector> all =
+      List<CinemaCatalogConnector>.unmodifiable(<CinemaCatalogConnector>[
+        CinemaAkwamConnector.instance,
+        CinemaDimaToonConnector.instance,
+        ...cinemaProviders
+            .where(
+              (provider) =>
+                  provider.id != 'akwam' && provider.id != 'dima-toon',
+            )
+            .map((provider) => CinemaConfiguredProviderConnector(provider)),
+      ]);
 
   static CinemaCatalogConnector? forWork(CinemaWork work) {
     for (final connector in all) {

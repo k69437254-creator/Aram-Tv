@@ -1,5 +1,6 @@
 import 'cinema_catalog_connectors.dart';
 import 'cinema_models.dart';
+import 'cinema_provider_profiles.dart';
 
 /// Runtime capability, not merely a provider URL. A source is supported only
 /// when a real Dart connector is present in CinemaCatalogConnectors.
@@ -45,63 +46,90 @@ class CinemaSourceRegistry {
   static const Map<String, String> _technicalNotes = <String, String>{
     'akwam': 'موصل Dart فعلي للبحث والقوائم والتفاصيل والمواسم والحلقات وصفحات المشاهدة؛ قد يمرر رابط البث كمرشح غير مؤكد عندما يمنع الخادم فحص Range.',
     'dima-toon': 'موصل Dart فعلي لقوائم الكرتون والبحث والتفاصيل والحلقات وقراءة video/source.',
-    'animerift': 'الإضافة الأصلية تعتمد API خاصًا؛ يلزم توثيق الوصول والمصادقة قبل كتابة موصل أصلي.',
-    'egywatch': 'الإضافة الأصلية تعتمد API وفيها مفاتيح نائبة؛ لا يمكن إعلان دعمها من دون اتصال API صالح ومصرح به.',
-    'cee': 'التنفيذ الأصلي يستخدم واجهات JSON تحت /api/android؛ يحتاج موصل API مستقلًا مع اختبار قيد الشبكة.',
-    'cinemana': 'التنفيذ الأصلي يستخدم API خاصًا بالتطبيق ويذكر قيد الشبكة؛ لا يوجد موصل Dart حاليًا.',
-    'viu': 'الإضافة الأصلية تستخدم بوابة API ورمز مصادقة وواجهة playback؛ يلزم تنفيذ مستقل متوافق مع شروط الخدمة.',
-    'youtube': 'مصدر فيديو عام وليس كتالوجًا سينمائيًا أصليًا؛ لا يوجد موصل Dart متكامل هنا.',
-    '5tv': 'الإضافة الأصلية تستخدم User-Agent وReferer وCookies وحل تحدٍّ عبر WebView؛ دعم Dart غير مكتمل.',
-    'anime3rb': 'الإضافة الأصلية تحتاج CSRF وLivewire POST مع Cookies؛ محلل HTML عام لا يكفي.',
-    'anime-phoenix': 'الإضافة الأصلية تستخدم Cookies وReferer وعمليات GET/POST وحل تحدي حماية.',
-    'anime4up': 'الإضافة الأصلية تستخدم Cookies وحل تحدي ومستخرجات خارجية.',
-    'cimalight': 'الإضافة الأصلية تستخدم Cookies وReferer وحل تحدي حماية.',
-    'egydead': 'الإضافة الأصلية تستخدم Cookies وUser-Agent وحل تحدٍ ومستخرجًا خارجيًا.',
-    'elif': 'الإضافة الأصلية تحتوي مسارًا خاصًا لتحديات الحماية وتطبيق Cookies.',
-    'faselhd': 'الإضافة الأصلية تستخدم CookieJar وUser-Agent متغيرًا وإعادة محاولة للحماية.',
-    'wecima': 'الإضافة الأصلية تستخدم CloudflareKiller وCookie cf_clearance.',
-    'witanime': 'الإضافة الأصلية تستخدم CookieJar ومحللات Videa/Mega وحل تحدٍ.',
-    'krmzy': 'الإضافة الأصلية تستخدم CloudflareKiller؛ لم ينقل تنفيذ البحث والتفاصيل والمشغلات إلى Dart.',
-    'topcinema': 'الإضافة الأصلية تعتمد CloudflareKiller وطلبات GET/POST مخصصة.',
-    'vodu': 'ملاحظة المشروع الأصلية تشير إلى قيد شبكة/منطقة؛ لا يوجد موصل Dart.',
+    'animerift': 'تم تسجيل موصل منفصل؛ API الأصلي يتطلب تسجيل جهاز ورموز جلسة وترويسات خاصة لم يتم اصطناعها أو تجاوزها.',
+    'egywatch': 'تم تسجيل الموصل، لكن نسخة الإضافة المتاحة تحتوي مفاتيح API نائبة؛ يلزم مفتاح صالح من مزود الخدمة.',
+    'cee': 'تم ربط واجهة API V2 للقوائم والبحث والتفاصيل والحلقات وروابط الفيديو؛ قد يقيّد المصدر الطلبات بحسب المنطقة أو الشبكة.',
+    'cinemana': 'تم ربط واجهة API V2 للقوائم والبحث والتفاصيل وروابط الفيديو؛ المصدر يذكر قيد شبكة داخل العراق.',
+    'viu': 'استخراج بث VIU يعتمد بوابة API ومصادقة وتوفرًا حسب المنطقة؛ موصل HTML لا يضمن روابط تشغيل.',
+    'youtube': 'يمكن محاولة قراءة نتائج البحث العامة، لكن تشغيل الفيديو قد يحتاج توقيع player/cipher لا يعالجه المحلل العام بالكامل.',
+    '5tv': 'موصل HTML مضاف؛ بعض صفحات المصدر تتطلب Cookies أو تحدي حماية في WebView الأصلي.',
+    'anime3rb': 'موصل profile مضاف؛ البحث/المحتوى الذي يتطلب CSRF وLivewire POST قد لا يظهر بالمحلل العام.',
+    'anime-phoenix': 'موصل profile مضاف؛ Cookies وطلبات POST وتحديات الحماية ما زالت تعتمد على استجابة الموقع.',
+    'anime4up': 'موصل profile مضاف؛ بعض روابط الفيديو تتطلب Cookies أو مستخرجًا خاصًا بالخادم.',
+    'cimalight':
+        'موصل profile مضاف؛ الوصول يعتمد على Cookies وReferer وتحديات الحماية.',
+    'egydead': 'موصل profile مضاف؛ قد تتوقف الصفحات عند تحدي حماية أو روابط مستخرجات خاصة.',
+    'elif': 'موصل profile مضاف؛ نجاح القائمة والتشغيل يتوقف على قبول Cookies وعدم إظهار صفحة حماية.',
+    'faselhd': 'موصل profile مضاف؛ بعض نسخ الموقع تحتاج CookieJar وتغييرات User-Agent لتجاوز الصفحة العامة فقط.',
+    'wecima':
+        'موصل profile مضاف؛ لا يجتاز تحدي Cloudflare أو ينشئ cf_clearance.',
+    'witanime': 'موصل profile مضاف؛ بعض السيرفرات تستخدم مستخرجات Videa/Mega أو Cookies وتحديات حماية.',
+    'krmzy': 'موصل profile مضاف؛ قد يكون البحث غير متاح من جهة المصدر، ولا يجتاز الموصل تحدي Cloudflare.',
+    'topcinema': 'موصل profile مضاف؛ صفحات GET/POST المخصصة وتحدي Cloudflare قد تمنع بعض النتائج.',
+    'vodu':
+        'موصل profile مضاف؛ يظل تقييد الشبكة/المنطقة المحتمل خاضعًا للموقع.',
   };
 
+  // These connectors are registered and attempted, but their upstream source
+  // has a known API/authentication/anti-bot/region limitation that requires
+  // real-device or provider-side verification before claiming reliability.
   static const Set<String> _incompleteIds = <String>{
-    'animerift', 'egywatch', 'cee', 'cinemana', 'viu', 'youtube',
-    '5tv', 'anime3rb', 'anime-phoenix', 'anime4up', 'cimalight',
-    'egydead', 'elif', 'faselhd', 'wecima', 'witanime', 'krmzy',
-    'topcinema', 'vodu',
+    'animerift',
+    'egywatch',
+    'viu',
+    'youtube',
+    'anime3rb',
+    'anime-phoenix',
+    'anime4up',
+    'animerco',
+    'animewitcher',
+    '5tv',
+    'carateen',
+    'cimalight',
+    'egydead',
+    'elif',
+    'faselhd',
+    'wecima',
+    'witanime',
+    'krmzy',
+    'topcinema',
+    'vodu',
+    'shahid4u',
   };
 
-  static final List<CinemaSourceRegistration> all =
-      List<CinemaSourceRegistration>.unmodifiable(
-        cinemaProviders.map((provider) {
-          CinemaCatalogConnector? connector;
-          for (final candidate in CinemaCatalogConnectors.all) {
-            if (candidate.id == provider.id) {
-              connector = candidate;
-              break;
-            }
-          }
-          final status = connector != null
-              ? CinemaSourceStatus.supported
-              : _incompleteIds.contains(provider.id)
-                  ? CinemaSourceStatus.incomplete
-                  : CinemaSourceStatus.unsupported;
-          final note = _technicalNotes[provider.id] ??
-              (connector != null
-                  ? 'تم ربط المصدر بموصل Dart مسجل.'
-                  : provider.apiOnly
-                      ? 'يعتمد على API خاص ولا يوجد موصل Dart حاليًا.'
-                      : 'لم يُنقل تنفيذ الإضافة الأصلية إلى موصل Dart؛ لا يُعرض كمصدر مدعوم.');
-          return CinemaSourceRegistration(
-            provider: provider,
-            connector: connector,
-            status: status,
-            technicalNote: note,
-          );
-        }).toList(),
+  static final List<CinemaSourceRegistration>
+  all = List<CinemaSourceRegistration>.unmodifiable(
+    cinemaProviders.map((provider) {
+      CinemaCatalogConnector? connector;
+      for (final candidate in CinemaCatalogConnectors.all) {
+        if (candidate.id == provider.id) {
+          connector = candidate;
+          break;
+        }
+      }
+      final status = _incompleteIds.contains(provider.id)
+          ? CinemaSourceStatus.incomplete
+          : connector != null
+          ? CinemaSourceStatus.supported
+          : CinemaSourceStatus.unsupported;
+      final profileNote = cinemaProviderProfiles[provider.id]?.limitation ?? '';
+      final note =
+          _technicalNotes[provider.id] ??
+          (profileNote.isNotEmpty
+              ? profileNote
+              : connector != null
+              ? 'تم ربط المصدر بموصل Dart مسجل.'
+              : provider.apiOnly
+              ? 'يعتمد على API خاص ولا يوجد موصل Dart حاليًا.'
+              : 'لم يُنقل تنفيذ الإضافة الأصلية إلى موصل Dart؛ لا يُعرض كمصدر مدعوم.');
+      return CinemaSourceRegistration(
+        provider: provider,
+        connector: connector,
+        status: status,
+        technicalNote: note,
       );
+    }).toList(),
+  );
 
   static CinemaSourceRegistration? byId(String? id) {
     if (id == null) return null;
