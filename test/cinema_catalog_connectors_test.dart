@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aram_tv/services/cinema/cinema_catalog_connectors.dart';
 import 'package:aram_tv/services/cinema/cinema_models.dart';
