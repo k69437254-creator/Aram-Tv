@@ -64,7 +64,7 @@ void main() {
     expect(shell, contains('const LiveBroadcastScreen(isTv: false)'));
     expect(
       shell.indexOf('const LiveBroadcastScreen(isTv: false)'),
-      lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 1)')),
+      lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 2)')),
     );
 
     final strings = _read('lib/core/utils/constants.dart');
@@ -88,7 +88,7 @@ void main() {
     expect(
       shell.indexOf('const LiveBroadcastScreen(isTv: true)'),
       lessThan(
-        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 1)'),
+        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 2)'),
       ),
     );
   });
