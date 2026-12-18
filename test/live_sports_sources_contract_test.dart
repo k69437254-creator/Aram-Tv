@@ -13,7 +13,7 @@ void main() {
       expect(hub, contains("import 'arabic_sports_channels_screen.dart';"));
       expect(hub, contains('_BroadcastDestination.syriaLive'));
       expect(hub, contains('_BroadcastDestination.arabSports'));
-      expect(hub, contains('_BroadcastDestination.worldSports'));
+      expect(hub, isNot(contains('_BroadcastDestination.worldSports')));
       expect(hub, contains("title: 'Flash'"));
       expect(hub, contains("title: 'قنوات رياضية عربية'"));
       expect(hub, isNot(contains("title: 'قنوات رياضية عالمية'")));

@@ -40,7 +40,7 @@ void main() {
     final aramIndex = hub.indexOf("title: 'قنوات آرام'");
     final openIndex = hub.indexOf("title: 'القنوات المفتوحة'");
     final beinIndex = hub.indexOf("title: 'beIN SPORTS'");
-    final vipIndex = hub.indexOf("title: 'VIP'");
+    final vipIndex = hub.indexOf("title: 'VIP2'");
     expect(aramIndex, greaterThanOrEqualTo(0));
     expect(openIndex, greaterThan(aramIndex));
     expect(beinIndex, greaterThan(openIndex));
