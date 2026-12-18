@@ -2186,11 +2186,15 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     if (uri.scheme != 'http' && uri.scheme != 'https') {
       throw const FormatException('عنوان المصدر غير صالح.');
     }
-    // Preserve path-based home pages such as /alooytv when resolving relatives.
-    if (uri.path.isNotEmpty &&
-        !uri.path.endsWith('/') &&
-        _profile.apiKind != 'restricted') {
-      uri = uri.replace(path: '${uri.path}/');
+    // Normalize root URLs as well as path-based home pages. A URL such as
+    // https://anime3rb.com has an empty URI path until normalized, while HTTP
+    // requests and the test transport use '/'. Keep both representations aligned.
+    if (_profile.apiKind != 'restricted') {
+      if (uri.path.isEmpty) {
+        uri = uri.replace(path: '/');
+      } else if (!uri.path.endsWith('/')) {
+        uri = uri.replace(path: '${uri.path}/');
+      }
     }
     return uri;
   }
