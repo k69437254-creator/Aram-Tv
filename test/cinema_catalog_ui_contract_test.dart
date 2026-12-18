@@ -7,11 +7,12 @@ void main() {
     final screen = File('lib/presentation/cinema/cinema_screen.dart').readAsStringSync();
     final search = File('lib/presentation/cinema/cinema_search_screen.dart').readAsStringSync();
     final details = File('lib/presentation/cinema/cinema_details_screen.dart').readAsStringSync();
+    final compactDetails = details.replaceAll(RegExp(r'\s+'), '');
 
     expect(screen, contains('CinemaCatalogConnectors.forCategory'));
     expect(screen, contains('CinemaDetailsScreen'));
     expect(search, contains('connector.search'));
-    expect(details, contains('connector.details'));
+    expect(compactDetails, contains('connector.details'));
     expect(details, contains('connector.resolve'));
     expect(screen, isNot(contains('CinemaSourceBrowserScreen')));
     expect(search, isNot(contains('CinemaSourceBrowserScreen')));

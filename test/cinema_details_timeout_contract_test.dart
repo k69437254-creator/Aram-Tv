@@ -8,8 +8,9 @@ void main() {
     () {
       final screen = File('lib/presentation/cinema/cinema_details_screen.dart')
           .readAsStringSync();
-      expect(screen, contains('CinemaLibraryService.initialize().timeout('));
-      expect(screen, contains('connector.details(widget.work).timeout('));
+      final compactScreen = screen.replaceAll(RegExp(r'\s+'), '');
+      expect(compactScreen, contains('CinemaLibraryService.initialize().timeout('));
+      expect(compactScreen, contains('connector.details(widget.work).timeout('));
       expect(screen, contains('TimeoutException('));
       expect(screen, contains('_loading = false;'));
       expect(screen, contains('_error = error;'));
