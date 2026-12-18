@@ -17,6 +17,7 @@ import '../../../services/commentary/anis_fm_service.dart';
 import '../../../services/commentary/fox_fm_service.dart';
 import '../../../services/commentary/external_commentary_playback_options.dart';
 import '../../../services/iptv/aram_hls_endpoint.dart';
+import '../../../services/vip/vip_stream_headers.dart';
 
 class TvPlayerScreen extends ConsumerStatefulWidget {
   const TvPlayerScreen({super.key, required this.initialChannelId});
@@ -118,10 +119,10 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
         formatHint: isAramHlsServerUrl(channel.streamUrl)
             ? VideoFormat.hls
             : null,
-        httpHeaders:
-            channel.userAgent != null && channel.userAgent!.trim().isNotEmpty
-            ? {'User-Agent': channel.userAgent!}
-            : const <String, String>{},
+        httpHeaders: VipStreamHeaders.forChannel(
+          channel.id,
+          fallbackUserAgent: channel.userAgent,
+        ),
         videoPlayerOptions: externalCommentaryVideoPlayerOptions,
       );
       _controller = controller;
