@@ -1422,7 +1422,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
       )) {
         final identity = '${element.id} ${element.className}'.toLowerCase();
         final playerContext =
-            element.localName.toLowerCase() == 'iframe' ||
+            (element.localName ?? '').toLowerCase() == 'iframe' ||
             RegExp(
               r'(player|server|watch|embed|video|stream)',
               caseSensitive: false,
