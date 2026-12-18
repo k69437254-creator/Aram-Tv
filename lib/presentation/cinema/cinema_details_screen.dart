@@ -103,6 +103,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           title: title,
           streamUrl: selected.url,
           headers: selected.headers,
+          fallbackUrls: selected.fallbackUrls,
+          fallbackSources: sources
+              .where((source) => !identical(source, selected))
+              .toList(growable: false),
           resumeKey: pageUrl,
         ),
       ));

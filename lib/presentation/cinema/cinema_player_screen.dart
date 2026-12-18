@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/cinema/cinema_library_service.dart';
+import '../../services/cinema/cinema_catalog_connectors.dart';
 
 class CinemaPlayerScreen extends StatefulWidget {
   const CinemaPlayerScreen({
@@ -14,6 +15,8 @@ class CinemaPlayerScreen extends StatefulWidget {
     required this.title,
     this.streamUrl,
     this.headers = const <String, String>{},
+    this.fallbackUrls = const <String>[],
+    this.fallbackSources = const <CinemaStreamSource>[],
     this.file,
     this.resumeKey,
   }) : assert(streamUrl != null || file != null);
@@ -21,6 +24,8 @@ class CinemaPlayerScreen extends StatefulWidget {
   final String title;
   final String? streamUrl;
   final Map<String, String> headers;
+  final List<String> fallbackUrls;
+  final List<CinemaStreamSource> fallbackSources;
   final File? file;
   final String? resumeKey;
 
@@ -50,46 +55,125 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
-  Future<void> _initializePlayer() async {
-    try {
-      final file = widget.file;
-      final url = widget.streamUrl;
-      final controller = file != null
-          ? VideoPlayerController.file(file)
-          : VideoPlayerController.networkUrl(
-              Uri.parse(url!),
-              httpHeaders: widget.headers,
-            );
-      _controller = controller;
-      await controller.initialize().timeout(
-        const Duration(seconds: 30),
-        onTimeout: () => throw TimeoutException(
-          'لم يستجب مشغل الفيديو خلال 30 ثانية. قد يتطلب الرابط جلسة أو ترويسات إضافية أو قد انتهت صلاحيته.',
-        ),
-      );
-      await controller.setLooping(false);
-      final resumeKey = widget.resumeKey;
-      if (resumeKey != null && resumeKey.isNotEmpty) {
-        final milliseconds = CinemaLibraryService.watchPositionMilliseconds(
-          resumeKey,
-        );
-        final duration = controller.value.duration.inMilliseconds;
-        if (milliseconds > 1500 &&
-            (duration <= 0 || milliseconds < duration - 12000)) {
-          await controller.seekTo(Duration(milliseconds: milliseconds));
+  List<_CinemaPlaybackCandidate> _playbackCandidates() {
+    final result = <_CinemaPlaybackCandidate>[];
+    final seen = <String>{};
+
+    void add(String rawUrl, Map<String, String> headers, String label) {
+      final url = rawUrl.trim();
+      if (url.isEmpty) return;
+      var referer = '';
+      for (final entry in headers.entries) {
+        if (entry.key.toLowerCase() == 'referer') {
+          referer = entry.value;
+          break;
         }
       }
-      if (!mounted) return;
-      setState(() => _ready = true);
-      await controller.play();
-      _positionTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-        unawaited(_persistPosition());
-      });
-      _scheduleHideControls();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _error = error);
+      // A URL can require a different Referer even when the path is repeated.
+      final key = '$url\n$referer';
+      if (!seen.add(key)) return;
+      result.add(_CinemaPlaybackCandidate(
+        url: url,
+        headers: headers,
+        label: label,
+      ));
     }
+
+    final selectedUrl = widget.streamUrl;
+    if (selectedUrl != null) {
+      add(selectedUrl, widget.headers, widget.title);
+      for (final url in widget.fallbackUrls) {
+        add(url, widget.headers, widget.title + ' (بديل البروتوكول)');
+      }
+    }
+    for (final source in widget.fallbackSources) {
+      add(source.url, source.headers, source.name);
+      for (final url in source.fallbackUrls) {
+        add(url, source.headers, source.name + ' (بديل البروتوكول)');
+      }
+    }
+    return result.take(6).toList(growable: false);
+  }
+
+  Future<void> _initializePlayer() async {
+    Object? lastError;
+    final attempted = <String>[];
+    final file = widget.file;
+    final candidates = file == null ? _playbackCandidates() : <_CinemaPlaybackCandidate>[];
+    final attemptCount = file == null ? candidates.length : 1;
+    if (attemptCount == 0) {
+      if (mounted) {
+        setState(() => _error = StateError('لم يُعثر على رابط قابل للتجربة في المشغّل.'));
+      }
+      return;
+    }
+
+    for (var index = 0; index < attemptCount; index++) {
+      final candidate = file == null ? candidates[index] : null;
+      VideoPlayerController? controller;
+      try {
+        controller = file != null
+            ? VideoPlayerController.file(file)
+            : VideoPlayerController.networkUrl(
+                Uri.parse(candidate!.url),
+                httpHeaders: candidate.headers,
+              );
+        _controller = controller;
+        await controller.initialize().timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => throw TimeoutException(
+            'لم يستجب مصدر الفيديو خلال 20 ثانية.',
+          ),
+        );
+        await controller.setLooping(false);
+        final resumeKey = widget.resumeKey;
+        if (resumeKey != null && resumeKey.isNotEmpty) {
+          final milliseconds = CinemaLibraryService.watchPositionMilliseconds(
+            resumeKey,
+          );
+          final duration = controller.value.duration.inMilliseconds;
+          if (milliseconds > 1500 &&
+              (duration <= 0 || milliseconds < duration - 12000)) {
+            await controller.seekTo(Duration(milliseconds: milliseconds));
+          }
+        }
+        if (!mounted) return;
+        setState(() {
+          _ready = true;
+          _error = null;
+        });
+        await controller.play();
+        _positionTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+          unawaited(_persistPosition());
+        });
+        _scheduleHideControls();
+        return;
+      } catch (error) {
+        lastError = error;
+        if (candidate != null) {
+          final uri = Uri.tryParse(candidate.url);
+          attempted.add('${candidate.label} (${uri?.scheme ?? '?'}://${uri?.host ?? 'رابط غير صالح'}): ${error.runtimeType}');
+        } else {
+          attempted.add('الملف المحلي: ${error.runtimeType}');
+        }
+        if (identical(_controller, controller)) _controller = null;
+        if (controller != null) {
+          try {
+            await controller.dispose();
+          } catch (_) {
+            // Continue to the next URL even if Media3 disposal also fails.
+          }
+        }
+        if (mounted) setState(() => _ready = false);
+      }
+    }
+
+    if (!mounted) return;
+    final summary = attempted.take(6).join('؛ ');
+    setState(() => _error = StateError(
+      'فشل تشغيل الرابط المختار. جرّب أرام تلقائيًا الرابط البديل وبقية المرايا المتاحة، '
+      'لكنها فشلت أيضًا: $summary. آخر خطأ من المشغّل: $lastError',
+    ));
   }
 
   Future<void> _persistPosition() async {
@@ -332,6 +416,18 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
         ? hours.toString() + ':' + two(minutes) + ':' + two(seconds)
         : two(minutes) + ':' + two(seconds);
   }
+}
+
+class _CinemaPlaybackCandidate {
+  const _CinemaPlaybackCandidate({
+    required this.url,
+    required this.headers,
+    required this.label,
+  });
+
+  final String url;
+  final Map<String, String> headers;
+  final String label;
 }
 
 class _PlayerError extends StatelessWidget {

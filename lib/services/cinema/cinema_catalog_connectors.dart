@@ -130,6 +130,7 @@ class CinemaStreamSource {
     required this.format,
     required this.headers,
     this.quality,
+    this.fallbackUrls = const <String>[],
     this.verified = true,
     this.verificationNote,
   });
@@ -139,7 +140,10 @@ class CinemaStreamSource {
   final Map<String, String> headers;
   final int? quality;
 
-  /// False when a range probe is blocked but the source explicitly identified this media URL.
+  /// Alternate URLs for the same mirror (for example HTTP/HTTPS compatibility).
+  final List<String> fallbackUrls;
+
+  /// False when the provider explicitly exposed a URL but it was not pre-verified.
   final bool verified;
   final String? verificationNote;
 
@@ -1260,10 +1264,16 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         return;
       }
 
-      // CloudStream's Akwam loadLinks returns explicit media links without a
-      // preliminary Range request. Some signed/CDN links reject Range even
-      // when playback is allowed, so don't treat a failed preflight as a dead
-      // stream. Preserve HTTPS rather than downgrading a secure source to HTTP.
+      // Match the Akwam extension's loadLinks() URL behavior: it rewrites
+      // extracted HTTPS media URLs to HTTP. Keep the original HTTPS URL as a
+      // fallback so Aram can retry it if the source rejects HTTP.
+      // Do not Range-probe here: some signed servers reject Range but stream normally.
+      final playbackTarget = target.scheme == 'https'
+          ? target.replace(scheme: 'http')
+          : target;
+      final fallbackUrls = playbackTarget.toString() == target.toString()
+          ? const <String>[]
+          : <String>[target.toString()];
       final headers = <String, String>{
         HttpHeaders.userAgentHeader: _userAgent,
         HttpHeaders.refererHeader: referer,
@@ -1272,14 +1282,15 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
       output.add(
         CinemaStreamSource(
           name: label,
-          url: target.toString(),
-          format: formatFor(target, ''),
+          url: playbackTarget.toString(),
+          format: formatFor(playbackTarget, ''),
           headers: headers,
           quality: quality,
+          fallbackUrls: fallbackUrls,
           verified: false,
           verificationNote:
-              'رابط صريح من صفحة مشاهدة/تنزيل Akwam؛ لم يُجرَ فحص Range مسبق، '
-              'ويجري تأكيد قابلية التشغيل عند فتحه في المشغل.',
+              'مطابقة لمسار إضافة Akwam: يُجرّب رابط HTTP أولًا ثم HTTPS تلقائيًا '
+              'إذا فشل بدء التشغيل. لم يُجرَ فحص Range مسبق.',
         ),
       );
     }

@@ -145,7 +145,8 @@ void main() {
         final streams = await connector.resolve('https://akwam.ss/movie/demo');
 
         expect(streams, hasLength(1));
-        expect(streams.single.url, streamUrl);
+        expect(streams.single.url, streamUrl.replaceFirst('https://', 'http://'));
+        expect(streams.single.fallbackUrls, <String>[streamUrl]);
         expect(streams.single.format, CinemaStreamFormat.hls);
         expect(
           streams.single.headers[HttpHeaders.refererHeader],
@@ -181,7 +182,13 @@ void main() {
       final connector = CinemaAkwamConnector(transport: transport);
       final streams = await connector.resolve('https://akwam.ss/movie/noise');
 
-      expect(streams.map((item) => item.url), contains(streamUrl));
+      expect(
+        streams.any((item) =>
+            item.url == streamUrl ||
+            item.url == streamUrl.replaceFirst('https://', 'http://') ||
+            item.fallbackUrls.contains(streamUrl)),
+        isTrue,
+      );
       expect(
         transport.requested.where(
           (uri) =>
@@ -364,7 +371,13 @@ void main() {
         );
         final connector = CinemaAkwamConnector(transport: transport);
         final streams = await connector.resolve('https://akwam.ss/movie/multi');
-        expect(streams.map((item) => item.url), contains(valid));
+        expect(
+          streams.any((item) =>
+              item.url == valid ||
+              item.url == valid.replaceFirst('https://', 'http://') ||
+              item.fallbackUrls.contains(valid)),
+          isTrue,
+        );
       },
     );
 
@@ -386,7 +399,8 @@ void main() {
       final connector = CinemaAkwamConnector(transport: transport);
       final streams = await connector.resolve('https://akwam.ss/movie/demo');
       expect(streams, hasLength(1));
-      expect(streams.single.url, streamUrl);
+      expect(streams.single.url, streamUrl.replaceFirst('https://', 'http://'));
+      expect(streams.single.fallbackUrls, <String>[streamUrl]);
       expect(streams.single.verified, isFalse);
       expect(streams.single.verificationNote, isNotNull);
       expect(
