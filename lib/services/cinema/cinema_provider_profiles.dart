@@ -10,6 +10,7 @@ class CinemaProviderProfile {
     required this.cardSelectors,
     this.titleSelectors =
         'h1, h2, h3, h4, .title, .Title, .entry-title, [itemprop="name"]',
+    this.detailsTitleSelectors,
     this.episodeSelectors = 'a[href*="/episode/"], a[href*="/episodes/"], a[href*="/ep-"], a[href*="episode-"], .episode-list a, .episodes-list a, .episodes a, a.ep-num',
     this.seasonSelectors = '.season-list a, .seasons a, .season a, .SeasonsEpisodes a, a[href*="/season/"]',
     this.categoryPaths = const <CinemaCategory, String>{},
@@ -21,6 +22,7 @@ class CinemaProviderProfile {
   final String id;
   final String cardSelectors;
   final String titleSelectors;
+  final String? detailsTitleSelectors;
   final String episodeSelectors;
   final String seasonSelectors;
   final Map<CinemaCategory, String> categoryPaths;
@@ -81,12 +83,11 @@ cinemaProviderProfiles = <String, CinemaProviderProfile>{
   ),
   'anime3rb': CinemaProviderProfile(
     id: 'anime3rb',
-    cardSelectors:
-        'a.video-card, a.simple-title-card, #videos a[href], article',
-    titleSelectors: 'h3, h2, .title, span, a',
-    episodeSelectors:
-        'a[href*="/watch/"], a[href*="/episode/"], a[href*="episode"]',
-    limitation: 'المصدر يستخدم CSRF وLivewire POST؛ التصفح العام يعمل فقط إذا أعاد الخادم HTML قابلًا للقراءة.',
+    cardSelectors: '#videos a.video-card, .glide__slide:not(.glide__slide--clone) a.video-card, a.simple-title-card',
+    titleSelectors: 'h3.title-name, h4, h3, h2, .title, a',
+    detailsTitleSelectors: 'h1, meta[property="og:title"], title',
+    episodeSelectors: '.video-list a[href], a[href*="/watch/"], a[href*="/episode/"], a[href*="episode"]',
+    limitation: 'التشغيل يتطلب استخراج player من صفحة الحلقة وقراءة video_sources؛ البحث وحده يستخدم Livewire POST.',
   ),
   'anime-phoenix': CinemaProviderProfile(
     id: 'anime-phoenix',

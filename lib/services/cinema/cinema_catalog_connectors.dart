@@ -195,6 +195,16 @@ abstract interface class CinemaTransport {
   });
 }
 
+/// Optional POST support used by extensions whose playback/search API is form or JSON based.
+/// Kept separate so existing read-only test transports do not need to implement it.
+abstract interface class CinemaPostTransport {
+  Future<CinemaHttpResponse> post(
+    Uri uri, {
+    required Map<String, String> headers,
+    required String body,
+  });
+}
+
 class CinemaResolutionException implements Exception {
   const CinemaResolutionException(
     this.message, [
@@ -390,7 +400,7 @@ class CinemaPlaybackResolutionEngine {
   }
 }
 
-class IoCinemaTransport implements CinemaTransport {
+class IoCinemaTransport implements CinemaTransport, CinemaPostTransport {
   IoCinemaTransport({HttpClient? client}) : _client = client ?? HttpClient() {
     // Keep source resolution bounded; the UI's overall timeout must not be
     // shorter than a single unbounded HTTP read.
@@ -411,6 +421,43 @@ class IoCinemaTransport implements CinemaTransport {
     request.followRedirects = true;
     request.maxRedirects = 8;
     headers.forEach((name, value) => request.headers.set(name, value));
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 10))) {
+      bytes.add(chunk);
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw const FormatException('استجابة المصدر تجاوزت الحد المسموح');
+      }
+    }
+    final responseHeaders = <String, List<String>>{};
+    response.headers.forEach((name, values) {
+      responseHeaders[name.toLowerCase()] = List<String>.from(values);
+    });
+    var finalUri = uri;
+    for (final redirect in response.redirects) {
+      finalUri = finalUri.resolveUri(redirect.location);
+    }
+    return CinemaHttpResponse(
+      statusCode: response.statusCode,
+      finalUri: finalUri,
+      headers: responseHeaders,
+      body: utf8.decode(bytes.takeBytes(), allowMalformed: true),
+    );
+  }
+
+  @override
+  Future<CinemaHttpResponse> post(
+    Uri uri, {
+    required Map<String, String> headers,
+    required String body,
+  }) async {
+    final request = await _client
+        .postUrl(uri)
+        .timeout(const Duration(seconds: 8));
+    request.followRedirects = true;
+    request.maxRedirects = 8;
+    headers.forEach((name, value) => request.headers.set(name, value));
+    request.add(utf8.encode(body));
     final response = await request.close().timeout(const Duration(seconds: 10));
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(const Duration(seconds: 10))) {
@@ -578,6 +625,90 @@ class _CinemaConnectorBase {
       );
     }
     return response;
+  }
+
+  Future<CinemaHttpResponse> post(
+    Uri uri, {
+    required String userAgent,
+    required String referer,
+    required String body,
+    Map<String, String> extraHeaders = const <String, String>{},
+  }) async {
+    final postTransport = transport;
+    if (postTransport is! CinemaPostTransport) {
+      throw UnsupportedError('وسيلة النقل الحالية لا تدعم POST.');
+    }
+    final headers = <String, String>{
+      HttpHeaders.userAgentHeader: userAgent,
+      HttpHeaders.refererHeader: referer,
+      HttpHeaders.acceptHeader: 'application/json, text/plain, */*',
+      ...cookieHeader(uri),
+      ...extraHeaders,
+    };
+    final response = await postTransport
+        .post(uri, headers: headers, body: body)
+        .timeout(const Duration(seconds: 10));
+    captureCookies(response);
+    if (response.statusCode < 200 || response.statusCode >= 400) {
+      throw HttpException(
+        'استجابة POST من المصدر HTTP ${response.statusCode}',
+        uri: uri,
+      );
+    }
+    return response;
+  }
+
+  String normalizeInlineSourceText(String value) => value
+      .replaceAll(r'\\/', '/')
+      .replaceAll(r'\/', '/')
+      .replaceAll(r'\\u0026', '&')
+      .replaceAll(r'\u0026', '&')
+      .replaceAll(r'\u003d', '=')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#038;', '&');
+
+  String? decodeBase64Payload(String raw) {
+    final original = raw.trim();
+    if (original.isEmpty) return null;
+    final cleaned = original
+        .replaceAll(' ', '+')
+        .replaceAll(RegExp(r'\s+'), '');
+    final variants = <String>{
+      cleaned,
+      if (!cleaned.startsWith('aHR0c')) 'aHR0c$cleaned',
+      cleaned.replaceAll('+', ''),
+      if (!cleaned.startsWith('aHR0c')) 'aHR0c${cleaned.replaceAll('+', '')}',
+    };
+    for (final candidate in variants) {
+      try {
+        var encoded = candidate.replaceAll('-', '+').replaceAll('_', '/');
+        encoded = encoded.padRight(
+          encoded.length + ((4 - encoded.length % 4) % 4),
+          '=',
+        );
+        var decoded = utf8
+            .decode(base64.decode(encoded), allowMalformed: true)
+            .trim();
+        if (RegExp(r'%[0-9a-fA-F]{2}').hasMatch(decoded) &&
+            !decoded.startsWith('http')) {
+          try {
+            decoded = Uri.decodeComponent(decoded.replaceAll('+', '%20'));
+          } catch (_) {}
+        }
+        decoded = normalizeInlineSourceText(decoded).trim();
+        if (decoded.contains('https://') ||
+            decoded.contains('http://') ||
+            decoded.toLowerCase().contains('<iframe') ||
+            decoded.startsWith('{') ||
+            decoded.startsWith('[')) {
+          return decoded;
+        }
+      } catch (_) {
+        // Try the prefixed/alternate representation.
+      }
+    }
+    return null;
   }
 
   Uri absolute(String raw, Uri base) {
@@ -2356,6 +2487,75 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     );
   }
 
+  Future<List<CinemaWork>> _searchAnime3rb(String query) async {
+    try {
+      final home = await fetch(
+        _siteUri,
+        userAgent: _anime3rbUserAgent,
+        referer: _siteUri.toString(),
+      ).timeout(const Duration(seconds: 10));
+      final document = html_parser.parse(home.body);
+      final script = document.querySelector('script[data-csrf]');
+      final csrf = (script?.attributes['data-csrf'] ?? '').trim();
+      dom.Element? livewireForm;
+      for (final form in document.querySelectorAll('form')) {
+        if (form.attributes.containsKey('wire:id')) {
+          livewireForm = form;
+          break;
+        }
+      }
+      final snapshot = livewireForm?.attributes['wire:snapshot'] ?? '';
+      if (csrf.isEmpty || snapshot.isEmpty) return const <CinemaWork>[];
+      final updateRaw = (script?.attributes['data-update-uri'] ?? '').trim();
+      final updateUri = updateRaw.isEmpty
+          ? _siteUri.resolve('/livewire/update')
+          : absolute(updateRaw, home.finalUri);
+      final payload = jsonEncode(<String, dynamic>{
+        '_token': csrf,
+        'components': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'snapshot': snapshot,
+            'updates': <String, String>{'query': query},
+            'calls': <dynamic>[],
+          },
+        ],
+      });
+      final response = await post(
+        updateUri,
+        userAgent: _anime3rbUserAgent,
+        referer: '${_siteUri.scheme}://${_siteUri.authority}/',
+        body: payload,
+        extraHeaders: <String, String>{
+          HttpHeaders.acceptHeader: '*/*',
+          HttpHeaders.contentTypeHeader: 'application/json',
+          'X-Livewire': '1',
+          'Sec-Fetch-Site': 'same-origin',
+          'Origin': '${_siteUri.scheme}://${_siteUri.authority}',
+        },
+      ).timeout(const Duration(seconds: 10));
+      final root = _stringMap(_decodeJson(response.body));
+      final components = root['components'];
+      if (components is! List || components.isEmpty)
+        return const <CinemaWork>[];
+      final component = _stringMap(components.first);
+      final effects = _stringMap(component['effects']);
+      final html = effects['html']?.toString() ?? '';
+      if (html.isEmpty) return const <CinemaWork>[];
+      final resultsDocument = html_parser.parse(html);
+      final output = <CinemaWork>[];
+      final seen = <String>{};
+      for (final card in resultsDocument.querySelectorAll(
+        'a.simple-title-card',
+      )) {
+        final work = _parseCard(card, home.finalUri, CinemaCategory.anime);
+        if (work != null && seen.add(work.url)) output.add(work);
+      }
+      return output;
+    } catch (_) {
+      return const <CinemaWork>[];
+    }
+  }
+
   @override
   Future<List<CinemaWork>> search(
     String query,
@@ -2365,6 +2565,10 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final term = query.trim();
     if (!supports(category) || term.isEmpty || page < 1 || _restrictedApi) {
       return const <CinemaWork>[];
+    }
+    if (provider.id == 'anime3rb') {
+      if (page > 1) return const <CinemaWork>[];
+      return _searchAnime3rb(term);
     }
     if (_apiV2) {
       try {
@@ -2442,7 +2646,10 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final document = html_parser.parse(response.body);
     final documentText = document.text ?? '';
     final title =
-        _firstNodeText(document, _profile.titleSelectors) ??
+        _firstNodeText(
+          document,
+          _profile.detailsTitleSelectors ?? _profile.titleSelectors,
+        ) ??
         _firstNodeText(document, 'h1, [property="og:title"], title') ??
         work.title;
     final posterRaw =
@@ -2484,10 +2691,27 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           !seenEpisodes.add(episodeUri.toString()))
         continue;
       var episodeTitle = anchor.text.trim();
+      if (provider.id == 'anime3rb') {
+        final videoData = anchor.querySelector('.video-data');
+        final parts = videoData?.children ?? const <dom.Element>[];
+        if (parts.length > 1) episodeTitle = parts[1].text.trim();
+        if (episodeTitle.isEmpty && parts.isNotEmpty)
+          episodeTitle = parts.first.text.trim();
+        if (episodeTitle.isEmpty)
+          episodeTitle = (anchor.querySelector('p.number')?.text ?? '').trim();
+      }
       if (episodeTitle.isEmpty)
         episodeTitle = (anchor.attributes['title'] ?? '').trim();
       if (episodeTitle.isEmpty)
         episodeTitle = (anchor.attributes['aria-label'] ?? '').trim();
+      if (episodeTitle.isEmpty)
+        episodeTitle = (anchor.querySelector('img')?.attributes['alt'] ?? '')
+            .trim();
+      final parsedEpisodeNumber = episodeNumber(
+        '${anchor.text} ${anchor.parent?.text ?? ''}',
+      );
+      if (episodeTitle.isEmpty && parsedEpisodeNumber != null)
+        episodeTitle = 'الحلقة $parsedEpisodeNumber';
       if (episodeTitle.isEmpty || episodeTitle.length > 240) continue;
       final contextText = '${anchor.parent?.text ?? ''} ${anchor.text}';
       final seasonMatch = RegExp(
@@ -2502,7 +2726,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
               title: episodeTitle,
               url: episodeUri.toString(),
               season: season,
-              number: episodeNumber(episodeTitle),
+              number: parsedEpisodeNumber ?? episodeNumber(episodeTitle),
               posterUrl: poster(anchor, response.finalUri),
             ),
           );
@@ -2613,6 +2837,279 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     ).hasMatch(path);
   }
 
+  static const String _anime3rbUserAgent =
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+  static const String _anime4upUserAgent =
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36';
+  String get _configuredUserAgent =>
+      provider.id == 'anime4up' ? _anime4upUserAgent : _userAgent;
+
+  List<String> _extractAssignedJsonArrays(String source, String variableName) {
+    final declaration = RegExp(
+      r'\b(?:var|let|const)\s+' + RegExp.escape(variableName) + r'\s*=',
+      caseSensitive: false,
+    );
+    final output = <String>[];
+    for (final match in declaration.allMatches(source)) {
+      final start = source.indexOf('[', match.end);
+      if (start < 0) continue;
+      var depth = 0;
+      var quote = '';
+      var escaped = false;
+      for (var index = start; index < source.length; index++) {
+        final char = source[index];
+        if (quote.isNotEmpty) {
+          if (escaped) {
+            escaped = false;
+            continue;
+          }
+          if (char == '\\') {
+            escaped = true;
+            continue;
+          }
+          if (char == quote) quote = '';
+          continue;
+        }
+        if (char == '"' || char == "'" || char == '`') {
+          quote = char;
+          continue;
+        }
+        if (char == '[') depth++;
+        if (char == ']') {
+          depth--;
+          if (depth == 0) {
+            output.add(source.substring(start, index + 1));
+            break;
+          }
+        }
+      }
+    }
+    return output;
+  }
+
+  Future<List<CinemaStreamSource>> _resolveAnime3rb(Uri episodeUri) async {
+    final page = await fetch(
+      episodeUri,
+      userAgent: _anime3rbUserAgent,
+      referer: '${_siteUri.scheme}://${_siteUri.authority}/',
+    ).timeout(const Duration(seconds: 10));
+    final html = normalizeInlineSourceText(page.body);
+    final match = RegExp(
+      r'''https://video\.vid3rb\.com/player/[^\s"'<>]+''',
+      caseSensitive: false,
+    ).firstMatch(html);
+    if (match == null) return const <CinemaStreamSource>[];
+    final rawPlayer = (match.group(0) ?? '').replaceFirst(
+      RegExp(r'[),;]+$'),
+      '',
+    );
+    final playerUri = Uri.tryParse(rawPlayer);
+    if (playerUri == null ||
+        playerUri.host.toLowerCase() != 'video.vid3rb.com') {
+      return const <CinemaStreamSource>[];
+    }
+    final playerResponse = await fetch(
+      playerUri,
+      userAgent: _anime3rbUserAgent,
+      referer: 'https://anime3rb.com/',
+      extraHeaders: const <String, String>{
+        HttpHeaders.hostHeader: 'video.vid3rb.com',
+        'Sec-Fetch-Dest': 'iframe',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    ).timeout(const Duration(seconds: 10));
+    final playerText = normalizeInlineSourceText(playerResponse.body);
+    final output = <CinemaStreamSource>[];
+    final seenUrls = <String>{};
+    for (final arrayText in _extractAssignedJsonArrays(
+      playerText,
+      'video_sources',
+    )) {
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(arrayText);
+      } on FormatException {
+        continue;
+      }
+      if (decoded is! List) continue;
+      for (final rawItem in decoded) {
+        if (rawItem is! Map) continue;
+        final item = _stringMap(rawItem);
+        final premium =
+            item['premium'] == true ||
+            item['premium']?.toString().toLowerCase() == 'true' ||
+            item['premium']?.toString() == '1';
+        if (premium) continue;
+        final rawSource = normalizeInlineSourceText(
+          _firstText(item, <String>['src', 'file', 'url']),
+        ).trim();
+        if (rawSource.isEmpty) continue;
+        final mediaUri = absolute(rawSource, playerResponse.finalUri);
+        if ((mediaUri.scheme != 'http' && mediaUri.scheme != 'https') ||
+            mediaUri.host.isEmpty ||
+            !seenUrls.add(mediaUri.toString()))
+          continue;
+        final label = _firstText(item, <String>['label', 'quality', 'name']);
+        final quality = int.tryParse(
+          RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? '',
+        );
+        output.add(
+          CinemaStreamSource(
+            name: '${provider.name}${label.isEmpty ? '' : ' · $label'}',
+            url: mediaUri.toString(),
+            format: formatFor(
+              mediaUri,
+              _firstText(item, <String>['type', 'mime', 'contentType']),
+            ),
+            headers: const <String, String>{
+              HttpHeaders.userAgentHeader: _anime3rbUserAgent,
+              HttpHeaders.refererHeader: 'https://video.vid3rb.com/',
+            },
+            quality: quality,
+            verified: false,
+            verificationNote: 'رابط صريح من video_sources في إضافة Anime3rb؛ سيُختبر داخل مشغل أرام مع Referer المصدر.',
+          ),
+        );
+        if (output.length >= 8) return output;
+      }
+    }
+    // Fallback for a provider revision that exposes a normal video tag instead of video_sources.
+    final playerDoc = html_parser.parse(playerResponse.body);
+    for (final element in playerDoc.querySelectorAll(
+      'video[src], video source[src], video source[data-src]',
+    )) {
+      final raw =
+          element.attributes['src'] ?? element.attributes['data-src'] ?? '';
+      final target = absolute(
+        normalizeInlineSourceText(raw),
+        playerResponse.finalUri,
+      );
+      if (raw.trim().isEmpty ||
+          (target.scheme != 'http' && target.scheme != 'https') ||
+          !seenUrls.add(target.toString()))
+        continue;
+      output.add(
+        CinemaStreamSource(
+          name: provider.name,
+          url: target.toString(),
+          format: formatFor(target, element.attributes['type'] ?? ''),
+          headers: const <String, String>{
+            HttpHeaders.userAgentHeader: _anime3rbUserAgent,
+            HttpHeaders.refererHeader: 'https://video.vid3rb.com/',
+          },
+          verified: false,
+          verificationNote: 'رابط مصدر مباشر من صفحة مشغل Anime3rb.',
+        ),
+      );
+    }
+    return output;
+  }
+
+  Future<List<({Uri uri, String referer, String label})>> _anime4upPlayerSeeds(
+    Uri pageUri,
+  ) async {
+    final page = await fetch(
+      pageUri,
+      userAgent: _anime4upUserAgent,
+      referer: _siteUri.toString(),
+    ).timeout(const Duration(seconds: 8));
+    final finalUri = page.finalUri;
+    final document = html_parser.parse(page.body);
+    final episodeId =
+        (document.querySelector('#ep-comments')?.attributes['data-ep'] ??
+                RegExp(r'episodeId\s*=\s*(\d+)')
+                    .firstMatch(page.body)
+                    ?.group(1) ??
+                '')
+            .trim();
+    final endpointBase = finalUri.hasQuery
+        ? finalUri.replace(query: null, fragment: null).toString()
+        : finalUri.toString().replaceFirst(RegExp(r'/+$'), '');
+    final endpoint = Uri.parse(
+      finalUri.hasQuery
+          ? '$endpointBase?a4sl_media=1'
+          : '$endpointBase/?a4sl_media=1',
+    );
+    final output = <({Uri uri, String referer, String label})>[];
+    final seen = <String>{};
+    final servers = document
+        .querySelectorAll('ul#episode-servers li[data-watch]')
+        .take(8)
+        .toList(growable: false);
+    Future<({Uri uri, String referer, String label})?> resolveServer(
+      dom.Element server,
+    ) async {
+      final rawWatch = (server.attributes['data-watch'] ?? '').trim();
+      if (rawWatch.isEmpty) return null;
+      var rawUrl = rawWatch;
+      if (!rawWatch.startsWith('http://') && !rawWatch.startsWith('https://')) {
+        if (episodeId.isEmpty) return null;
+        try {
+          final formBody = Uri(
+            queryParameters: <String, String>{
+              'ep': episodeId,
+              'kind': 'watch',
+              'id': rawWatch,
+            },
+          ).query;
+          final api = await post(
+            endpoint,
+            userAgent: _anime4upUserAgent,
+            referer: finalUri.toString(),
+            body: formBody,
+            extraHeaders: <String, String>{
+              'Origin': '${finalUri.scheme}://${finalUri.authority}',
+              HttpHeaders.acceptHeader: 'application/json',
+              HttpHeaders.contentTypeHeader:
+                  'application/x-www-form-urlencoded;charset=UTF-8',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+          ).timeout(const Duration(seconds: 5));
+          rawUrl = _firstText(_stringMap(_decodeJson(api.body)), <String>[
+            'play',
+          ]);
+        } catch (_) {
+          return null;
+        }
+      }
+      final target = absolute(normalizeInlineSourceText(rawUrl), finalUri);
+      if ((target.scheme != 'http' && target.scheme != 'https') ||
+          target.host.isEmpty ||
+          !seen.add(target.toString()))
+        return null;
+      return (
+        uri: target,
+        referer: finalUri.toString(),
+        label:
+            '${provider.name} · ${server.text.trim().isEmpty ? 'سيرفر' : server.text.trim()}',
+      );
+    }
+
+    final serverResults = await Future.wait(servers.map(resolveServer));
+    output.addAll(
+      serverResults.whereType<({Uri uri, String referer, String label})>(),
+    );
+    for (final anchor
+        in document
+            .querySelectorAll(
+              'div.download-list table.table tbody tr td.td-link a[href]',
+            )
+            .take(6)) {
+      final raw = (anchor.attributes['href'] ?? '').trim();
+      final target = absolute(raw, finalUri);
+      if (raw.isNotEmpty &&
+          (target.scheme == 'http' || target.scheme == 'https') &&
+          seen.add(target.toString())) {
+        output.add((
+          uri: target,
+          referer: finalUri.toString(),
+          label: '${provider.name} · تنزيل',
+        ));
+      }
+    }
+    return output;
+  }
+
   @override
   Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async {
     final start = Uri.tryParse(mediaPageUrl.trim());
@@ -2628,9 +3125,37 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     }
     if (_apiV2) return _resolveApiV2(start);
 
+    if (provider.id == 'anime3rb' &&
+        (start.host.toLowerCase() == 'anime3rb.com' ||
+            start.host.toLowerCase().endsWith('.anime3rb.com'))) {
+      try {
+        final sources = await _resolveAnime3rb(start);
+        if (sources.isNotEmpty) return sources;
+      } catch (_) {
+        // Continue through the shared extractor as a fallback for upstream changes.
+      }
+    }
+    final preloadedSeeds = <({Uri uri, String referer, String label})>[];
+    if (provider.id == 'anime4up' &&
+        start.host.toLowerCase().contains('anime4up')) {
+      try {
+        preloadedSeeds.addAll(await _anime4upPlayerSeeds(start));
+      } catch (_) {
+        /* shared extractor remains available */
+      }
+    }
+
     const maxPages = 7;
     const maxSources = 7;
-    final deadline = DateTime.now().add(const Duration(seconds: 22));
+    final deadline = DateTime.now().add(
+      Duration(
+        seconds: provider.id == 'anime3rb'
+            ? 12
+            : provider.id == 'anime4up'
+            ? 18
+            : 22,
+      ),
+    );
     final output = <CinemaStreamSource>[];
     final seen = <String>{};
     final queued = <String>{};
@@ -2707,7 +3232,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (candidateIsMedia) {
         if (seen.contains(target.toString())) return;
         final headers = <String, String>{
-          HttpHeaders.userAgentHeader: _userAgent,
+          HttpHeaders.userAgentHeader: _configuredUserAgent,
           HttpHeaders.refererHeader: referer,
           ...cookieHeader(target),
         };
@@ -2716,7 +3241,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
             output,
             seen,
             target,
-            userAgent: _userAgent,
+            userAgent: _configuredUserAgent,
             referer: referer,
             name: label,
             cookie: headers[HttpHeaders.cookieHeader] ?? '',
@@ -2739,7 +3264,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         output,
         seen,
         start,
-        userAgent: _userAgent,
+        userAgent: _configuredUserAgent,
         referer: _siteUri.toString(),
         name: provider.name,
         cookie: cookieHeader(start)[HttpHeaders.cookieHeader] ?? '',
@@ -2748,6 +3273,19 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (output.isNotEmpty) return output;
     }
 
+    for (final seed in preloadedSeeds) {
+      if (isMediaUri(seed.uri)) {
+        await consider(
+          seed.uri.toString(),
+          base: seed.uri,
+          referer: seed.referer,
+          label: seed.label,
+          explicitMedia: true,
+        );
+      } else {
+        enqueue(seed.uri, seed.referer, seed.label, 0);
+      }
+    }
     enqueue(start, _siteUri.toString(), provider.name, 0);
     var pageCount = 0;
     while (pending.isNotEmpty &&
@@ -2761,7 +3299,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       try {
         response = await fetch(
           item.uri,
-          userAgent: _userAgent,
+          userAgent: _configuredUserAgent,
           referer: item.referer,
         ).timeout(const Duration(seconds: 9));
       } catch (_) {
@@ -2772,6 +3310,70 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       final currentUri = response.finalUri;
       final currentCookies =
           cookieHeader(currentUri)[HttpHeaders.cookieHeader] ?? '';
+
+      for (final element in document.querySelectorAll(
+        '[data-server], [data-url], [data-href]',
+      )) {
+        final rawEncoded =
+            element.attributes['data-server'] ??
+            element.attributes['data-url'] ??
+            element.attributes['data-href'];
+        if (rawEncoded == null || rawEncoded.trim().isEmpty) continue;
+        final decodedPayload = decodeBase64Payload(rawEncoded);
+        if (decodedPayload == null ||
+            decodedPayload.trim() == rawEncoded.trim())
+          continue;
+        final decodedJson = _decodeJson(decodedPayload);
+        var rawLink = '';
+        var serverName = '';
+        var linkType = '';
+        if (decodedJson is Map) {
+          final serverInfo = _stringMap(decodedJson);
+          rawLink = _firstText(serverInfo, <String>[
+            'link',
+            'url',
+            'src',
+            'file',
+            'videoUrl',
+          ]);
+          serverName = _firstText(serverInfo, <String>[
+            'name',
+            'label',
+            'title',
+          ]);
+          linkType = _firstText(serverInfo, <String>['type']).toLowerCase();
+        } else {
+          rawLink = decodedPayload;
+        }
+        if (rawLink.toLowerCase().contains('<iframe')) {
+          final embedded = html_parser.parse(rawLink);
+          rawLink =
+              embedded.querySelector('iframe[src]')?.attributes['src'] ?? '';
+        }
+        rawLink = normalizeInlineSourceText(rawLink).trim();
+        if (rawLink.isEmpty) continue;
+        final parsedLink = Uri.tryParse(rawLink);
+        final linkUri = parsedLink == null
+            ? null
+            : (parsedLink.hasScheme
+                  ? parsedLink
+                  : currentUri.resolveUri(parsedLink));
+        final directType =
+            linkType == 'direct' ||
+            (linkUri != null &&
+                (linkUri.path.toLowerCase().endsWith('.m3u8') ||
+                    linkUri.path.toLowerCase().endsWith('.mp4') ||
+                    linkUri.path.toLowerCase().endsWith('.mpd')));
+        await consider(
+          rawLink,
+          base: currentUri,
+          referer: currentUri.toString(),
+          label: '${item.label}${serverName.isEmpty ? '' : ' · $serverName'}',
+          allowExternalPlayer: true,
+          explicitMedia: directType,
+          depth: item.depth,
+        );
+      }
 
       for (final element in document.querySelectorAll(
         'video[src], source[src], video[data-src], source[data-src], video[data-url], source[data-url], video[data-hls], source[data-hls], source[data-file], video[data-file]',
@@ -2795,13 +3397,13 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         );
       }
       for (final element in document.querySelectorAll(
-        'iframe[src], iframe[data-src], iframe[data-lazy-src], [data-embed], [data-player], [data-server], [data-hls], [data-file], [data-video], [data-url]',
+        'iframe[src], iframe[data-src], iframe[data-lazy-src], [data-embed], [data-player], [data-server], [data-hls], [data-file], [data-video], [data-url], [data-watch], [data-href], [data-embed-url]',
       )) {
         final tag = (element.localName ?? '').toLowerCase();
         final identity = '${element.id} ${element.className}'.toLowerCase();
         final playerContext =
             tag == 'iframe' ||
-            RegExp(r'player|server|embed|watch|stream|video')
+            RegExp(r'player|server|embed|watch|stream|video|download|xtgo')
                 .hasMatch(identity) ||
             <String>[
               'data-embed',
@@ -2810,6 +3412,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
               'data-hls',
               'data-file',
               'data-video',
+              'data-watch',
+              'data-href',
+              'data-embed-url',
             ].any(element.attributes.containsKey);
         if (!playerContext) continue;
         for (final key in const <String>[
@@ -2823,6 +3428,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           'data-file',
           'data-video',
           'data-url',
+          'data-watch',
+          'data-href',
+          'data-embed-url',
         ]) {
           final raw = element.attributes[key];
           if (raw != null && raw.trim().isNotEmpty) {
@@ -2838,14 +3446,18 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         }
       }
       for (final anchor in document.querySelectorAll(
-        'a[href], button[onclick], [role="button"][onclick]',
+        'a[href], button[onclick], [role="button"][onclick], a.xtgo[href], ul#watch li[data-watch], div.embeding li[data-embed], .ServersList.Download a[href], ul.downloads li a[href], .openLinkDown[data-href]',
       )) {
         final rawHref = (anchor.attributes['href'] ?? '').trim();
         final identity = '${anchor.className} ${anchor.id} ${anchor.text}'
             .toLowerCase();
-        final likelyServer = RegExp(
-          r'player|server|watch|embed|stream|مشاهدة|سيرفر|مشغل',
-        ).hasMatch(identity);
+        final likelyServer =
+            RegExp(
+              r'player|server|watch|embed|stream|download|xtgo|مشاهدة|سيرفر|مشغل|تنزيل',
+            ).hasMatch(identity) ||
+            anchor.attributes.containsKey('data-watch') ||
+            anchor.attributes.containsKey('data-embed') ||
+            anchor.attributes.containsKey('data-href');
         if (rawHref.isNotEmpty &&
             (likelyServer || isMediaUri(absolute(rawHref, currentUri)))) {
           await consider(
@@ -2881,7 +3493,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
             .replaceAll(r'\u0026', '&')
             .replaceAll('&amp;', '&');
         final assignments = RegExp(
-          r'''(?:file|src|source|hls|mp4|m3u8|dash|embed|player|url)\s*[:=]\s*["']([^"']{4,})["']''',
+          r'''["']?(?:file|src|source|hls|mp4|m3u8|dash|embed|player|url)["']?\s*[:=]\s*["']([^"']{4,})["']''',
           caseSensitive: false,
         );
         for (final match in assignments.allMatches(sourceText)) {
