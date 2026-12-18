@@ -41,7 +41,9 @@ void main() {
       final library = File('lib/services/cinema/cinema_library_service.dart')
           .readAsStringSync();
       expect(library, contains("'.mp4', '.m4v', '.webm', '.mov'"));
-      expect(library, contains('لا يتم تنزيل قوائم HLS/DASH تلقائيًا'));
+      // Verify the actual URL policy instead of depending on an obsolete error-message sentence.
+      expect(library, contains('supportsDirectMediaUrl'));
+      expect(library, contains('!supportsDirectMediaUrl(url)'));
     },
   );
 }
