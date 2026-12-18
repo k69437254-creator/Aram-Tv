@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:hive/hive.dart';
 import 'package:path_provider/path_provider.dart';
@@ -117,6 +119,16 @@ class CinemaLibraryService {
     return items;
   }
 
+  /// True only for direct, single-file video URLs accepted by the offline library.
+  static bool supportsDirectMediaUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    const directExtensions = <String>{'.mp4', '.m4v', '.webm', '.mov'};
+    return directExtensions.contains(_fileExtension(uri.path));
+  }
+
   static Future<Map<String, dynamic>> downloadDirectMedia({
     required String url,
     required String title,
@@ -126,50 +138,61 @@ class CinemaLibraryService {
     void Function(int received, int? total)? onProgress,
   }) async {
     await initialize();
-    final uri = Uri.tryParse(url);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      throw const FormatException('رابط التنزيل غير صالح');
-    }
-    final candidateName = (filenameHint?.trim().isNotEmpty ?? false)
-        ? filenameHint!.trim()
-        : (uri.pathSegments.isNotEmpty ? uri.pathSegments.last : 'video.mp4');
-    final extension = _fileExtension(
-      candidateName.isNotEmpty ? candidateName : uri.path,
-    );
-    const directExtensions = <String>{'.mp4', '.m4v', '.webm', '.mov'};
-    if (!directExtensions.contains(extension)) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !supportsDirectMediaUrl(url)) {
       throw const FormatException(
-        'التنزيل دون اتصال متاح حاليًا للملفات المباشرة التي يتيحها المصدر (MP4/M4V/WebM/MOV). لا يتم تنزيل قوائم HLS/DASH تلقائيًا.',
+        'رابط التنزيل ليس ملف فيديو مباشرًا مدعومًا (MP4/M4V/WebM/MOV).',
       );
     }
 
-    final appDir = await getApplicationDocumentsDirectory();
-    final downloadDir = Directory('${appDir.path}/cinema_downloads');
-    if (!await downloadDir.exists()) await downloadDir.create(recursive: true);
+    final pathName = uri.pathSegments.isNotEmpty
+        ? uri.pathSegments.last
+        : 'video${_fileExtension(uri.path)}';
+    final candidateName = (filenameHint?.trim().isNotEmpty ?? false)
+        ? filenameHint!.trim()
+        : pathName;
+    final extension = _fileExtension(uri.path);
     final safeBase = _safeFileName(
       candidateName.replaceAll(RegExp(r'\.[^.]+$'), ''),
     );
     final id = DateTime.now().microsecondsSinceEpoch.toString();
-    final filename =
-        '${safeBase.isEmpty ? 'cinema_video' : safeBase}$extension';
+    final filename = '${safeBase.isEmpty ? 'cinema_video' : safeBase}$extension';
+
+    final appDir = await getApplicationDocumentsDirectory();
+    final downloadDir = Directory('${appDir.path}/cinema_downloads');
+    if (!await downloadDir.exists()) await downloadDir.create(recursive: true);
     final file = File('${downloadDir.path}/${id}_$filename');
 
     final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 25);
+      ..connectionTimeout = const Duration(seconds: 25)
+      ..idleTimeout = const Duration(seconds: 60);
     try {
       final request = await client.getUrl(uri);
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        headers['User-Agent'] ?? _defaultUserAgent,
-      );
-      if (referer.isNotEmpty)
+      request.followRedirects = true;
+      request.maxRedirects = 8;
+      var hasUserAgent = false;
+      var hasReferer = false;
+      const managedHeaders = <String>{
+        'host',
+        'content-length',
+        'connection',
+        'transfer-encoding',
+        'range',
+      };
+      headers.forEach((name, value) {
+        final lowerName = name.toLowerCase();
+        if (managedHeaders.contains(lowerName)) return;
+        request.headers.set(name, value);
+        if (lowerName == 'user-agent') hasUserAgent = true;
+        if (lowerName == 'referer') hasReferer = true;
+      });
+      if (!hasUserAgent) {
+        request.headers.set(HttpHeaders.userAgentHeader, _defaultUserAgent);
+      }
+      if (!hasReferer && referer.isNotEmpty) {
         request.headers.set(HttpHeaders.refererHeader, referer);
-      final cookie = headers['Cookie'];
-      if (cookie != null && cookie.isNotEmpty)
-        request.headers.set(HttpHeaders.cookieHeader, cookie);
-      final origin = headers['Origin'];
-      if (origin != null && origin.isNotEmpty)
-        request.headers.set('Origin', origin);
+      }
+
       final response = await request.close();
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
@@ -177,18 +200,66 @@ class CinemaLibraryService {
           uri: uri,
         );
       }
+      final contentType = response.headers.contentType?.mimeType.toLowerCase() ?? '';
+      if (contentType == 'text/html' || contentType == 'application/xhtml+xml') {
+        throw const FormatException(
+          'أعاد الخادم صفحة HTML بدل ملف الفيديو؛ لم تُحفظ الصفحة في المكتبة.',
+        );
+      }
       final total = response.contentLength >= 0 ? response.contentLength : null;
       var received = 0;
+      bool looksLikeHtml(List<int> bytes) {
+        final prefix = utf8.decode(bytes, allowMalformed: true).trimLeft().toLowerCase();
+        return prefix.startsWith('<!doctype html') ||
+            prefix.startsWith('<html') ||
+            prefix.startsWith('<head') ||
+            prefix.startsWith('<body') ||
+            prefix.startsWith('<script') ||
+            prefix.contains('cloudflare ray id') ||
+            prefix.contains('just a moment');
+      }
+
       final sink = file.openWrite();
+      final prefixBuffer = BytesBuilder(copy: false);
+      var prefixWritten = false;
       try {
         await for (final chunk in response) {
-          sink.add(chunk);
+          if (!prefixWritten) {
+            final remaining = 512 - prefixBuffer.length;
+            final prefixLength = chunk.length < remaining ? chunk.length : remaining;
+            prefixBuffer.add(chunk.sublist(0, prefixLength));
+            if (prefixBuffer.length >= 512) {
+              final prefixBytes = prefixBuffer.takeBytes();
+              if (looksLikeHtml(prefixBytes)) {
+                throw const FormatException(
+                  'أعاد الخادم صفحة HTML بدل ملف الفيديو؛ لم تُحفظ الصفحة في المكتبة.',
+                );
+              }
+              sink.add(prefixBytes);
+              if (chunk.length > prefixLength) sink.add(chunk.sublist(prefixLength));
+              prefixWritten = true;
+            }
+          } else {
+            sink.add(chunk);
+          }
           received += chunk.length;
           onProgress?.call(received, total);
+        }
+        if (!prefixWritten) {
+          final prefixBytes = prefixBuffer.takeBytes();
+          if (looksLikeHtml(prefixBytes)) {
+            throw const FormatException(
+              'أعاد الخادم صفحة HTML بدل ملف الفيديو؛ لم تُحفظ الصفحة في المكتبة.',
+            );
+          }
+          sink.add(prefixBytes);
         }
         await sink.flush();
       } finally {
         await sink.close();
+      }
+      if (received == 0 || !await file.exists() || await file.length() == 0) {
+        throw const FormatException('استجابة التنزيل فارغة؛ لم يُحفظ ملف في المكتبة.');
       }
 
       final record = <String, dynamic>{

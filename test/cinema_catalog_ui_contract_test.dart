@@ -26,4 +26,27 @@ void main() {
     expect(player, contains('watchPositionMilliseconds'));
     expect(library, contains('saveWatchPosition'));
   });
+  test('cinema play starts automatically and download is a separate library action', () {
+    final details = File('lib/presentation/cinema/cinema_details_screen.dart').readAsStringSync();
+    final library = File('lib/services/cinema/cinema_library_service.dart').readAsStringSync();
+    expect(details, contains('final selected = sources.first;'));
+    expect(details, isNot(contains('_chooseSource(')));
+    expect(details, isNot(contains('سيُجرّب رابط غير مؤكد')));
+    expect(details, contains('جارٍ التشغيل'));
+    expect(details, contains('CinemaLibraryService.downloadDirectMedia'));
+    expect(details, contains('_download(episode)'));
+    expect(library, contains("await _downloads.put(id, record)"));
+  });
+
+  test('cinema player exposes a landscape full-screen control for every section', () {
+    final player = File('lib/presentation/cinema/cinema_player_screen.dart').readAsStringSync();
+    expect(player, contains('_toggleLandscape'));
+    expect(player, contains('DeviceOrientation.landscapeLeft'));
+    expect(player, contains('DeviceOrientation.landscapeRight'));
+    expect(player, contains('DeviceOrientation.portraitUp'));
+    expect(player, contains('_restorePlaybackOrientation'));
+    expect(player, contains('عرض أفقي بملء الشاشة'));
+    expect(player, contains('SystemUiMode.immersiveSticky'));
+  });
+
 }

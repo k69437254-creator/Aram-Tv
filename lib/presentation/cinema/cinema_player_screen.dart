@@ -38,6 +38,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
   Object? _error;
   bool _ready = false;
   bool _controlsVisible = true;
+  bool _landscapeMode = false;
+  bool? _initialLandscape;
   Timer? _positionTimer;
   Timer? _hideTimer;
 
@@ -53,6 +55,47 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     // screen sideways when auto-rotate is locked on the phone.
     await SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  Future<void> _toggleLandscape() async {
+    final next = !_landscapeMode;
+    try {
+      await SystemChrome.setPreferredOrientations(
+        next || _initialLandscape == true
+            ? const <DeviceOrientation>[
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ]
+            : const <DeviceOrientation>[DeviceOrientation.portraitUp],
+      );
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      if (mounted) setState(() => _landscapeMode = next);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر تغيير اتجاه العرض: $error')),
+      );
+    }
+  }
+
+  Future<void> _restorePlaybackOrientation() async {
+    try {
+      await SystemChrome.setPreferredOrientations(
+        _initialLandscape == true
+            ? const <DeviceOrientation>[
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ]
+            : const <DeviceOrientation>[DeviceOrientation.portraitUp],
+      );
+    } catch (_) {
+      // Do not block navigation if the platform rejects an orientation change.
+    }
+    try {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    } catch (_) {
+      // Platform UI-mode restoration is best-effort during dispose.
+    }
   }
 
   List<_CinemaPlaybackCandidate> _playbackCandidates() {
@@ -233,6 +276,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
 
   Future<void> _close() async {
     await _persistPosition();
+    await _restorePlaybackOrientation();
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -242,15 +286,13 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     _positionTimer?.cancel();
     unawaited(_persistPosition());
     unawaited(_controller?.dispose());
-    unawaited(
-      SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]),
-    );
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    unawaited(_restorePlaybackOrientation());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    _initialLandscape ??= MediaQuery.of(context).orientation == Orientation.landscape;
     final controller = _controller;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -305,6 +347,16 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                                   color: Colors.white,
                                   fontWeight: FontWeight.w800,
                                 ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: _landscapeMode
+                                  ? 'إلغاء العرض الأفقي'
+                                  : 'عرض أفقي بملء الشاشة',
+                              onPressed: _toggleLandscape,
+                              icon: const Icon(
+                                Icons.screen_rotation_rounded,
+                                color: Colors.white,
                               ),
                             ),
                             const SizedBox(width: 12),

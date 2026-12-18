@@ -22,6 +22,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   bool _loading = true;
   bool _favorite = false;
   bool _resolving = false;
+  bool _downloading = false;
+  int _downloadBytesReceived = 0;
+  int? _downloadBytesTotal;
   CinemaCatalogConnector? _connector;
 
   @override
@@ -67,7 +70,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
-    if (connector == null || details == null || _resolving) return;
+    if (connector == null || details == null || _resolving || _downloading) return;
     final pageUrl = episode?.url ?? details.work.url;
     final title = episode == null ? details.title : episode.title;
     setState(() => _resolving = true);
@@ -82,14 +85,11 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         _message('لم يعثر المحرك على رابط تشغيل. تحقق من حالة المصدر أو جرّب لاحقًا.');
         return;
       }
-      final selected = sources.length == 1 ? sources.first : await _chooseSource(sources);
+      // Start with the first discovered source immediately; the native player
+      // receives all remaining sources as fallbacks and retries them on error.
+      final selected = sources.first;
       if (!mounted) return;
       setState(() => _resolving = false);
-      if (selected == null) return;
-      if (!selected.verified) {
-        _message('سيُجرّب رابط غير مؤكد؛ لم يسمح الخادم بالتحقق المسبق. ' +
-            (selected.verificationNote ?? ''));
-      }
       await CinemaLibraryService.addHistory(<String, dynamic>{
         ...details.work.toMap(),
         'title': details.title,
@@ -117,39 +117,200 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     }
   }
 
-  Future<CinemaStreamSource?> _chooseSource(List<CinemaStreamSource> sources) {
-    return showModalBottomSheet<CinemaStreamSource>(
+  Future<void> _chooseEpisodeToDownload() async {
+    final details = _details;
+    if (details == null || _downloading || _resolving) return;
+    final episodes = details.seasons.expand((season) => season.episodes).toList();
+    if (!details.hasEpisodes || episodes.isEmpty) {
+      await _download(null);
+      return;
+    }
+
+    final selectedEpisode = await showModalBottomSheet<CinemaEpisode>(
       context: context,
       backgroundColor: AppColors.backgroundPanel,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const Text('اختر مصدر التشغيل', style: TextStyle(
-                color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w800,
-              )),
-              const SizedBox(height: 8),
-              for (final source in sources)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.play_circle_outline_rounded, color: AppColors.accentGold),
-                  title: Text(source.name, style: const TextStyle(color: AppColors.textPrimary)),
-                  subtitle: Text(<String>[
-                    source.formatLabel,
-                    if (source.quality != null) source.quality.toString() + 'p',
-                  ].join(' · '), style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-                  onTap: () => Navigator.of(context).pop(source),
+          child: SizedBox(
+            height: MediaQuery.of(sheetContext).size.height * 0.7,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text(
+                  'اختر الحلقة للتنزيل',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-            ],
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: episodes.length,
+                    itemBuilder: (context, index) {
+                      final episode = episodes[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.download_for_offline_outlined,
+                          color: AppColors.accentGold,
+                        ),
+                        title: Text(
+                          episode.title,
+                          style: const TextStyle(color: AppColors.textPrimary),
+                        ),
+                        onTap: () => Navigator.of(sheetContext).pop(episode),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
+    if (!mounted || selectedEpisode == null) return;
+    await _download(selectedEpisode);
+  }
+
+  Future<void> _download(CinemaEpisode? episode) async {
+    final connector = _connector;
+    final details = _details;
+    if (connector == null || details == null || _downloading || _resolving) {
+      return;
+    }
+
+    final pageUrl = episode?.url ?? details.work.url;
+    final title = episode?.title ?? details.title;
+    setState(() {
+      _downloading = true;
+      _downloadBytesReceived = 0;
+      _downloadBytesTotal = null;
+    });
+
+    try {
+      final sources = await connector.resolve(pageUrl).timeout(
+        const Duration(seconds: 35),
+        onTimeout: () => throw TimeoutException(
+          'انتهت مهلة العثور على رابط التنزيل بعد 35 ثانية.',
+        ),
+      );
+      final candidates = <_CinemaDownloadCandidate>[];
+      final seen = <String>{};
+
+      void addCandidate(String rawUrl, CinemaStreamSource source) {
+        final url = rawUrl.trim();
+        if (!CinemaLibraryService.supportsDirectMediaUrl(url)) return;
+        final referer = _headerValue(source.headers, 'referer') ?? pageUrl;
+        if (!seen.add('$url\n$referer')) return;
+        final uri = Uri.tryParse(url);
+        final pathName = uri == null || uri.pathSegments.isEmpty
+            ? ''
+            : uri.pathSegments.last;
+        candidates.add(_CinemaDownloadCandidate(
+          url: url,
+          title: title,
+          headers: source.headers,
+          referer: referer,
+          filenameHint: pathName.isEmpty ? '$title.mp4' : pathName,
+        ));
+      }
+
+      for (final source in sources) {
+        addCandidate(source.url, source);
+        for (final alternative in source.fallbackUrls) {
+          addCandidate(alternative, source);
+        }
+      }
+
+      if (candidates.isEmpty) {
+        throw const FormatException(
+          'لم يوفّر المصدر رابط ملف مباشر للتنزيل. يدعم التنزيل الحالي ملفات MP4 وM4V وWebM وMOV؛ لا يمكن حفظ قائمة HLS/DASH كملف واحد بهذه الطريقة.',
+        );
+      }
+
+      Object? lastError;
+      for (final candidate in candidates) {
+        if (mounted) {
+          setState(() {
+            _downloadBytesReceived = 0;
+            _downloadBytesTotal = null;
+          });
+        }
+        var lastProgressBucket = -1;
+        try {
+          final record = await CinemaLibraryService.downloadDirectMedia(
+            url: candidate.url,
+            title: candidate.title,
+            referer: candidate.referer,
+            headers: candidate.headers,
+            filenameHint: candidate.filenameHint,
+            onProgress: (received, total) {
+              if (!mounted) return;
+              final bucket = total != null && total > 0
+                  ? (received * 100 ~/ total)
+                  : received ~/ (512 * 1024);
+              if (bucket == lastProgressBucket) return;
+              lastProgressBucket = bucket;
+              setState(() {
+                _downloadBytesReceived = received;
+                _downloadBytesTotal = total;
+              });
+            },
+          );
+          if (mounted) {
+            setState(() {
+              _downloading = false;
+              _downloadBytesReceived = 0;
+              _downloadBytesTotal = null;
+            });
+            _message('اكتمل تنزيل المحتوى وأُضيف إلى مكتبة التنزيلات: ${record['filename']}');
+          }
+          return;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw StateError('فشلت روابط التنزيل المباشر المتاحة. $lastError');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadBytesReceived = 0;
+        _downloadBytesTotal = null;
+      });
+      _message('تعذر تنزيل المحتوى: $error');
+    }
+  }
+
+  String? _headerValue(Map<String, String> headers, String name) {
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == name.toLowerCase()) return entry.value;
+    }
+    return null;
+  }
+
+  double? get _downloadProgress {
+    final total = _downloadBytesTotal;
+    if (total == null || total <= 0) return null;
+    return (_downloadBytesReceived / total).clamp(0.0, 1.0).toDouble();
+  }
+
+  String _downloadButtonLabel(CinemaDetails details) {
+    if (!_downloading) return details.hasEpisodes ? 'تنزيل حلقة' : 'تنزيل العمل';
+    final progress = _downloadProgress;
+    return progress == null
+        ? 'جارٍ التنزيل'
+        : 'تنزيل ${(progress * 100).round()}%';
+  }
+
+  String _formatDownloadBytes(int bytes) {
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   void _message(String message) {
@@ -233,17 +394,66 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-          child: SizedBox(
-            height: 48,
-            child: FilledButton.icon(
-              onPressed: _resolving ? null : () => _play(canPlayPage ? null : episodes.isEmpty ? null : episodes.first),
-              icon: _resolving
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.play_arrow_rounded),
-              label: Text(_resolving ? 'جاري استخراج البث والتحقق منه' : 'مشاهدة الآن'),
-            ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: (_resolving || _downloading)
+                      ? null
+                      : () => _play(
+                            canPlayPage
+                                ? null
+                                : episodes.isEmpty
+                                    ? null
+                                    : episodes.first,
+                          ),
+                  icon: _resolving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.play_arrow_rounded),
+                  label: Text(_resolving ? 'جارٍ التشغيل…' : 'مشاهدة الآن'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: (_resolving || _downloading)
+                      ? null
+                      : _chooseEpisodeToDownload,
+                  icon: _downloading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_for_offline_outlined),
+                  label: Text(_downloadButtonLabel(details)),
+                ),
+              ),
+            ],
           ),
         ),
+        if (_downloading)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                LinearProgressIndicator(value: _downloadProgress),
+                const SizedBox(height: 4),
+                Text(
+                  _downloadBytesTotal == null
+                      ? 'تم تنزيل ${_formatDownloadBytes(_downloadBytesReceived)}'
+                      : '${_formatDownloadBytes(_downloadBytesReceived)} من ${_formatDownloadBytes(_downloadBytesTotal!)}',
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
+                ),
+              ],
+            ),
+          ),
         if (details.hasEpisodes) ...<Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
@@ -267,8 +477,26 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 title: Text(episode.title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
                 subtitle: Text('الحلقة ' + (episode.number?.toString() ?? '—'),
                   style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                trailing: const Icon(Icons.play_circle_outline_rounded, color: AppColors.accentPrimary),
-                onTap: _resolving ? null : () => _play(episode),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    IconButton(
+                      tooltip: 'تنزيل الحلقة',
+                      onPressed: (_resolving || _downloading)
+                          ? null
+                          : () => _download(episode),
+                      icon: const Icon(
+                        Icons.download_for_offline_outlined,
+                        color: AppColors.accentGold,
+                      ),
+                    ),
+                    const Icon(
+                      Icons.play_circle_outline_rounded,
+                      color: AppColors.accentPrimary,
+                    ),
+                  ],
+                ),
+                onTap: (_resolving || _downloading) ? null : () => _play(episode),
               ),
           ],
         ],
