@@ -170,39 +170,64 @@ class YacineTvService {
   /// Match the upstream Yacine provider's stream-list request order:
   /// saved endpoint over HTTP, main endpoint over HTTP, then HTTPS fallback.
   /// Catalog endpoints continue to use HTTPS through _fetchYacine.
+  /// Try HTTP first as the upstream provider does, but also try HTTPS for
+  /// each known endpoint. Some current hosts no longer accept cleartext HTTP.
   Future<List<Map<String, dynamic>>> _fetchChannelStreams(
     String channelId,
   ) async {
-    final savedHttpUrl = (await _getSavedApiUrl()).replaceFirst(
-      RegExp(r'^https://', caseSensitive: false),
-      'http://',
-    );
-    final mainHttpUrl = _defaultApiUrl.replaceFirst(
-      RegExp(r'^https://', caseSensitive: false),
-      'http://',
-    );
-    final initialEndpoints = <String>{
-      savedHttpUrl,
-      mainHttpUrl,
-      _fallbackApiUrl,
-    };
+    final savedUrl = await _getSavedApiUrl();
+    final initialBases = <String>{savedUrl, _defaultApiUrl, _fallbackApiUrl};
+    final initialEndpoints = <String>{};
+
+    // Preserve the upstream HTTP-first order while retaining HTTPS retries.
+    for (final base in initialBases) {
+      final uri = Uri.tryParse(base.trim());
+      if (uri == null || !uri.hasAuthority) continue;
+      if (uri.isScheme('https')) {
+        initialEndpoints.add(uri.replace(scheme: 'http').toString());
+        initialEndpoints.add(uri.toString());
+      } else if (uri.isScheme('http')) {
+        initialEndpoints.add(uri.toString());
+        initialEndpoints.add(uri.replace(scheme: 'https').toString());
+      }
+    }
 
     for (final baseUrl in initialEndpoints) {
       final data = await _executeYacineRequest(baseUrl, 'channel/$channelId');
-      if (data != null) return data;
+      if (data != null) {
+        await _saveApiUrl(
+          baseUrl.replaceFirst(
+            RegExp(r'^http://', caseSensitive: false),
+            'https://',
+          ),
+        );
+        return data;
+      }
     }
 
     final dynamicUrl = await _syncDynamicApiUrl();
-    final dynamicHttpUrl = dynamicUrl.replaceFirst(
-      RegExp(r'^https://', caseSensitive: false),
-      'http://',
-    );
-    if (!initialEndpoints.contains(dynamicHttpUrl)) {
-      final data = await _executeYacineRequest(
-        dynamicHttpUrl,
-        'channel/$channelId',
-      );
-      if (data != null) return data;
+    final dynamicUri = Uri.tryParse(dynamicUrl.trim());
+    if (dynamicUri != null && dynamicUri.hasAuthority) {
+      final dynamicCandidates = <String>[
+        if (dynamicUri.isScheme('https'))
+          dynamicUri.replace(scheme: 'http').toString(),
+        dynamicUri.toString(),
+        if (dynamicUri.isScheme('http'))
+          dynamicUri.replace(scheme: 'https').toString(),
+      ];
+      for (final baseUrl in dynamicCandidates.toSet()) {
+        if (initialEndpoints.contains(baseUrl)) continue;
+        final data = await _executeYacineRequest(baseUrl, 'channel/$channelId');
+        if (data != null) {
+          await _saveApiUrl(
+            baseUrl.replaceFirst(
+              RegExp(r'^http://', caseSensitive: false),
+              'https://',
+            ),
+          );
+          return data;
+        }
+      }
     }
 
     throw const YacineTvException(_connectionError);
