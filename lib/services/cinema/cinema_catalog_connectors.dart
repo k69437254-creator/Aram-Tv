@@ -2440,6 +2440,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       referer: _siteUri.toString(),
     ).timeout(const Duration(seconds: 12));
     final document = html_parser.parse(response.body);
+    final documentText = document.text ?? '';
     final title =
         _firstNodeText(document, _profile.titleSelectors) ??
         _firstNodeText(document, 'h1, [property="og:title"], title') ??
@@ -2459,7 +2460,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         _firstNodeText(document, 'meta[name="description"]') ??
         _firstNodeText(document, 'meta[property="og:description"]') ??
         plotFrom(document);
-    final year = yearFrom(document.text) ?? work.year;
+    final year = yearFrom(documentText) ?? work.year;
     final genres = document
         .querySelectorAll(
           'a[href*="genre"], a[href*="category"], .genre a, .genres a',
@@ -2581,7 +2582,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       providerId: provider.id,
       posterUrl: posterUrl,
       year: year,
-      rating: ratingFrom(document.text) ?? work.rating,
+      rating: ratingFrom(documentText) ?? work.rating,
       description: description,
       genres: genres,
     );
@@ -2591,7 +2592,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       description: description,
       backgroundUrl: posterUrl,
       year: year,
-      rating: ratingFrom(document.text) ?? work.rating,
+      rating: ratingFrom(documentText) ?? work.rating,
       genres: genres,
       seasons: seasons,
     );
