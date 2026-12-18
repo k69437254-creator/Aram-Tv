@@ -72,17 +72,24 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     final title = episode == null ? details.title : episode.title;
     setState(() => _resolving = true);
     try {
-      final sources = await connector.resolve(pageUrl);
+      final sources = await connector.resolve(pageUrl).timeout(
+        const Duration(seconds: 35),
+        onTimeout: () => throw TimeoutException('انتهت مهلة استخراج روابط التشغيل بعد 35 ثانية.'),
+      );
       if (!mounted) return;
       if (sources.isEmpty) {
         setState(() => _resolving = false);
-        _message('لم يُرجع المصدر رابط فيديو صالحًا بعد التحقق من الاستجابة.');
+        _message('لم يعثر المحرك على رابط تشغيل. تحقق من حالة المصدر أو جرّب لاحقًا.');
         return;
       }
       final selected = sources.length == 1 ? sources.first : await _chooseSource(sources);
       if (!mounted) return;
       setState(() => _resolving = false);
       if (selected == null) return;
+      if (!selected.verified) {
+        _message('سيُجرّب رابط غير مؤكد؛ لم يسمح الخادم بالتحقق المسبق. ' +
+            (selected.verificationNote ?? ''));
+      }
       await CinemaLibraryService.addHistory(<String, dynamic>{
         ...details.work.toMap(),
         'title': details.title,

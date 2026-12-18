@@ -128,12 +128,17 @@ class CinemaStreamSource {
     required this.format,
     required this.headers,
     this.quality,
+    this.verified = true,
+    this.verificationNote,
   });
   final String name;
   final String url;
   final CinemaStreamFormat format;
   final Map<String, String> headers;
   final int? quality;
+  /// False when a range probe is blocked but the source explicitly identified this media URL.
+  final bool verified;
+  final String? verificationNote;
 
   String get formatLabel {
     switch (format) {
@@ -180,6 +185,137 @@ abstract interface class CinemaTransport {
     Uri uri, {
     required Map<String, String> headers,
   });
+}
+
+class CinemaResolutionException implements Exception {
+  const CinemaResolutionException(this.message, [this.attempts = const <String>[]]);
+  final String message;
+  final List<String> attempts;
+
+  @override
+  String toString() {
+    if (attempts.isEmpty) return message;
+    return message + ' التفاصيل: ' + attempts.take(5).join('؛ ');
+  }
+}
+
+class CinemaMediaValidation {
+  const CinemaMediaValidation({required this.format, required this.verified, this.note});
+  final CinemaStreamFormat format;
+  final bool verified;
+  final String? note;
+}
+
+/// An independent validation engine. Range is a probe, not proof that media is invalid.
+class CinemaPlaybackResolutionEngine {
+  const CinemaPlaybackResolutionEngine(this.transport);
+  final CinemaTransport transport;
+
+  bool _hasMediaExtension(Uri uri) {
+    final path = uri.path.toLowerCase();
+    return path.endsWith('.m3u8') || path.endsWith('.mpd') ||
+        path.endsWith('.mp4') || path.endsWith('.m4v') ||
+        path.endsWith('.webm') || path.endsWith('.mov') ||
+        path.endsWith('.mkv') || path.endsWith('.ts');
+  }
+
+  bool _looksLikeMediaBytes(String prefix) {
+    final value = prefix.trimLeft();
+    return value.contains('ftyp') || value.startsWith('OggS') ||
+        value.startsWith('ID3') || value.startsWith('#EXTM3U') ||
+        value.contains('<MPD') || value.contains(':MPD');
+  }
+
+  bool _looksLikeHtml(CinemaProbeResponse probe) {
+    final prefix = probe.prefix.trimLeft().toLowerCase();
+    final type = probe.contentType.toLowerCase();
+    if (prefix.startsWith('<!doctype html') || prefix.startsWith('<html') ||
+        prefix.startsWith('<head') || prefix.startsWith('<body') ||
+        prefix.startsWith('<script') || prefix.contains('cloudflare ray id') ||
+        prefix.contains('just a moment')) return true;
+    if (type.contains('text/html')) {
+      if (prefix.isEmpty) return probe.statusCode >= 200 && probe.statusCode < 400;
+      final playlist = prefix.startsWith('#extm3u');
+      final dash = prefix.contains('<mpd') || prefix.contains(':mpd');
+      final binary = prefix.contains('ftyp') || prefix.startsWith('oggs') || prefix.startsWith('id3');
+      return !playlist && !dash && !binary;
+    }
+    return false;
+  }
+
+  CinemaStreamFormat _format(Uri uri, String contentType) {
+    final path = uri.path.toLowerCase();
+    final type = contentType.toLowerCase();
+    if (path.endsWith('.m3u8') || type.contains('mpegurl') || type.contains('vnd.apple')) {
+      return CinemaStreamFormat.hls;
+    }
+    if (path.endsWith('.mpd') || type.contains('dash+xml')) return CinemaStreamFormat.dash;
+    return CinemaStreamFormat.progressive;
+  }
+
+  CinemaMediaValidation? classify(Uri uri, CinemaProbeResponse probe, {bool explicitMedia = false}) {
+    final type = probe.contentType.toLowerCase();
+    final prefix = probe.prefix.trimLeft();
+    final format = _format(uri, probe.contentType);
+    final hls = format == CinemaStreamFormat.hls;
+    final dash = format == CinemaStreamFormat.dash;
+    final knownMedia = explicitMedia || _hasMediaExtension(uri) || type.startsWith('video/') ||
+        type.contains('mpegurl') || type.contains('dash+xml') || type.contains('vnd.apple');
+    if (_looksLikeHtml(probe)) return null;
+    final statusOk = probe.statusCode >= 200 && probe.statusCode < 400;
+
+    if (statusOk) {
+      if (hls) {
+        if (prefix.startsWith('#EXTM3U')) return CinemaMediaValidation(format: format, verified: true);
+        if (type.contains('mpegurl') || type.contains('vnd.apple')) {
+          return const CinemaMediaValidation(format: CinemaStreamFormat.hls, verified: false,
+            note: 'لم يسمح فحص النطاق بقراءة قائمة HLS كاملة');
+        }
+        return null;
+      }
+      if (dash) {
+        if (prefix.contains('<MPD') || prefix.contains(':MPD')) return CinemaMediaValidation(format: format, verified: true);
+        if (type.contains('dash+xml')) return CinemaMediaValidation(format: format, verified: false,
+          note: 'لم يسمح فحص النطاق بقراءة بيان DASH كاملًا');
+        return null;
+      }
+      if (type.startsWith('video/') || _looksLikeMediaBytes(prefix)) {
+        return CinemaMediaValidation(format: format, verified: true);
+      }
+      if (knownMedia && prefix.isEmpty) {
+        return CinemaMediaValidation(format: format, verified: false,
+          note: 'استجاب الخادم دون بيانات قابلة للفحص؛ ستتم تجربة الرابط مع الترويسات');
+      }
+      if (_hasMediaExtension(uri) && type.contains('octet-stream') && prefix.isNotEmpty) {
+        return CinemaMediaValidation(format: format, verified: true);
+      }
+      return null;
+    }
+
+    if (probe.statusCode == 404 || probe.statusCode == 410) return null;
+    const retryable = <int>{401, 403, 405, 416, 429, 500, 501, 502, 503, 504};
+    if (knownMedia && (retryable.contains(probe.statusCode) || _looksLikeMediaBytes(prefix) || type.startsWith('video/'))) {
+      return CinemaMediaValidation(format: format, verified: false,
+        note: 'رفض الخادم فحص الرابط أو قيّد الوصول (HTTP ' + probe.statusCode.toString() + ')');
+    }
+    return null;
+  }
+
+  Future<CinemaMediaValidation?> validate(Uri uri, {
+    required Map<String, String> headers,
+    bool explicitMedia = false,
+  }) async {
+    try {
+      final probe = await transport.probe(uri, headers: headers);
+      return classify(uri, probe, explicitMedia: explicitMedia);
+    } catch (error) {
+      if (explicitMedia || _hasMediaExtension(uri)) {
+        return CinemaMediaValidation(format: _format(uri, ''), verified: false,
+          note: 'تعذر فحص الرابط مبدئيًا (' + error.runtimeType.toString() + ')');
+      }
+      return null;
+    }
+  }
 }
 
 class IoCinemaTransport implements CinemaTransport {
@@ -257,9 +393,31 @@ abstract interface class CinemaCatalogConnector {
   String get name;
   bool supports(CinemaCategory category);
   Future<List<CinemaWork>> browse(CinemaCategory category, {int page = 1});
+  Future<List<CinemaWork>> catalog(CinemaCategory category, {int page = 1});
   Future<List<CinemaWork>> search(String query, CinemaCategory category, {int page = 1});
   Future<CinemaDetails> details(CinemaWork work);
+  Future<List<CinemaSeason>> seasons(CinemaWork work);
+  Future<List<CinemaEpisode>> episodes(CinemaWork work, {int? seasonNumber});
   Future<List<CinemaStreamSource>> resolve(String mediaPageUrl);
+}
+
+mixin _CinemaCatalogOperations implements CinemaCatalogConnector {
+  @override
+  Future<List<CinemaWork>> catalog(CinemaCategory category, {int page = 1}) =>
+      browse(category, page: page);
+
+  @override
+  Future<List<CinemaSeason>> seasons(CinemaWork work) async =>
+      (await details(work)).seasons;
+
+  @override
+  Future<List<CinemaEpisode>> episodes(CinemaWork work, {int? seasonNumber}) async {
+    final result = await details(work);
+    return result.seasons
+        .where((season) => seasonNumber == null || season.number == seasonNumber)
+        .expand((season) => season.episodes)
+        .toList(growable: false);
+  }
 }
 
 class _CinemaConnectorBase {
@@ -267,6 +425,7 @@ class _CinemaConnectorBase {
       : transport = transport ?? IoCinemaTransport();
 
   final CinemaTransport transport;
+  late final CinemaPlaybackResolutionEngine _playbackEngine = CinemaPlaybackResolutionEngine(transport);
   final Map<String, Map<String, String>> cookies = <String, Map<String, String>>{};
 
   Map<String, String> cookieHeader(Uri uri) {
@@ -406,28 +565,6 @@ class _CinemaConnectorBase {
     return CinemaStreamFormat.progressive;
   }
 
-  bool looksLikeMedia(Uri uri, CinemaProbeResponse probe) {
-    if (probe.statusCode < 200 || probe.statusCode >= 300) return false;
-    final type = probe.contentType.toLowerCase();
-    final path = uri.path.toLowerCase();
-    final prefix = probe.prefix.trimLeft();
-    if (path.endsWith('.m3u8') || type.contains('mpegurl')) return prefix.startsWith('#EXTM3U');
-    if (path.endsWith('.mpd') || type.contains('dash+xml')) {
-      return prefix.contains('<MPD') || prefix.contains(':MPD');
-    }
-    final looksLikeHtml = prefix.toLowerCase().startsWith('<!doctype') ||
-        prefix.toLowerCase().startsWith('<html') ||
-        prefix.toLowerCase().startsWith('<head') ||
-        prefix.toLowerCase().startsWith('<body');
-    if (looksLikeHtml) return false;
-    if (type.startsWith('video/')) return true;
-    if (path.endsWith('.mp4') || path.endsWith('.m4v') ||
-        path.endsWith('.webm') || path.endsWith('.mov')) {
-      return prefix.contains('ftyp') || prefix.toLowerCase().contains('webm');
-    }
-    return false;
-  }
-
   Future<void> validateMedia(
     List<CinemaStreamSource> output,
     Set<String> seen,
@@ -438,8 +575,14 @@ class _CinemaConnectorBase {
     required String cookie,
     int? quality,
     int depth = 0,
+    bool explicitMedia = false,
+    List<String>? diagnostics,
   }) async {
-    if ((uri.scheme != 'http' && uri.scheme != 'https') || !seen.add(uri.toString())) return;
+    if (uri.scheme != 'http' && uri.scheme != 'https') {
+      diagnostics?.add('تم تجاهل رابط ببروتوكول غير مدعوم');
+      return;
+    }
+    if (!seen.add(uri.toString())) return;
     final cookieForUri = cookieHeader(uri)[HttpHeaders.cookieHeader] ?? cookie;
     final headers = <String, String>{
       HttpHeaders.userAgentHeader: userAgent,
@@ -447,57 +590,78 @@ class _CinemaConnectorBase {
       if (cookieForUri.isNotEmpty) HttpHeaders.cookieHeader: cookieForUri,
     };
     try {
-      final probe = await transport.probe(uri, headers: headers);
-      if (!looksLikeMedia(uri, probe)) return;
-      final format = formatFor(uri, probe.contentType);
-      if (format == CinemaStreamFormat.hls && depth < 2) {
-        final playlist = await transport.get(uri, headers: headers);
-        if (playlist.statusCode < 200 || playlist.statusCode >= 400 ||
-            !playlist.body.trimLeft().startsWith('#EXTM3U')) return;
-        final lines = playlist.body.split(RegExp(r'\r?\n'));
-        var variants = 0;
-        for (var index = 0; index < lines.length; index++) {
-          final line = lines[index].trim();
-          if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
-          var next = '';
-          for (var nextIndex = index + 1; nextIndex < lines.length; nextIndex++) {
-            final candidate = lines[nextIndex].trim();
-            if (candidate.isNotEmpty && !candidate.startsWith('#')) {
-              next = candidate;
-              break;
-            }
-          }
-          if (next.isEmpty) continue;
-          final height = int.tryParse(
-            RegExp(r'RESOLUTION=\d+x(\d+)').firstMatch(line)?.group(1) ?? '',
-          );
-          await validateMedia(
-            output, seen, absolute(next, playlist.finalUri),
-            userAgent: userAgent,
-            referer: uri.toString(),
-            name: height == null ? name + ' (Auto)' : name + ' (' + height.toString() + 'p)',
-            cookie: cookie,
-            quality: height,
-            depth: depth + 1,
-          );
-          variants++;
-        }
-        if (variants > 0) return;
+      final validation = await _playbackEngine.validate(uri, headers: headers, explicitMedia: explicitMedia);
+      if (validation == null) {
+        diagnostics?.add('رُفض رابط غير مؤكد أو صفحة HTML بدل الوسائط');
+        return;
       }
-      output.add(CinemaStreamSource(
-        name: name,
-        url: uri.toString(),
-        format: format,
-        headers: headers,
-        quality: quality,
-      ));
-    } catch (_) {
-      // Invalid, expired, or blocked stream URLs are never offered to the player.
+      if (validation.format == CinemaStreamFormat.hls && depth < 2) {
+        try {
+          final playlist = await transport.get(uri, headers: headers);
+          final body = playlist.body.trimLeft();
+          final isPlaylist = body.startsWith('#EXTM3U');
+          final statusOk = playlist.statusCode >= 200 && playlist.statusCode < 400;
+          if (isPlaylist && statusOk) {
+            final lines = playlist.body.split(RegExp(r'\r?\n'));
+            var variants = 0;
+            for (var index = 0; index < lines.length; index++) {
+              final line = lines[index].trim();
+              if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+              var next = '';
+              for (var j = index + 1; j < lines.length; j++) {
+                final candidate = lines[j].trim();
+                if (candidate.isNotEmpty && !candidate.startsWith('#')) { next = candidate; break; }
+              }
+              if (next.isEmpty) continue;
+              final match = RegExp(r'RESOLUTION=[0-9]+x([0-9]+)').firstMatch(line);
+              final height = int.tryParse(match?.group(1) ?? '');
+              await validateMedia(output, seen, absolute(next, playlist.finalUri),
+                userAgent: userAgent, referer: uri.toString(),
+                name: height == null ? name + ' (Auto)' : name + ' (' + height.toString() + 'p)',
+                cookie: cookieForUri, quality: height, depth: depth + 1,
+                explicitMedia: true, diagnostics: diagnostics);
+              variants++;
+            }
+            if (variants > 0) return;
+            output.add(CinemaStreamSource(name: name, url: uri.toString(), format: validation.format,
+              headers: headers, quality: quality, verified: true));
+            return;
+          }
+          final lower = body.toLowerCase();
+          final html = lower.startsWith('<!doctype html') || lower.startsWith('<html') ||
+              lower.startsWith('<head') || lower.startsWith('<body') || lower.contains('just a moment');
+          if (html) { diagnostics?.add('أعاد عنوان HLS صفحة HTML أو صفحة حماية بدل قائمة تشغيل'); return; }
+          if (!isPlaylist && validation.verified) {
+            diagnostics?.add('لم يُرجع GET قائمة HLS صالحة (HTTP ' + playlist.statusCode.toString() + ')');
+            return;
+          }
+          if (playlist.statusCode == 404 || playlist.statusCode == 410) {
+            diagnostics?.add('رابط HLS غير موجود (HTTP ' + playlist.statusCode.toString() + ')');
+            return;
+          }
+          output.add(CinemaStreamSource(name: name, url: uri.toString(), format: validation.format,
+            headers: headers, quality: quality, verified: false,
+            verificationNote: validation.note ?? 'تعذر تأكيد قائمة HLS'));
+          diagnostics?.add('أُبقي رابط HLS مرشحًا غير مؤكد لتجربته داخل المشغل');
+          return;
+        } catch (error) {
+          diagnostics?.add('تعذرت قراءة قائمة HLS (' + error.runtimeType.toString() + ')');
+          output.add(CinemaStreamSource(name: name, url: uri.toString(), format: validation.format,
+            headers: headers, quality: quality, verified: false,
+            verificationNote: validation.note ?? 'تعذر تأكيد قائمة HLS'));
+          return;
+        }
+      }
+      output.add(CinemaStreamSource(name: name, url: uri.toString(), format: validation.format,
+        headers: headers, quality: quality, verified: validation.verified,
+        verificationNote: validation.note));
+    } catch (error) {
+      diagnostics?.add('تعذر تقييم مرشح تشغيل (' + error.runtimeType.toString() + ')');
     }
   }
 }
 
-class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalogConnector {
+class CinemaAkwamConnector extends _CinemaConnectorBase with _CinemaCatalogOperations implements CinemaCatalogConnector {
   CinemaAkwamConnector({super.transport});
   static final CinemaAkwamConnector instance = CinemaAkwamConnector();
   static const String _userAgent =
@@ -750,6 +914,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
     }
 
     final output = <CinemaStreamSource>[];
+    final diagnostics = <String>[];
     final seenMedia = <String>{};
     final visited = <String>{};
     final queued = <String>{};
@@ -762,10 +927,13 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
       pending.add((uri: uri, referer: referer, label: label, depth: depth));
     }
 
-    bool isMedia(Uri uri) => RegExp(
-      r'\.(m3u8|mpd|mp4|m4v|webm|mov)(?:[?&]|$)',
-      caseSensitive: false,
-    ).hasMatch(uri.path + '?' + uri.query);
+    bool isMedia(Uri uri) {
+      final path = uri.path.toLowerCase();
+      return path.endsWith('.m3u8') || path.endsWith('.mpd') ||
+          path.endsWith('.mp4') || path.endsWith('.m4v') ||
+          path.endsWith('.webm') || path.endsWith('.mov') ||
+          path.endsWith('.mkv') || path.endsWith('.ts');
+    }
 
     bool isPlayerPage(Uri uri) {
       final path = uri.path.toLowerCase();
@@ -788,14 +956,15 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
         response = item.depth == 0
             ? first
             : await fetch(item.uri, userAgent: _userAgent, referer: item.referer);
-      } catch (_) {
+      } catch (error) {
+        diagnostics.add('تعذر جلب صفحة سيرفر ' + item.uri.host + ' (' + error.runtimeType.toString() + ')');
         continue;
       }
 
       final document = html_parser.parse(response.body);
       final cookie = cookieHeader(response.finalUri)[HttpHeaders.cookieHeader] ?? '';
 
-      Future<void> consider(String raw, String label, {int? quality}) async {
+      Future<void> consider(String raw, String label, {int? quality, bool explicitMedia = false}) async {
         var value = raw.trim().replaceFirst(RegExp(r'''[)'";,]+$'''), '')
             .replaceAll('&amp;', '&')
             .replaceAll(r'\/', '/')
@@ -807,7 +976,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
         final target = absolute(value, response.finalUri).removeFragment();
         if (target == response.finalUri) return;
 
-        if (isMedia(target)) {
+        if (isMedia(target) || explicitMedia) {
           await validateMedia(
             output, seenMedia, target,
             userAgent: _userAgent,
@@ -815,6 +984,8 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
             name: label,
             cookie: cookie,
             quality: quality,
+            explicitMedia: explicitMedia || isMedia(target),
+            diagnostics: diagnostics,
           );
         } else if (isPlayerPage(target) || target.host != response.finalUri.host) {
           enqueue(target, response.finalUri.toString(), label, item.depth + 1);
@@ -832,6 +1003,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
         await consider(raw, item.label + ' · ' +
             (qualityText.isEmpty ? 'مشغل مباشر' : qualityText),
           quality: int.tryParse(RegExp(r'\d{3,4}').firstMatch(qualityText)?.group(0) ?? ''),
+          explicitMedia: true,
         );
       }
 
@@ -934,11 +1106,19 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
       }
     }
 
+    if (output.isEmpty) {
+      throw CinemaResolutionException(
+        'لم يعثر محرك السينما على رابط يمكن تأكيده أو تجربته داخل المشغل.',
+        diagnostics.isEmpty
+            ? const <String>['لم يعرض HTML رابط وسائط مباشرًا أو صفحة سيرفر قابلة للتتبع.']
+            : diagnostics,
+      );
+    }
     return output;
   }
 }
 
-class CinemaDimaToonConnector extends _CinemaConnectorBase implements CinemaCatalogConnector {
+class CinemaDimaToonConnector extends _CinemaConnectorBase with _CinemaCatalogOperations implements CinemaCatalogConnector {
   CinemaDimaToonConnector({super.transport});
   static final CinemaDimaToonConnector instance = CinemaDimaToonConnector();
   static const String _userAgent =
@@ -1067,7 +1247,9 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase implements CinemaCata
     final response = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
     final document = html_parser.parse(response.body);
     final raw = document.querySelector('video.easy-video-player > source')?.attributes['src']?.trim() ?? '';
-    if (raw.isEmpty) return const <CinemaStreamSource>[];
+    if (raw.isEmpty) {
+      throw const CinemaResolutionException('لم يعثر محلل Dima Toon على video/source في صفحة الحلقة.');
+    }
     final target = absolute(raw, response.finalUri);
     if (!target.path.toLowerCase().endsWith('.mp4') &&
         !target.path.toLowerCase().endsWith('.m3u8')) {
@@ -1080,7 +1262,11 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase implements CinemaCata
       referer: _baseUri.toString(),
       name: 'Dima Toon',
       cookie: cookieHeader(response.finalUri)[HttpHeaders.cookieHeader] ?? '',
+      explicitMedia: true,
     );
+    if (output.isEmpty) {
+      throw const CinemaResolutionException('رفض فحص رابط Dima Toon الصفحة أو تعذر تأكيد نوع الوسائط.');
+    }
     return output;
   }
 }

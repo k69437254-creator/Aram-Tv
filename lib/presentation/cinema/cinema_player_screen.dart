@@ -62,7 +62,12 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
               httpHeaders: widget.headers,
             );
       _controller = controller;
-      await controller.initialize();
+      await controller.initialize().timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw TimeoutException(
+          'لم يستجب مشغل الفيديو خلال 30 ثانية. قد يتطلب الرابط جلسة أو ترويسات إضافية أو قد انتهت صلاحيته.',
+        ),
+      );
       await controller.setLooping(false);
       final resumeKey = widget.resumeKey;
       if (resumeKey != null && resumeKey.isNotEmpty) {

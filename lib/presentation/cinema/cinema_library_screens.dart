@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../../services/cinema/cinema_models.dart';
+import '../../services/cinema/cinema_source_registry.dart';
 import 'cinema_player_screen.dart';
 import 'cinema_source_browser_screen.dart';
 
@@ -37,10 +38,24 @@ class _CinemaFavoritesScreenState extends State<CinemaFavoritesScreen> {
   Future<void> _open(Map<String, dynamic> item) async {
     final provider = cinemaProviderById(item['providerId']?.toString());
     final url = (item['url'] ?? '').toString();
-    if (provider == null || provider.apiOnly || url.isEmpty) {
+    if (provider == null || url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('لا يمكن فتح هذا العنصر؛ قد يكون المصدر غير متاح.'),
+        const SnackBar(content: Text('تعذر تحديد المصدر لهذا العنصر المحفوظ.')),
+      );
+      return;
+    }
+    final registration = CinemaSourceRegistry.byId(provider.id);
+    if (registration == null || !registration.isSupported) {
+      final reason = registration?.technicalNote ?? registration?.status.labelAr ??
+          'لا يوجد تسجيل موصل لهذا المصدر';
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('المصدر غير مدعوم داخل محرك السينما'),
+          content: Text('${provider.name}\n$reason'),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('حسنًا')),
+          ],
         ),
       );
       return;

@@ -182,11 +182,49 @@ void main() {
         },
       );
       final connector = CinemaAkwamConnector(transport: transport);
-      final streams = await connector.resolve('https://akwam.ss/movie/demo');
-      expect(streams, isEmpty);
+      await expectLater(
+        connector.resolve('https://akwam.ss/movie/demo'),
+        throwsA(isA<CinemaResolutionException>()),
+      );
     });
 
-    test('resolve rejects links when the media probe is forbidden', () async {
+    test('resolve retains signed MP4 when the server rejects Range', () async {
+      const streamUrl = 'https://cdn.example/signed/video.mp4?token=temporary';
+      final transport = _FakeTransport(
+        pages: <String, String>{'/movie/demo': '<video><source src="$streamUrl"></video>'},
+        probes: const <String, CinemaProbeResponse>{
+          streamUrl: CinemaProbeResponse(statusCode: 416, contentType: 'video/mp4', prefix: ''),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/demo');
+      expect(streams, hasLength(1));
+      expect(streams.single.verified, isFalse);
+      expect(streams.single.url, streamUrl);
+      expect(streams.single.headers.entries.any((entry) => entry.key.toLowerCase() == 'referer' &&
+          entry.value == 'https://akwam.ss/movie/demo'), isTrue);
+      expect(streams.single.headers.keys.any((key) => key.toLowerCase() == 'user-agent'), isTrue);
+    });
+
+    test('resolve continues to the next server after a bad first candidate', () async {
+      const valid = 'https://cdn.example/final/alt.mp4';
+      final transport = _FakeTransport(
+        pages: <String, String>{
+          '/movie/multi': '<a class="link-show" href="/watch/bad">1</a><a class="link-show" href="/watch/good">2</a>',
+          '/watch/bad': '<video><source src="https://cdn.example/expired.mp4"></video>',
+          '/watch/good': '<video><source src="$valid"></video>',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          'https://cdn.example/expired.mp4': CinemaProbeResponse(statusCode: 404, contentType: 'text/html', prefix: '<html>not found</html>'),
+          valid: CinemaProbeResponse(statusCode: 206, contentType: 'video/mp4', prefix: '....ftypisom'),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/multi');
+      expect(streams.map((item) => item.url), contains(valid));
+    });
+
+    test('resolve preserves an explicit media candidate when the probe is forbidden', () async {
       const streamUrl = 'https://cdn.example/private/video.mp4';
       final transport = _FakeTransport(
         pages: <String, String>{
@@ -203,7 +241,12 @@ void main() {
       );
       final connector = CinemaAkwamConnector(transport: transport);
       final streams = await connector.resolve('https://akwam.ss/movie/demo');
-      expect(streams, isEmpty);
+      expect(streams, hasLength(1));
+      expect(streams.single.url, streamUrl);
+      expect(streams.single.verified, isFalse);
+      expect(streams.single.verificationNote, isNotNull);
+      expect(transport.requestHeaders.any((headers) =>
+          headers.keys.any((key) => key.toLowerCase() == 'referer')), isTrue);
     });
   });
 
