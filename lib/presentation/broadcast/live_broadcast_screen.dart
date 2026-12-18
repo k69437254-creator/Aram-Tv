@@ -3,11 +3,21 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../bein_sports_screen.dart';
 import '../matches/sports_source_picker_screen.dart';
+import 'syria_live_screen.dart';
+import 'tv_garden_sports_screen.dart';
 import '../phone/screens/phone_home_screen.dart';
 import '../phone/screens/vip_screen.dart';
 import '../tv/screens/tv_home_screen.dart';
 
-enum _BroadcastDestination { aramChannels, openChannels, beinSports, vip }
+enum _BroadcastDestination {
+  aramChannels,
+  openChannels,
+  beinSports,
+  vip,
+  syriaLive,
+  arabSports,
+  worldSports,
+}
 
 class _BroadcastSectionInfo {
   const _BroadcastSectionInfo({
@@ -74,6 +84,30 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       accent: Color(0xFFF0D397),
       gradient: [Color(0xFF302416), Color(0xFF171827)],
     ),
+    _BroadcastSectionInfo(
+      destination: _BroadcastDestination.syriaLive,
+      title: 'مباريات سوريا لايف',
+      subtitle: 'المباريات المباشرة والقادمة',
+      icon: Icons.sports_soccer_rounded,
+      accent: Color(0xFFFF8A80),
+      gradient: [Color(0xFF311F27), Color(0xFF101722)],
+    ),
+    _BroadcastSectionInfo(
+      destination: _BroadcastDestination.arabSports,
+      title: 'قنوات رياضية عربية',
+      subtitle: 'قنوات رياضية عربية من TVgarden',
+      icon: Icons.sports_rounded,
+      accent: Color(0xFF67D6C4),
+      gradient: [Color(0xFF153331), Color(0xFF101722)],
+    ),
+    _BroadcastSectionInfo(
+      destination: _BroadcastDestination.worldSports,
+      title: 'قنوات رياضية عالمية',
+      subtitle: 'قائمة رياضية عالمية عبر TVgarden',
+      icon: Icons.public_rounded,
+      accent: Color(0xFF93B9FF),
+      gradient: [Color(0xFF1B2940), Color(0xFF101722)],
+    ),
   ];
 
   void _returnToHub() {
@@ -91,6 +125,12 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
         return BeinSportsScreen(isTv: widget.isTv);
       case _BroadcastDestination.vip:
         return VipScreen(isTv: widget.isTv, onExit: _returnToHub);
+      case _BroadcastDestination.syriaLive:
+        return SyriaLiveScreen(isTv: widget.isTv);
+      case _BroadcastDestination.arabSports:
+        return TvGardenSportsScreen(isTv: widget.isTv, arabicOnly: true);
+      case _BroadcastDestination.worldSports:
+        return TvGardenSportsScreen(isTv: widget.isTv, arabicOnly: false);
     }
   }
 
