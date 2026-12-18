@@ -719,7 +719,8 @@ class SyriaLiveService {
           cfDomains: cfDomains,
           cfPools: cfPools,
         );
-        final streamUri = streamUrl == null ? null : Uri.tryParse(streamUrl);
+        if (streamUrl == null) continue;
+        final streamUri = Uri.tryParse(streamUrl);
         if (streamUri == null ||
             !streamUri.hasAuthority ||
             !(streamUri.isScheme('http') || streamUri.isScheme('https'))) {
