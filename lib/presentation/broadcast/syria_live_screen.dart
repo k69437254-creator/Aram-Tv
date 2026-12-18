@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/live/live_source_player.dart';
 import '../../services/live/syria_live_service.dart';
+import '../widgets/web_stream_resolver_screen.dart';
 
 class SyriaLiveScreen extends ConsumerStatefulWidget {
   const SyriaLiveScreen({super.key, required this.isTv});
@@ -96,6 +97,33 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
     }
   }
 
+  Future<void> _openBrowserResolver(SyriaLiveMatch match) async {
+    try {
+      final resolved = await Navigator.of(context).push<WebResolvedMedia>(
+        MaterialPageRoute<WebResolvedMedia>(
+          builder: (_) => WebStreamResolverScreen(
+            title: '${match.title} • Flash',
+            initialUrl: match.url,
+          ),
+        ),
+      );
+      if (resolved == null || !mounted) return;
+      await _playStream(
+        match,
+        SyriaLiveStream(
+          name: resolved.name,
+          url: resolved.url,
+          headers: resolved.headers,
+          forceHls: resolved.name == 'قائمة بث HLS',
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() => _streamError = 'تعذّر فتح مشغّل المصدر: $error');
+      }
+    }
+  }
+
   Future<void> _playStream(SyriaLiveMatch match, SyriaLiveStream stream) async {
     if (_playingId != null) return;
     setState(() {
@@ -113,6 +141,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
         streamUrl: stream.url,
         logoUrl: match.posterUrl,
         headers: stream.headers,
+        forceHls: stream.forceHls,
       );
     } catch (error) {
       if (mounted)
@@ -332,13 +361,21 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
               _streamError!,
               style: const TextStyle(color: Color(0xFFFFA7A7), fontSize: 12),
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () => _selectMatch(match, forceReload: true),
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('إعادة المحاولة'),
-              ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: <Widget>[
+                TextButton.icon(
+                  onPressed: () => _selectMatch(match, forceReload: true),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('إعادة المحاولة'),
+                ),
+                TextButton.icon(
+                  onPressed: () => _openBrowserResolver(match),
+                  icon: const Icon(Icons.open_in_browser_rounded),
+                  label: const Text('فتح صفحة البث داخل أرام'),
+                ),
+              ],
             ),
           ],
         ),

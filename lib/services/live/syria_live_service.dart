@@ -35,11 +35,13 @@ class SyriaLiveStream {
     required this.name,
     required this.url,
     this.headers = const <String, String>{},
+    this.forceHls = false,
   });
 
   final String name;
   final String url;
   final Map<String, String> headers;
+  final bool forceHls;
 }
 
 class SyriaLiveException implements Exception {
@@ -216,6 +218,7 @@ class SyriaLiveService {
           SyriaLiveStream(
             name: signed.name,
             url: signed.url,
+            forceHls: signed.forceHls,
             headers: Map<String, String>.unmodifiable(<String, String>{
               'User-Agent': _userAgent,
               'Origin': _origin(actualUrl),
@@ -716,7 +719,12 @@ class SyriaLiveService {
           cfDomains: cfDomains,
           cfPools: cfPools,
         );
-        if (streamUrl == null || _validMediaUrl(streamUrl) == null) continue;
+        final streamUri = streamUrl == null ? null : Uri.tryParse(streamUrl);
+        if (streamUri == null ||
+            !streamUri.hasAuthority ||
+            !(streamUri.isScheme('http') || streamUri.isScheme('https'))) {
+          continue;
+        }
         results.add(
           SyriaLiveStream(
             name: name.isEmpty ? 'السيرفر ${i + 1}' : name,
@@ -725,6 +733,7 @@ class SyriaLiveService {
               'Origin': _origin(pageUrl),
               'User-Agent': _userAgent,
             },
+            forceHls: true,
           ),
         );
       }
@@ -746,7 +755,8 @@ class SyriaLiveService {
     if (cfw != null && cfPools is Map) {
       final pool = cfPools[cfw.group(1)];
       if (pool is List && pool.isNotEmpty) {
-        final domain = _string(pool.first).replaceFirst(RegExp(r'/+$'), '');
+        final selectedPoolHost = pool[Random.secure().nextInt(pool.length)];
+        final domain = _string(selectedPoolHost).replaceFirst(RegExp(r'/+$'), '');
         final signed = _signedPath(
           domain,
           'kooora/${cfw.group(2)}',

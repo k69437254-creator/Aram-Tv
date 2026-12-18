@@ -7,6 +7,7 @@ import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import 'cinema_player_screen.dart';
+import '../widgets/web_stream_resolver_screen.dart';
 
 class CinemaDetailsScreen extends StatefulWidget {
   const CinemaDetailsScreen({super.key, required this.work});
@@ -33,7 +34,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     unawaited(_load());
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -54,23 +58,28 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           .timeout(
             const Duration(seconds: 22),
             onTimeout: () => throw TimeoutException(
-              'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 22 ثانية. تحقق من الاتصال ثم أعد المحاولة.',
+              'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 22 ثانية. '
+              'يمكن فتح صفحة المصدر داخل المتصفح المدمج.',
             ),
           );
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _connector = connector;
         _details = details;
         _favorite = CinemaLibraryService.isBookmarked(widget.work.url);
-        _loading = false;
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        _loading = false;
         _error = error;
       });
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -83,6 +92,35 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       await CinemaLibraryService.saveBookmark(details.work.toMap());
     }
     if (mounted) setState(() => _favorite = !_favorite);
+  }
+
+  Future<void> _openBrowserResolver(String pageUrl, String title) async {
+    try {
+      final resolved = await Navigator.of(context).push<WebResolvedMedia>(
+        MaterialPageRoute<WebResolvedMedia>(
+          builder: (_) => WebStreamResolverScreen(
+            title: title,
+            initialUrl: pageUrl,
+          ),
+        ),
+      );
+      if (resolved == null || !mounted) return;
+      final reopenSource = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => CinemaPlayerScreen(
+            title: title,
+            streamUrl: resolved.url,
+            headers: resolved.headers,
+            resumeKey: pageUrl,
+          ),
+        ),
+      );
+      if (reopenSource == true && mounted) {
+        await _openBrowserResolver(pageUrl, title);
+      }
+    } catch (error) {
+      if (mounted) _message('تعذر فتح صفحة المصدر: $error');
+    }
   }
 
   Future<void> _play(CinemaEpisode? episode) async {
@@ -105,15 +143,11 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       if (!mounted) return;
       if (sources.isEmpty) {
         setState(() => _resolving = false);
-        _message(
-          'لم يعثر المحرك على رابط تشغيل. تحقق من حالة المصدر أو جرّب لاحقًا.',
-        );
+        _message('لم يظهر رابط ثابت؛ سيتم فتح صفحة المصدر لاستخراج طلبات المشغّل الفعلية.');
+        await _openBrowserResolver(pageUrl, title);
         return;
       }
-      // Start with the first discovered source immediately; the native player
-      // receives all remaining sources as fallbacks and retries them on error.
       final selected = sources.first;
-      if (!mounted) return;
       setState(() => _resolving = false);
       await CinemaLibraryService.addHistory(<String, dynamic>{
         ...details.work.toMap(),
@@ -123,8 +157,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         'episodeTitle': episode?.title ?? '',
       });
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
+      final reopenSource = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
             title: title,
             streamUrl: selected.url,
@@ -137,10 +171,14 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ),
         ),
       );
+      if (reopenSource == true && mounted) {
+        await _openBrowserResolver(pageUrl, title);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _resolving = false);
-      _message('تعذر استخراج رابط تشغيل: ' + error.toString());
+      _message('تعذر الاستخراج الآلي؛ افتح صفحة المصدر لإكمال اختيار السيرفر.');
+      await _openBrowserResolver(pageUrl, title);
     }
   }
 
@@ -379,11 +417,32 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         ],
       ),
       body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppColors.accentPrimary),
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const CircularProgressIndicator(color: AppColors.accentPrimary),
+                  const SizedBox(height: 14),
+                  TextButton.icon(
+                    onPressed: () => _openBrowserResolver(
+                      widget.work.url,
+                      widget.work.title,
+                    ),
+                    icon: const Icon(Icons.open_in_browser_rounded),
+                    label: const Text('فتح المصدر دون انتظار التفاصيل'),
+                  ),
+                ],
+              ),
             )
           : _error != null
-          ? _ErrorState(message: _error.toString(), onRetry: _load)
+          ? _ErrorState(
+              message: _error.toString(),
+              onRetry: _load,
+              onOpenSource: () => _openBrowserResolver(
+                widget.work.url,
+                widget.work.title,
+              ),
+            )
           : details == null
           ? const Center(child: Text('لا توجد تفاصيل متاحة.'))
           : _buildDetails(details),
@@ -684,9 +743,14 @@ class _BackdropFallback extends StatelessWidget {
 }
 
 class _ErrorState extends StatelessWidget {
-  const _ErrorState({required this.message, required this.onRetry});
+  const _ErrorState({
+    required this.message,
+    required this.onRetry,
+    required this.onOpenSource,
+  });
   final String message;
   final VoidCallback onRetry;
+  final VoidCallback onOpenSource;
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
@@ -717,6 +781,12 @@ class _ErrorState extends StatelessWidget {
           OutlinedButton(
             onPressed: onRetry,
             child: const Text('إعادة المحاولة'),
+          ),
+          const SizedBox(height: 7),
+          TextButton.icon(
+            onPressed: onOpenSource,
+            icon: const Icon(Icons.open_in_browser_rounded),
+            label: const Text('فتح صفحة المصدر داخل أرام'),
           ),
         ],
       ),

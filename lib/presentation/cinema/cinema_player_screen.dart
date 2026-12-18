@@ -274,10 +274,10 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     _scheduleHideControls();
   }
 
-  Future<void> _close() async {
+  Future<void> _close({bool openSource = false}) async {
     await _persistPosition();
     await _restorePlaybackOrientation();
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) Navigator.of(context).pop(openSource);
   }
 
   @override
@@ -304,7 +304,13 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
           alignment: Alignment.center,
           children: <Widget>[
             if (_error != null)
-              _PlayerError(message: _error.toString(), onBack: _close)
+              _PlayerError(
+                message: _error.toString(),
+                onBack: _close,
+                onOpenSource: widget.resumeKey == null
+                    ? null
+                    : () => _close(openSource: true),
+              )
             else if (!_ready || controller == null)
               const Center(
                 child: CircularProgressIndicator(
@@ -483,9 +489,14 @@ class _CinemaPlaybackCandidate {
 }
 
 class _PlayerError extends StatelessWidget {
-  const _PlayerError({required this.message, required this.onBack});
+  const _PlayerError({
+    required this.message,
+    required this.onBack,
+    this.onOpenSource,
+  });
   final String message;
   final VoidCallback onBack;
+  final VoidCallback? onOpenSource;
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
@@ -516,6 +527,14 @@ class _PlayerError extends StatelessWidget {
             icon: const Icon(Icons.arrow_back),
             label: const Text('العودة للتفاصيل'),
           ),
+          if (onOpenSource != null) ...<Widget>[
+            const SizedBox(height: 7),
+            TextButton.icon(
+              onPressed: onOpenSource,
+              icon: const Icon(Icons.open_in_browser_rounded),
+              label: const Text('إعادة الاستخراج من صفحة المصدر'),
+            ),
+          ],
         ],
       ),
     ),
