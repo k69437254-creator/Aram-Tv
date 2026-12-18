@@ -64,9 +64,11 @@ class YacineTvService {
   static const String _streamUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36';
+  // Use the valid upstream fallback Referer origin for sources without one.
+  static const String _defaultStreamReferer = 'http://yacinneeee.live';
   static const int _maxResponseBytes = 8 * 1024 * 1024;
   static const String _connectionError =
-      'تعذّر الوصول إلى عناوين Yacine TV الحالية أو اكتشاف عنوان بديل. '
+      'تعذّر الوصول إلى مصدر القنوات الحالي أو اكتشاف عنوان بديل. '
       'تحقق من الإنترنت ثم اضغط إعادة المحاولة.';
 
   static String _cachedApiUrl = _defaultApiUrl;
@@ -119,30 +121,8 @@ class YacineTvService {
       }
       if (!seen.add(uri.toString())) continue;
 
-      final headers = <String, String>{};
-      final rawHeaders = item['headers'];
-      if (rawHeaders is Map) {
-        for (final entry in rawHeaders.entries) {
-          final key = entry.key.toString().trim();
-          final value = entry.value;
-          if (key.isEmpty || value is! String || value.trim().isEmpty) continue;
-          if (key.contains('\n') ||
-              key.contains('\r') ||
-              value.contains('\n') ||
-              value.contains('\r')) {
-            continue;
-          }
-          headers[key] = value.trim();
-        }
-      }
-      if (_headerValue(headers, 'user-agent') == null) {
-        headers['User-Agent'] = _streamUserAgent;
-      }
-
-      final referer =
-          _headerValue(headers, 'referer') ??
-          _headerValue(headers, 'referrer') ??
-          '';
+      final headers = normalizeStreamHeaders(item['headers']);
+      final referer = _headerValue(headers, 'referer') ?? _defaultStreamReferer;
       final userAgent = _headerValue(headers, 'user-agent') ?? _streamUserAgent;
       final resolvedUrl = await _resolveKnownRedirect(
         uri.toString(),
@@ -161,10 +141,43 @@ class YacineTvService {
     return result;
   }
 
-  /// Force endpoint refresh from Firebase Remote Config. The VIP UI calls this
+  /// Force endpoint refresh from Firebase Remote Config. The channel UI calls this
   /// without requiring the user to find or paste an API/M3U address.
   Future<void> refreshApiEndpoint() async {
     await _syncDynamicApiUrl();
+  }
+
+  /// Canonicalize headers from the live API and preserve the upstream fallback
+  /// Referer. The fallback matters both when resolving redirects and in playback.
+  static Map<String, String> normalizeStreamHeaders(dynamic rawHeaders) {
+    final headers = <String, String>{};
+    if (rawHeaders is Map) {
+      for (final entry in rawHeaders.entries) {
+        final key = entry.key.toString().trim();
+        final value = entry.value;
+        if (key.isEmpty || value is! String || value.trim().isEmpty) continue;
+        if (key.contains('\n') ||
+            key.contains('\r') ||
+            value.contains('\n') ||
+            value.contains('\r')) {
+          continue;
+        }
+        headers[key] = value.trim();
+      }
+    }
+
+    final userAgent = _headerValue(headers, 'user-agent') ?? _streamUserAgent;
+    final referer =
+        _headerValue(headers, 'referer') ??
+        _headerValue(headers, 'referrer') ??
+        _defaultStreamReferer;
+    headers.removeWhere((key, _) {
+      final lower = key.toLowerCase();
+      return lower == 'user-agent' || lower == 'referer' || lower == 'referrer';
+    });
+    headers['User-Agent'] = userAgent;
+    headers['Referer'] = referer;
+    return headers;
   }
 
   /// Match the upstream Yacine provider's stream-list request order:
@@ -493,7 +506,7 @@ class YacineTvService {
     );
     final plainText = utf8.decode(plainBytes, allowMalformed: true).trim();
     if (!(plainText.startsWith('{') || plainText.startsWith('['))) {
-      throw const FormatException('Yacine response could not be decoded.');
+      throw const FormatException('تعذّر فك استجابة مصدر القنوات.');
     }
     return jsonDecode(plainText);
   }
@@ -524,8 +537,18 @@ class YacineTvService {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.userAgentHeader, userAgent);
       request.headers.set(HttpHeaders.acceptHeader, '*/*');
-      if (referer.isNotEmpty)
-        request.headers.set(HttpHeaders.refererHeader, referer);
+      request.headers.set(HttpHeaders.refererHeader, referer);
+      // Match the upstream resolver's browser-like navigation headers. Some
+      // redirect endpoints reject a bare HTTP client even with a valid URL.
+      request.headers.set(
+        'sec-ch-ua',
+        '"Chromium";v="91", " Not;A Brand";v="99"',
+      );
+      request.headers.set('sec-ch-ua-mobile', '?0');
+      request.headers.set('sec-fetch-mode', 'navigate');
+      request.headers.set('sec-fetch-user', '?1');
+      request.headers.set('sec-fetch-dest', 'video');
+      request.persistentConnection = false;
       final response = await request.close().timeout(
         const Duration(seconds: 8),
       );

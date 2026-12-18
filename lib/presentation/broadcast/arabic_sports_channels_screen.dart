@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/live/live_source_player.dart';
-import '../../services/live/tv_garden_sports_service.dart';
+import '../../services/live/arabic_sports_channels_service.dart';
 
-class TvGardenSportsScreen extends ConsumerStatefulWidget {
-  const TvGardenSportsScreen({
+class ArabicSportsChannelsScreen extends ConsumerStatefulWidget {
+  const ArabicSportsChannelsScreen({
     super.key,
     required this.isTv,
     required this.arabicOnly,
@@ -16,15 +16,16 @@ class TvGardenSportsScreen extends ConsumerStatefulWidget {
   final bool arabicOnly;
 
   @override
-  ConsumerState<TvGardenSportsScreen> createState() =>
-      _TvGardenSportsScreenState();
+  ConsumerState<ArabicSportsChannelsScreen> createState() =>
+      _ArabicSportsChannelsScreenState();
 }
 
-class _TvGardenSportsScreenState extends ConsumerState<TvGardenSportsScreen> {
-  final TvGardenSportsService _service = TvGardenSportsService();
+class _ArabicSportsChannelsScreenState
+    extends ConsumerState<ArabicSportsChannelsScreen> {
+  final ArabicSportsChannelsService _service = ArabicSportsChannelsService();
   final TextEditingController _searchController = TextEditingController();
-  List<TvGardenSportsChannel> _channels = const <TvGardenSportsChannel>[];
-  TvGardenSportsChannel? _selectedChannel;
+  List<ArabicSportsChannel> _channels = const <ArabicSportsChannel>[];
+  ArabicSportsChannel? _selectedChannel;
   bool _loading = false;
   String? _error;
   String? _playingUrl;
@@ -35,7 +36,7 @@ class _TvGardenSportsScreenState extends ConsumerState<TvGardenSportsScreen> {
   String get _sourceKey =>
       widget.arabicOnly ? 'tvgarden_arabic_sports' : 'tvgarden_world_sports';
   String get _sourceName =>
-      widget.arabicOnly ? 'TVgarden • رياضة عربية' : 'TVgarden • رياضة عالمية';
+      widget.arabicOnly ? 'قنوات رياضية عربية' : 'قنوات رياضية عربية';
 
   @override
   void initState() {
@@ -69,7 +70,7 @@ class _TvGardenSportsScreenState extends ConsumerState<TvGardenSportsScreen> {
     }
   }
 
-  List<TvGardenSportsChannel> get _filteredChannels {
+  List<ArabicSportsChannel> get _filteredChannels {
     final query = _query.trim().toLowerCase();
     if (query.isEmpty) return _channels;
     return _channels
@@ -83,8 +84,8 @@ class _TvGardenSportsScreenState extends ConsumerState<TvGardenSportsScreen> {
   }
 
   Future<void> _playStream(
-    TvGardenSportsChannel channel,
-    TvGardenSportsStream stream,
+    ArabicSportsChannel channel,
+    ArabicSportsStream stream,
   ) async {
     if (_playingUrl != null) return;
     setState(() {
@@ -240,7 +241,7 @@ class _TvGardenSportsScreenState extends ConsumerState<TvGardenSportsScreen> {
     );
   }
 
-  Widget _channelCard(TvGardenSportsChannel channel) {
+  Widget _channelCard(ArabicSportsChannel channel) {
     final selected = _selectedChannel?.id == channel.id;
     return Container(
       decoration: BoxDecoration(
@@ -308,7 +309,7 @@ class _TvGardenSportsScreenState extends ConsumerState<TvGardenSportsScreen> {
     );
   }
 
-  Widget _streamChoices(TvGardenSportsChannel channel) {
+  Widget _streamChoices(ArabicSportsChannel channel) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(

@@ -184,7 +184,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
           .read(satelliteRepoProvider)
           .upsert(
             id: 'sat_yacine_vip',
-            name: 'Yacine VIP',
+            name: 'VIP2',
             orbitalPosition: 0,
             isEnabled: true,
           );
@@ -198,7 +198,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
             symbolRateKs: 0,
             fec: 'Auto',
             standard: BroadcastStandard.dvbS2,
-            label: 'Yacine VIP',
+            label: 'VIP2',
           );
 
       final channelId = YacineTvService.stableChannelId(
@@ -244,13 +244,13 @@ class _VipScreenState extends ConsumerState<VipScreen> {
 
   String _messageFrom(Object error) {
     if (error is YacineTvException) return error.message;
-    return 'تعذّر تحميل بيانات VIP حالياً. تحقق من الاتصال ومصدر الخدمة.';
+    return 'تعذّر تحميل بيانات القنوات حالياً. تحقق من الاتصال ثم أعد المحاولة.';
   }
 
   @override
   Widget build(BuildContext context) {
     final title = switch (_page) {
-      _VipPage.categories => 'VIP — Yacine TV',
+      _VipPage.categories => 'VIP2',
       _VipPage.channels => _selectedCategory?.name ?? 'قنوات VIP',
       _VipPage.servers => _selectedChannel?.name ?? 'سيرفرات التشغيل',
     };
@@ -267,7 +267,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'اكتشاف عنوان Yacine مجدداً',
+            tooltip: 'تحديث مصدر القنوات',
             onPressed: _loading ? null : _refreshApiSource,
             icon: const Icon(Icons.sync_rounded),
           ),
@@ -286,7 +286,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
                   CircularProgressIndicator(color: AppColors.accentGold),
                   SizedBox(height: 14),
                   Text(
-                    'جارٍ جلب بيانات Yacine TV…',
+                    'جارٍ جلب القنوات…',
                     style: TextStyle(color: AppColors.textSecondary),
                   ),
                 ],
@@ -331,7 +331,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
               OutlinedButton.icon(
                 onPressed: _refreshApiSource,
                 icon: const Icon(Icons.sync_rounded),
-                label: const Text('إعادة اكتشاف عنوان Yacine'),
+                label: const Text('تحديث مصدر القنوات'),
               ),
             ],
           ),

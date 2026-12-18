@@ -72,14 +72,14 @@ class OscarLiveBridge(context: Context) {
                         ensureAnonymousToken(force = true)
                         mapOf("ready" to true)
                     }
-                    else -> throw IllegalArgumentException("Unsupported Oscar TV method")
+                    else -> throw IllegalArgumentException("Unsupported live-source method")
                 }
                 mainHandler.post { result.success(value) }
             } catch (error: Exception) {
                 val message = when (error) {
-                    is ApiHttpException -> "تعذّر الاتصال بمصدر أوسكار (HTTP ${error.statusCode})."
+                    is ApiHttpException -> "تعذّر الاتصال بمصدر القنوات (HTTP ${error.statusCode})."
                     else -> error.message?.takeIf { it.isNotBlank() }
-                        ?: "تعذّر تحميل قنوات أوسكار حالياً."
+                        ?: "تعذّر تحميل القنوات حالياً."
                 }
                 Log.w(TAG, "Oscar live request failed: ${error.javaClass.simpleName}")
                 mainHandler.post { result.error("OSCAR_LIVE_ERROR", message, null) }
@@ -96,7 +96,7 @@ class OscarLiveBridge(context: Context) {
             val item = array.optJSONObject(index) ?: continue
             val id = item.optString("id").trim()
             val name = item.optString("name").trim().ifEmpty {
-                item.optString("title_ar").trim().ifEmpty { "قناة أوسكار" }
+                item.optString("title_ar").trim().ifEmpty { "قناة مباشرة" }
             }
             if (id.isEmpty()) continue
             val logo = imageUrl(item.optString("logo").ifEmpty { item.optString("cover") })
@@ -129,9 +129,9 @@ class OscarLiveBridge(context: Context) {
             response = appGetSmart("/api/channels/show.php", mapOf("id" to channelId))
             channel = try { parseJsonObject(response).optJSONObject("data") } catch (_: Exception) { null }
         }
-        channel = channel ?: throw IllegalStateException("لم يُرجع مصدر أوسكار تفاصيل القناة.")
+        channel = channel ?: throw IllegalStateException("لم يُرجع المصدر تفاصيل القناة.")
         val numericChannelId = channel.optString("id", channelId).toIntOrNull() ?: channelId.toIntOrNull()
-        val channelName = channel.optString("name").ifBlank { "قناة أوسكار" }
+        val channelName = channel.optString("name").ifBlank { "قناة مباشرة" }
         val rawStreams = channel.optJSONArray("streams") ?: JSONArray()
         val streams = ArrayList<Map<String, Any?>>()
         val seen = HashSet<String>()
@@ -365,7 +365,7 @@ class OscarLiveBridge(context: Context) {
         val challengeBody = JSONObject().put("device_id", deviceId).toString()
         val challengeText = requestText("$mainUrl$challengePath", "POST", challengeHeaders, challengeBody)
         val challenge = parseJsonObject(challengeText).optString("challenge")
-        require(challenge.isNotBlank()) { "أوسكار لم يُرجع تحدّي تسجيل صالحاً." }
+        require(challenge.isNotBlank()) { "لم يُرجع المصدر تحدّي تسجيل صالحاً." }
 
         val registerPath = "/api/v3/devices/register.php"
         val registerTs = (System.currentTimeMillis() / 1000L).toString()
@@ -399,7 +399,7 @@ class OscarLiveBridge(context: Context) {
         v3KeyId = root.optString("key_id").takeIf { it.isNotBlank() }
         v3DeviceSecret = root.optString("device_secret").takeIf { it.isNotBlank() }
         require(!v3KeyId.isNullOrBlank() && !v3DeviceSecret.isNullOrBlank()) {
-            "تعذّر تهيئة جلسة تشغيل أوسكار."
+            "تعذّر تهيئة جلسة التشغيل."
         }
     }
 
@@ -408,8 +408,8 @@ class OscarLiveBridge(context: Context) {
         if (!trimmed.startsWith("{")) return response
         val encrypted = try { JSONObject(trimmed) } catch (_: Exception) { return response }
         if (!encrypted.has("ciphertext") || !encrypted.has("iv")) return response
-        val keyId = v3KeyId ?: throw IllegalStateException("جلسة أوسكار غير جاهزة.")
-        val secretHex = v3DeviceSecret ?: throw IllegalStateException("مفتاح جلسة أوسكار غير جاهز.")
+        val keyId = v3KeyId ?: throw IllegalStateException("جلسة التشغيل غير جاهزة.")
+        val secretHex = v3DeviceSecret ?: throw IllegalStateException("مفتاح جلسة التشغيل غير جاهز.")
         val hmac = Mac.getInstance("HmacSHA256")
         hmac.init(SecretKeySpec(hexToBytes(secretHex), "HmacSHA256"))
         val aesKey = hmac.doFinal("oscar-resp-v1|$keyId|$nonce|$ts".toByteArray(StandardCharsets.UTF_8))
@@ -424,7 +424,7 @@ class OscarLiveBridge(context: Context) {
     }
 
     private fun signV3(message: String): String {
-        val privateKey: PrivateKey = keyPair?.private ?: throw IllegalStateException("مفتاح توقيع أوسكار غير جاهز.")
+        val privateKey: PrivateKey = keyPair?.private ?: throw IllegalStateException("مفتاح التوقيع غير جاهز.")
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(privateKey)
         signer.update(message.toByteArray(StandardCharsets.UTF_8))
@@ -488,7 +488,7 @@ class OscarLiveBridge(context: Context) {
             val count = read(buffer)
             if (count < 0) break
             total += count
-            if (total > maxBytes) throw IllegalStateException("استجابة أوسكار أكبر من الحد المسموح.")
+            if (total > maxBytes) throw IllegalStateException("الاستجابة أكبر من الحد المسموح.")
             output.write(buffer, 0, count)
         }
         return output.toByteArray()
@@ -541,7 +541,7 @@ class OscarLiveBridge(context: Context) {
     private fun parseJsonObject(body: String): JSONObject = try {
         JSONObject(body.trim())
     } catch (error: Exception) {
-        throw IllegalStateException("استجابة أوسكار ليست JSON صالحاً.")
+        throw IllegalStateException("استجابة المصدر ليست JSON صالحاً.")
     }
 
     private fun imageUrl(path: String?): String? {
@@ -587,7 +587,7 @@ class OscarLiveBridge(context: Context) {
 
     private fun hexToBytes(value: String): ByteArray {
         val clean = value.trim()
-        require(clean.length % 2 == 0 && clean.all { it.digitToIntOrNull(16) != null }) { "مفتاح جلسة أوسكار غير صالح." }
+        require(clean.length % 2 == 0 && clean.all { it.digitToIntOrNull(16) != null }) { "مفتاح الجلسة غير صالح." }
         return ByteArray(clean.length / 2) { index -> clean.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
     }
 

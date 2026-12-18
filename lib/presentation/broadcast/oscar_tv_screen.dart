@@ -54,7 +54,7 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
       setState(() {
         _channels = channels;
         if (channels.isEmpty) {
-          _error = 'لم يُرجع مصدر أوسكار أي قنوات مباشرة حالياً.';
+          _error = 'لم يُرجع المصدر أي قنوات مباشرة حالياً.';
         }
       });
     } catch (error) {
@@ -104,7 +104,7 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
       setState(() {
         _streams = streams;
         if (streams.isEmpty) {
-          _streamError = 'لم يُرجع أوسكار روابط تشغيل لهذه القناة حالياً. جرّب تحديثها لاحقاً.';
+          _streamError = 'لم يُرجع المصدر روابط تشغيل لهذه القناة حالياً. جرّب تحديثها لاحقاً.';
         }
       });
     } catch (error) {
@@ -127,13 +127,12 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
         ref: ref,
         isTv: widget.isTv,
         sourceKey: 'oscar_tv',
-        sourceName: 'Oscar TV',
+        sourceName: 'VIP3',
         channelName: channel.name,
         streamUrl: stream.url,
         logoUrl: channel.logoUrl,
         headers: stream.headers,
-        // The upstream OscarTvProvider emits M3U8 for every stream
-        // except URLs containing .mp4, including index.m3u URLs.
+        // This source's provider marks every non-MP4 live link as HLS.
         forceHls: !stream.url.toLowerCase().contains('.mp4'),
       );
     } catch (_) {
@@ -149,7 +148,7 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
 
   String _errorMessage(Object error) {
     if (error is OscarTvException) return error.message;
-    return 'تعذّر تحميل قنوات أوسكار حالياً. تحقق من الإنترنت ثم أعد المحاولة.';
+    return 'تعذّر تحميل القنوات حالياً. تحقق من الإنترنت ثم أعد المحاولة.';
   }
 
   @override
@@ -181,7 +180,7 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'قنوات أوسكار',
+                          'قنوات VIP3',
                           style: TextStyle(
                             color: AppColors.textPrimary,
                             fontSize: widget.isTv ? 25 : 21,
@@ -200,7 +199,7 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'اكتشاف مصدر أوسكار وتحديث القنوات',
+                    tooltip: 'تحديث مصدر القنوات',
                     onPressed: _loading
                         ? null
                         : () => _loadChannels(refreshSource: true),
@@ -224,7 +223,7 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
                 onChanged: (value) => setState(() => _query = value),
                 style: const TextStyle(color: AppColors.textPrimary),
                 decoration: InputDecoration(
-                  hintText: 'ابحث عن قناة أوسكار',
+                  hintText: 'ابحث عن قناة',
                   hintStyle: const TextStyle(color: AppColors.textSecondary),
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: _query.isEmpty

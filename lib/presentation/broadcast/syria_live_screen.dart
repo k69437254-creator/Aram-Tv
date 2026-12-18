@@ -101,7 +101,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
         ref: ref,
         isTv: widget.isTv,
         sourceKey: 'syria_live',
-        sourceName: 'SyriaLive',
+        sourceName: 'Flash',
         channelName: '${match.title} • ${stream.name}',
         streamUrl: stream.url,
         logoUrl: match.posterUrl,
@@ -144,7 +144,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'مباريات سوريا لايف',
+                          'Flash',
                           style: TextStyle(
                             color: AppColors.textPrimary,
                             fontSize: headingSize,

@@ -1,12 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// Channel catalog adapted from the TVgarden provider in
-/// https://github.com/Abodabodd/re-3arabi (TVgarden/Famelack).
-/// The catalog is public; rights and availability of individual external
-/// broadcasts remain with their respective owners/providers.
-class TvGardenSportsStream {
-  const TvGardenSportsStream({
+/// Public sports-channel catalog backed by the maintained Famelack list.
+/// Only direct media URLs are accepted; individual stream availability may change.
+class ArabicSportsStream {
+  const ArabicSportsStream({
     required this.name,
     required this.url,
     this.headers = const <String, String>{},
@@ -17,8 +15,8 @@ class TvGardenSportsStream {
   final Map<String, String> headers;
 }
 
-class TvGardenSportsChannel {
-  const TvGardenSportsChannel({
+class ArabicSportsChannel {
+  const ArabicSportsChannel({
     required this.id,
     required this.name,
     required this.countryCode,
@@ -30,17 +28,17 @@ class TvGardenSportsChannel {
   final String name;
   final String countryCode;
   final String countryName;
-  final List<TvGardenSportsStream> streams;
+  final List<ArabicSportsStream> streams;
 }
 
-class TvGardenSportsException implements Exception {
-  const TvGardenSportsException(this.message);
+class ArabicSportsException implements Exception {
+  const ArabicSportsException(this.message);
   final String message;
   @override
   String toString() => message;
 }
 
-class TvGardenSportsService {
+class ArabicSportsChannelsService {
   static const List<String> _catalogUrls = [
     'https://raw.githubusercontent.com/famelack/famelack-data/refs/heads/main/tv/categories/sports.json',
     'https://raw.githubusercontent.com/famelack/famelack-data/main/tv/categories/sports.json',
@@ -106,7 +104,7 @@ class TvGardenSportsService {
   static String? _cachedBody;
   static DateTime? _cachedAt;
 
-  Future<List<TvGardenSportsChannel>> fetchChannels({
+  Future<List<ArabicSportsChannel>> fetchChannels({
     required bool arabicOnly,
   }) async {
     final body = await _getCatalogBody();
@@ -114,17 +112,15 @@ class TvGardenSportsService {
     try {
       decoded = jsonDecode(body);
     } catch (_) {
-      throw const TvGardenSportsException(
-        'تعذّر قراءة قائمة القنوات الرياضية.',
-      );
+      throw const ArabicSportsException('تعذّر قراءة قائمة القنوات الرياضية.');
     }
     if (decoded is! List) {
-      throw const TvGardenSportsException(
+      throw const ArabicSportsException(
         'تنسيق قائمة القنوات الرياضية غير متوقع.',
       );
     }
 
-    final channels = <TvGardenSportsChannel>[];
+    final channels = <ArabicSportsChannel>[];
     for (final raw in decoded.whereType<Map>()) {
       final map = Map<String, dynamic>.from(raw);
       final name = _string(map['name']);
@@ -137,13 +133,13 @@ class TvGardenSportsService {
       final rawStreams = sources['streams'];
       if (rawStreams is! List) continue;
 
-      final streams = <TvGardenSportsStream>[];
+      final streams = <ArabicSportsStream>[];
       final seen = <String>{};
       for (final value in rawStreams) {
         final url = _validPlayableUrl(value?.toString() ?? '');
         if (url == null || !seen.add(url)) continue;
         streams.add(
-          TvGardenSportsStream(
+          ArabicSportsStream(
             name: streams.isEmpty
                 ? 'السيرفر الأساسي'
                 : 'السيرفر ${streams.length + 1}',
@@ -157,21 +153,21 @@ class TvGardenSportsService {
       if (streams.isEmpty) continue;
 
       channels.add(
-        TvGardenSportsChannel(
+        ArabicSportsChannel(
           id: _string(map['nanoid']).isEmpty
               ? '$country|$name'
               : _string(map['nanoid']),
           name: name,
           countryCode: country,
           countryName: _countryNames[country] ?? country.toUpperCase(),
-          streams: List<TvGardenSportsStream>.unmodifiable(streams),
+          streams: List<ArabicSportsStream>.unmodifiable(streams),
         ),
       );
     }
     channels.sort(
       (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
     );
-    return List<TvGardenSportsChannel>.unmodifiable(channels);
+    return List<ArabicSportsChannel>.unmodifiable(channels);
   }
 
   Future<String> _getCatalogBody() async {
@@ -223,7 +219,7 @@ class TvGardenSportsService {
         }
       }
     }
-    throw const TvGardenSportsException(
+    throw const ArabicSportsException(
       'تعذّر الوصول إلى دليل القنوات الرياضية. تحقق من الإنترنت ثم أعد المحاولة.',
     );
   }

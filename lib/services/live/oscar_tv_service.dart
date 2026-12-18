@@ -52,7 +52,7 @@ class OscarTvService {
           <String, Object>{'page': page, 'limit': _pageSize},
         );
         if (response == null) {
-          throw const OscarTvException('لم يُرجع مصدر أوسكار قائمة القنوات.');
+          throw const OscarTvException('لم يُرجع المصدر قائمة القنوات.');
         }
         final rawChannels = response['channels'];
         if (rawChannels is List) {
@@ -84,11 +84,11 @@ class OscarTvService {
       throw OscarTvException(
         error.message?.trim().isNotEmpty == true
             ? error.message!.trim()
-            : 'تعذّر الاتصال بمصدر قنوات أوسكار.',
+            : 'تعذّر الاتصال بمصدر القنوات.',
       );
     } catch (_) {
       throw const OscarTvException(
-        'تعذّر تحميل قنوات أوسكار. تحقق من الإنترنت ثم أعد المحاولة.',
+        'تعذّر تحميل القنوات. تحقق من الإنترنت ثم أعد المحاولة.',
       );
     }
   }
@@ -96,7 +96,7 @@ class OscarTvService {
   Future<List<OscarTvStream>> fetchStreams(String channelId) async {
     final safeId = channelId.trim();
     if (safeId.isEmpty) {
-      throw const OscarTvException('معرّف قناة أوسكار غير صالح.');
+      throw const OscarTvException('معرّف القناة غير صالح.');
     }
     try {
       final response = await _channel.invokeMapMethod<String, dynamic>(
@@ -167,7 +167,7 @@ class OscarTvService {
       throw OscarTvException(
         error.message?.trim().isNotEmpty == true
             ? error.message!.trim()
-            : 'تعذّر تحديث مصدر أوسكار.',
+            : 'تعذّر تحديث مصدر القنوات.',
       );
     }
   }

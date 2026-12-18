@@ -4,7 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../bein_sports_screen.dart';
 import '../matches/sports_source_picker_screen.dart';
 import 'syria_live_screen.dart';
-import 'tv_garden_sports_screen.dart';
+import 'arabic_sports_channels_screen.dart';
 import 'oscar_tv_screen.dart';
 import '../phone/screens/phone_home_screen.dart';
 import '../phone/screens/vip_screen.dart';
@@ -17,7 +17,6 @@ enum _BroadcastDestination {
   vip,
   syriaLive,
   arabSports,
-  worldSports,
   oscarTv,
 }
 
@@ -80,15 +79,15 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.vip,
-      title: 'VIP',
-      subtitle: 'قنوات Yacine TV وسيرفراتها',
+      title: 'VIP2',
+      subtitle: 'قنوات مباشرة وسيرفراتها',
       icon: Icons.workspace_premium_rounded,
       accent: Color(0xFFF0D397),
       gradient: [Color(0xFF302416), Color(0xFF171827)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.syriaLive,
-      title: 'مباريات سوريا لايف',
+      title: 'Flash',
       subtitle: 'المباريات المباشرة والقادمة',
       icon: Icons.sports_soccer_rounded,
       accent: Color(0xFFFF8A80),
@@ -97,23 +96,15 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.arabSports,
       title: 'قنوات رياضية عربية',
-      subtitle: 'قنوات رياضية عربية من TVgarden',
+      subtitle: 'قنوات رياضية عربية مباشرة',
       icon: Icons.sports_rounded,
       accent: Color(0xFF67D6C4),
       gradient: [Color(0xFF153331), Color(0xFF101722)],
     ),
     _BroadcastSectionInfo(
-      destination: _BroadcastDestination.worldSports,
-      title: 'قنوات رياضية عالمية',
-      subtitle: 'قائمة رياضية عالمية عبر TVgarden',
-      icon: Icons.public_rounded,
-      accent: Color(0xFF93B9FF),
-      gradient: [Color(0xFF1B2940), Color(0xFF101722)],
-    ),
-    _BroadcastSectionInfo(
       destination: _BroadcastDestination.oscarTv,
-      title: 'قنوات أوسكار',
-      subtitle: 'قنوات أوسكار المباشرة وسيرفراتها',
+      title: 'VIP3',
+      subtitle: 'قنوات مباشرة وسيرفراتها',
       icon: Icons.live_tv_rounded,
       accent: Color(0xFF80CBC4),
       gradient: [Color(0xFF173331), Color(0xFF101722)],
@@ -138,9 +129,7 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       case _BroadcastDestination.syriaLive:
         return SyriaLiveScreen(isTv: widget.isTv);
       case _BroadcastDestination.arabSports:
-        return TvGardenSportsScreen(isTv: widget.isTv, arabicOnly: true);
-      case _BroadcastDestination.worldSports:
-        return TvGardenSportsScreen(isTv: widget.isTv, arabicOnly: false);
+        return ArabicSportsChannelsScreen(isTv: widget.isTv, arabicOnly: true);
       case _BroadcastDestination.oscarTv:
         return OscarTvScreen(isTv: widget.isTv);
     }

@@ -8,7 +8,7 @@ void main() {
         .readAsStringSync();
     expect(hub, contains("import 'oscar_tv_screen.dart';"));
     expect(hub, contains('_BroadcastDestination.oscarTv'));
-    expect(hub, contains("title: 'قنوات أوسكار'"));
+    expect(hub, contains("title: 'VIP3'"));
     expect(hub, contains('OscarTvScreen(isTv: widget.isTv)'));
   });
 
