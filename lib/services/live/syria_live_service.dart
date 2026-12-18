@@ -648,7 +648,7 @@ class SyriaLiveService {
       .replaceAll(r'\/', '/')
       .replaceAll(r'\u0026', '&')
       .replaceAll('&amp;', '&')
-      .replaceAll(
+      .replaceAllMapped(
         RegExp(r'\\x([0-9a-fA-F]{2})'),
         (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
       );
