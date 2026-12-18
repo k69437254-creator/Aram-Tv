@@ -796,7 +796,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
       final cookie = cookieHeader(response.finalUri)[HttpHeaders.cookieHeader] ?? '';
 
       Future<void> consider(String raw, String label, {int? quality}) async {
-        var value = raw.trim().replaceFirst(RegExp(r'''[)'";,]+$'''), '');
+        var value = raw.trim().replaceFirst(RegExp(r'''[)'";,]+$'''), '')
             .replaceAll('&amp;', '&')
             .replaceAll(r'\/', '/')
             .replaceAll(r'\u0026', '&')
