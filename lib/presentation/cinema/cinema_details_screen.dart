@@ -435,7 +435,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                       widget.work.title,
                     ),
                     icon: const Icon(Icons.open_in_browser_rounded),
-                    label: const Text('استخراج التشغيل مباشرةً'),
+                    label: const Text('فتح المصدر دون انتظار التفاصيل'),
                   ),
                 ],
               ),

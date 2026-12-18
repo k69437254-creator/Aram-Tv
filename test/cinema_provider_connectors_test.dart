@@ -386,6 +386,7 @@ void main() {
           <String, String>{
             '/episode/one-piece-1':
                 '<script>let streamUrl = "$media";</script>',
+            media: '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.0,\nsegment-1.ts\n#EXT-X-ENDLIST',
           },
           probes: const <String, CinemaProbeResponse>{
             media: CinemaProbeResponse(
