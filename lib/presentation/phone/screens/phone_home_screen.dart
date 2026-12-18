@@ -11,7 +11,6 @@ import '../../../state/providers.dart';
 import '../../widgets/common_widgets.dart';
 import '../player/phone_player_screen.dart';
 import 'iptv_import_screen.dart';
-import 'vip_screen.dart';
 
 class PhoneHomeScreen extends ConsumerStatefulWidget {
   const PhoneHomeScreen({super.key});
@@ -33,13 +32,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
       _internetOnly = false;
       _favoritesOnly = false;
     });
-  }
-
-  Future<void> _openVip() async {
-    await Navigator.of(context)
-        .push<void>(MaterialPageRoute<void>(builder: (_) => const VipScreen()));
-    if (!mounted) return;
-    ref.read(dataRevisionProvider.notifier).state++;
   }
 
   Future<void> _openChannelSearch(List<Channel> channels) async {
@@ -208,67 +200,6 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
             ),
           ),
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: _openVip,
-                child: Container(
-                  padding: const EdgeInsets.all(15),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF302416), Color(0xFF141A25)],
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                    ),
-                    border: Border.all(
-                      color: AppColors.accentGold.withOpacity(0.60),
-                    ),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.workspace_premium_rounded,
-                        color: AppColors.accentGold,
-                        size: 29,
-                      ),
-                      SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'VIP | Yacine TV',
-                              style: TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            SizedBox(height: 3),
-                            Text(
-                              'أقسام وقنوات وسيرفرات تشغيل مباشرة',
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: AppColors.accentGold,
-                        size: 25,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
             child: SizedBox(
               height: 52,
               child: ListView(
@@ -303,29 +234,18 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                       }
                     },
                   ),
-                ],
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ChoiceChip(
-                  label: Text('قنوات إضافية ($internetCount)'),
-                  selected: _internetOnly && !_favoritesOnly,
-                  onSelected: (selected) {
-                    if (selected) {
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('قنوات إضافية ($internetCount)'),
+                    selected: _internetOnly && !_favoritesOnly,
+                    onSelected: (selected) {
                       setState(() {
-                        _internetOnly = true;
+                        _internetOnly = selected;
                         _favoritesOnly = false;
                       });
-                    } else {
-                      setState(() => _internetOnly = false);
-                    }
-                  },
-                ),
+                    },
+                  ),
+                ],
               ),
             ),
           ),

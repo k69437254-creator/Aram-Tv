@@ -16,8 +16,9 @@ enum _VipPage { categories, channels, servers }
 /// A dedicated Yacine VIP browser. Stream playback starts only after the user
 /// explicitly selects one of the returned servers.
 class VipScreen extends ConsumerStatefulWidget {
-  const VipScreen({super.key, this.isTv = false});
+  const VipScreen({super.key, this.isTv = false, this.onExit});
   final bool isTv;
+  final VoidCallback? onExit;
 
   @override
   ConsumerState<VipScreen> createState() => _VipScreenState();
@@ -129,7 +130,12 @@ class _VipScreenState extends ConsumerState<VipScreen> {
 
   void _goBackInsideVip() {
     if (_page == _VipPage.categories) {
-      Navigator.of(context).maybePop();
+      final onExit = widget.onExit;
+      if (onExit != null) {
+        onExit();
+      } else {
+        Navigator.of(context).maybePop();
+      }
       return;
     }
     setState(() {

@@ -3,13 +3,11 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
+import '../broadcast/live_broadcast_screen.dart';
 import '../announcements/announcements_screen.dart';
-import 'screens/phone_home_screen.dart';
-import '../bein_sports_screen.dart';
 import '../matches/match_guide_screen.dart';
-import '../matches/sports_source_picker_screen.dart';
 import 'screens/phone_settings_screen.dart';
-import 'screens/studio_hub_screen.dart';
+import '../vip/vip_screen.dart';
 
 class PhoneShell extends StatefulWidget {
   const PhoneShell({super.key});
@@ -23,12 +21,10 @@ class _PhoneShellState extends State<PhoneShell> {
   double _horizontalDragDistance = 0;
 
   static const _items = [
-    (icon: Icons.live_tv_rounded, labelKey: 'majed_sport'),
-    (icon: Icons.tv_rounded, labelKey: 'open_channels'),
-    (icon: Icons.sports_soccer_rounded, labelKey: 'beIN SPORTS'),
+    (icon: Icons.live_tv_rounded, labelKey: 'live_broadcasts'),
     (icon: Icons.sports_soccer_rounded, labelKey: 'match_schedule'),
-    (icon: Icons.settings_rounded, labelKey: 'settings'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
+    (icon: Icons.settings_rounded, labelKey: 'settings'),
   ];
 
   void _selectTab(int index) {
@@ -49,7 +45,8 @@ class _PhoneShellState extends State<PhoneShell> {
 
   void _onHorizontalDragEnd(DragEndDetails details) {
     // Search inputs keep full control of horizontal drags while the keyboard is active.
-    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) return;
+    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText)
+      return;
     final velocity = details.velocity.pixelsPerSecond.dx;
     final distance = _horizontalDragDistance.abs() >= 72
         ? _horizontalDragDistance
@@ -62,12 +59,10 @@ class _PhoneShellState extends State<PhoneShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      const SportsSourcePickerScreen(),
-      const PhoneHomeScreen(),
-      const BeinSportsScreen(isTv: false),
-      MatchGuideScreen(isActive: _index == 3),
-      const PhoneSettingsScreen(),
+      const LiveBroadcastScreen(isTv: false),
+      MatchGuideScreen(isActive: _index == 1),
       const AnnouncementsScreen(),
+      const PhoneSettingsScreen(),
     ];
     return Scaffold(
       extendBody: true,

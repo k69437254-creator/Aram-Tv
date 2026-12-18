@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../broadcast/live_broadcast_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
-import '../matches/sports_source_picker_screen.dart';
 import 'screens/tv_epg_screen.dart';
-import 'screens/tv_home_screen.dart';
-import '../bein_sports_screen.dart';
 import 'screens/tv_pairing_screen.dart';
 import 'screens/tv_settings_screen.dart';
+import '../vip/vip_screen.dart';
 
 class TvShell extends StatefulWidget {
   const TvShell({super.key});
@@ -22,9 +21,7 @@ class _TvShellState extends State<TvShell> {
   bool _railExpanded = false;
 
   static const _items = [
-    (icon: Icons.live_tv_rounded, label: 'قنوات آرام'),
-    (icon: Icons.tv_rounded, label: 'القنوات المفتوحة'),
-    (icon: Icons.sports_soccer_rounded, label: 'beIN SPORTS'),
+    (icon: Icons.live_tv_rounded, label: 'بث مباشر'),
     (icon: Icons.sports_soccer_rounded, label: 'جدول المباريات'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
@@ -35,10 +32,8 @@ class _TvShellState extends State<TvShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      const SportsSourcePickerScreen(isTv: true),
-      const TvHomeScreen(),
-      const BeinSportsScreen(isTv: true),
-      MatchGuideScreen(isTv: true, isActive: _index == 3),
+      const LiveBroadcastScreen(isTv: true),
+      MatchGuideScreen(isTv: true, isActive: _index == 1),
       const TvEpgScreen(),
       const TvPairingScreen(),
       const AnnouncementsScreen(),
@@ -69,8 +64,17 @@ class _TvShellState extends State<TvShell> {
                         size: 30,
                       ),
                     ),
-                    const SizedBox(height: 30),
-                    for (var i = 0; i < _items.length; i++) _railItem(i),
+                    const SizedBox(height: 18),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < _items.length; i++)
+                              _railItem(i),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
