@@ -555,7 +555,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
           final rawUrl = anchor?.attributes['href'] ??
               card.querySelector('a[href]')?.attributes['href'] ?? '';
           if (title.isEmpty || rawUrl.isEmpty) continue;
-          final itemUri = absolute(rawUrl, response.finalUri).replace(fragment: '');
+          final itemUri = absolute(rawUrl, response.finalUri).removeFragment();
           if (!_matchesCategory(category, title + ' ' + card.text, itemUri, route)) continue;
           if (!seen.add(itemUri.toString())) continue;
           final image = poster(card, response.finalUri);
@@ -609,7 +609,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
       final title = anchor?.text.trim() ?? '';
       final rawUrl = anchor?.attributes['href'] ?? '';
       if (title.isEmpty || rawUrl.isEmpty) continue;
-      final itemUri = absolute(rawUrl, response.finalUri).replace(fragment: '');
+      final itemUri = absolute(rawUrl, response.finalUri).removeFragment();
       if (!_matchesCategory(category, title + ' ' + card.text, itemUri, uri)) continue;
       if (!seen.add(itemUri.toString())) continue;
       final image = poster(card, response.finalUri);
@@ -635,7 +635,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
       final raw = anchor?.attributes['href'] ?? '';
       final title = anchor?.querySelector('h2')?.text.trim() ?? anchor?.text.trim() ?? '';
       if (raw.isEmpty || title.isEmpty) continue;
-      final uri = absolute(raw, base).replace(fragment: '');
+      final uri = absolute(raw, base).removeFragment();
       if (!seen.add(uri.toString())) continue;
       final image = poster(container, base);
       result.add(CinemaEpisode(
@@ -652,7 +652,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
 
   @override
   Future<CinemaDetails> details(CinemaWork work) async {
-    final pageUri = Uri.parse(work.url).replace(fragment: '');
+    final pageUri = Uri.parse(work.url).removeFragment();
     final response = await fetch(pageUri, userAgent: _userAgent, referer: _baseUri.toString());
     final document = html_parser.parse(response.body);
     final heading = document.querySelector('h1.entry-title');
@@ -670,7 +670,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
       final raw = anchor.attributes['href'] ?? '';
       final seasonTitle = anchor.text.trim();
       if (raw.isNotEmpty && seasonTitle.isNotEmpty) {
-        final seasonUri = absolute(raw, response.finalUri).replace(fragment: '');
+        final seasonUri = absolute(raw, response.finalUri).removeFragment();
         seasonLinks[seasonUri.toString()] = seasonTitle;
       }
     }
@@ -825,7 +825,7 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase implements CinemaCata
     final title = anchor?.text.trim().isNotEmpty == true ? anchor!.text.trim() : altTitle;
     final raw = anchor?.attributes['href'] ?? '';
     if (title.isEmpty || raw.isEmpty) return null;
-    final uri = absolute(raw, base).replace(fragment: '');
+    final uri = absolute(raw, base).removeFragment();
     final image = poster(card, base);
     return CinemaWork(
       title: title,
