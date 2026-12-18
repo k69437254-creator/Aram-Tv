@@ -148,6 +148,24 @@ void main() {
       expect(transport.requested.any((uri) => uri.path == '/watch/quality-720'), isTrue);
     });
 
+    test('resolve extracts Akwam watch URL from button data-url and onclick', () async {
+      const streamUrl = 'https://cdn.example/watch/final.mp4';
+      final transport = _FakeTransport(
+        pages: <String, String>{
+          '/movie/js-watch': '<button class="link-show" href="#" data-url="/watch/js-server" onclick="openServer(\'/watch/js-server\')">مشاهدة</button>',
+          '/watch/js-server': '<script>player.src = "$streamUrl";</script>',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          streamUrl: CinemaProbeResponse(statusCode: 206, contentType: 'video/mp4', prefix: '....ftypisom'),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/js-watch');
+      expect(streams, hasLength(1));
+      expect(streams.single.url, streamUrl);
+      expect(transport.requested.any((uri) => uri.path == '/watch/js-server'), isTrue);
+    });
+
     test('resolve rejects HTML returned with a misleading video content type', () async {
       const streamUrl = 'https://cdn.example/redirected/page.mp4';
       final transport = _FakeTransport(

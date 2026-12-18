@@ -744,134 +744,196 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
 
   @override
   Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async {
-    final uri = Uri.tryParse(mediaPageUrl);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    final start = Uri.tryParse(mediaPageUrl);
+    if (start == null || (start.scheme != 'http' && start.scheme != 'https')) {
       throw const FormatException('رابط صفحة العمل غير صالح');
     }
-    final page = await fetch(uri, userAgent: _userAgent, referer: _baseUri.toString());
-    final document = html_parser.parse(page.body);
+
     final output = <CinemaStreamSource>[];
-    final seen = <String>{};
-    final cookie = cookieHeader(page.finalUri)[HttpHeaders.cookieHeader] ?? '';
-    for (final element in document.querySelectorAll('a.link-download, a[href*="/download/"]')) {
-      final raw = element.attributes['href'] ?? '';
-      if (raw.isEmpty) continue;
-      final downloadUri = absolute(raw, page.finalUri);
-      try {
-        final downloadPage = await fetch(downloadUri, userAgent: _userAgent, referer: page.finalUri.toString());
-        final downloadDocument = html_parser.parse(downloadPage.body);
-        for (final direct in downloadDocument.querySelectorAll(
-          'a[href*="downet.net"], a[href\$=".mp4"], a.link-btn, a[href\$=".m3u8"], a[href\$=".mpd"]',
-        )) {
-          final target = direct.attributes['href'] ?? '';
-          if (target.isEmpty) continue;
-          await validateMedia(
-            output, seen, absolute(target, downloadPage.finalUri),
-            userAgent: _userAgent,
-            referer: downloadPage.finalUri.toString(),
-            name: 'Akwam · ' + (direct.text.trim().isEmpty ? 'سيرفر مباشر' : direct.text.trim()),
-            cookie: cookie,
-          );
-        }
-      } catch (_) {
-        // Try remaining download servers.
-      }
+    final seenMedia = <String>{};
+    final visited = <String>{};
+    final queued = <String>{};
+    final pending = <({Uri uri, String referer, String label, int depth})>[];
+
+    void enqueue(Uri uri, String referer, String label, int depth) {
+      if (depth > 4 || pending.length >= 32) return;
+      if (uri.scheme != 'http' && uri.scheme != 'https') return;
+      if (visited.contains(uri.toString()) || !queued.add(uri.toString())) return;
+      pending.add((uri: uri, referer: referer, label: label, depth: depth));
     }
-    for (final element in document.querySelectorAll('a.link-show, a[href*="/watch/"]')) {
-      final raw = element.attributes['href'] ?? '';
-      if (raw.isEmpty) continue;
+
+    bool isMedia(Uri uri) => RegExp(
+      r'\.(m3u8|mpd|mp4|m4v|webm|mov)(?:[?&]|$)',
+      caseSensitive: false,
+    ).hasMatch(uri.path + '?' + uri.query);
+
+    bool isPlayerPage(Uri uri) {
+      final path = uri.path.toLowerCase();
+      return path.contains('/watch/') || path.contains('/embed/') ||
+          path.contains('/player/') || path.contains('/server/') ||
+          path.contains('/download/');
+    }
+
+    final first = await fetch(start, userAgent: _userAgent, referer: _baseUri.toString());
+    enqueue(first.finalUri, _baseUri.toString(), 'Akwam', 0);
+
+    var pageCount = 0;
+    while (pending.isNotEmpty && pageCount < 32) {
+      final item = pending.removeAt(0);
+      if (!visited.add(item.uri.toString())) continue;
+      pageCount++;
+
+      CinemaHttpResponse response;
       try {
-        final watchUri = absolute(raw, page.finalUri);
-        final watchPage = await fetch(watchUri, userAgent: _userAgent, referer: page.finalUri.toString());
-        final watchDocument = html_parser.parse(watchPage.body);
-        for (final media in watchDocument.querySelectorAll('source[src], video[src]')) {
-          final rawMedia = media.attributes['src'] ?? '';
-          if (rawMedia.isEmpty) continue;
-          final label = media.attributes['size'] ?? media.attributes['label'] ?? 'تلقائي';
+        response = item.depth == 0
+            ? first
+            : await fetch(item.uri, userAgent: _userAgent, referer: item.referer);
+      } catch (_) {
+        continue;
+      }
+
+      final document = html_parser.parse(response.body);
+      final cookie = cookieHeader(response.finalUri)[HttpHeaders.cookieHeader] ?? '';
+
+      Future<void> consider(String raw, String label, {int? quality}) async {
+        var value = raw.trim().replaceFirst(RegExp(r'''[)'";,]+$'''), '');
+            .replaceAll('&amp;', '&')
+            .replaceAll(r'\/', '/')
+            .replaceAll(r'\u0026', '&')
+            .replaceAll(r'\\u0026', '&')
+            .replaceAll('&quot;', '"')
+            .replaceAll('&#038;', '&');
+        if (value.isEmpty || value == '#' || value.startsWith('javascript:')) return;
+        final target = absolute(value, response.finalUri).removeFragment();
+        if (target == response.finalUri) return;
+
+        if (isMedia(target)) {
           await validateMedia(
-            output, seen, absolute(rawMedia, watchPage.finalUri),
+            output, seenMedia, target,
             userAgent: _userAgent,
-            referer: watchPage.finalUri.toString(),
-            name: 'Akwam Stream · ' + label,
+            referer: response.finalUri.toString(),
+            name: label,
             cookie: cookie,
-            quality: int.tryParse(RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? ''),
+            quality: quality,
           );
+        } else if (isPlayerPage(target) || target.host != response.finalUri.host) {
+          enqueue(target, response.finalUri.toString(), label, item.depth + 1);
+        }
+      }
+
+      // Direct video tags and lazy-loaded sources.
+      for (final element in document.querySelectorAll(
+        'video[src], source[src], video[data-src], source[data-src], '
+        'video[data-url], source[data-url], video[data-hls], source[data-hls]',
+      )) {
+        final raw = element.attributes['src'] ?? element.attributes['data-src'] ??
+            element.attributes['data-url'] ?? element.attributes['data-hls'] ?? '';
+        final qualityText = element.attributes['label'] ?? element.attributes['size'] ?? '';
+        await consider(raw, item.label + ' · ' +
+            (qualityText.isEmpty ? 'مشغل مباشر' : qualityText),
+          quality: int.tryParse(RegExp(r'\d{3,4}').firstMatch(qualityText)?.group(0) ?? ''),
+        );
+      }
+
+      // Iframes and player/server data attributes.
+      for (final element in document.querySelectorAll(
+        'iframe[src], iframe[data-src], iframe[data-lazy-src], '
+        '[data-url], [data-href], [data-link], [data-embed], [data-player], '
+        '[data-video], [data-server], [data-src], [data-hls]',
+      )) {
+        for (final key in <String>[
+          'src', 'data-src', 'data-lazy-src', 'data-url', 'data-href',
+          'data-link', 'data-embed', 'data-player', 'data-video',
+          'data-server', 'data-hls',
+        ]) {
+          final raw = element.attributes[key];
+          if (raw != null && raw.trim().isNotEmpty) {
+            await consider(raw, item.label + ' · مشغل/سيرفر');
+          }
+        }
+      }
+
+      // Akwam's watch button can have href="#" and its real URL in onclick.
+      for (final element in document.querySelectorAll(
+        'a[href], button[onclick], [role="button"][onclick], '
+        '.link-show, .server, .server-item, .watch, .watch-server',
+      )) {
+        final textLabel = element.text.trim();
+        final classes = element.className.toLowerCase();
+        final looksLikeServer = classes.contains('show') ||
+            classes.contains('server') || classes.contains('watch') ||
+            textLabel.contains('مشاهدة') || textLabel.toLowerCase().contains('watch') ||
+            textLabel.contains('720') || textLabel.contains('480');
+
+        final href = element.attributes['href'] ?? '';
+        if (href.isNotEmpty && href != '#') {
+          await consider(href, item.label + ' · ' +
+              (textLabel.isEmpty ? 'رابط سيرفر' : textLabel));
         }
 
-        // Current Akwam watch pages often expose quality/server choices as
-        // another /watch/<id>/ link instead of a video/source element.
-        for (final choice in watchDocument.querySelectorAll(
-          'a[href*="/watch/"], a[href*="/embed/"], a[href*="/player/"], '
-          'iframe[src], iframe[data-src], iframe[data-lazy-src]',
-        )) {
-          final rawChoice = choice.attributes['href'] ??
-              choice.attributes['src'] ??
-              choice.attributes['data-src'] ??
-              choice.attributes['data-lazy-src'] ?? '';
-          if (rawChoice.trim().isEmpty) continue;
-          final choiceUri = absolute(rawChoice, watchPage.finalUri);
-          try {
-            final choicePage = await fetch(
-              choiceUri,
-              userAgent: _userAgent,
-              referer: watchPage.finalUri.toString(),
-            );
-            final choiceDocument = html_parser.parse(choicePage.body);
-            for (final nestedMedia in choiceDocument.querySelectorAll(
-              'source[src], video[src], source[data-src], video[data-src]',
-            )) {
-              final nestedRaw = nestedMedia.attributes['src'] ??
-                  nestedMedia.attributes['data-src'] ?? '';
-              if (nestedRaw.trim().isEmpty) continue;
-              final label = nestedMedia.attributes['size'] ??
-                  nestedMedia.attributes['label'] ?? 'تلقائي';
-              await validateMedia(
-                output, seen, absolute(nestedRaw, choicePage.finalUri),
-                userAgent: _userAgent,
-                referer: choicePage.finalUri.toString(),
-                name: 'Akwam Stream · ' + label,
-                cookie: cookie,
-                quality: int.tryParse(
-                  RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? '',
-                ),
-              );
+        if (looksLikeServer || element.attributes.containsKey('onclick')) {
+          for (final key in <String>[
+            'data-url', 'data-href', 'data-link', 'data-embed',
+            'data-player', 'data-server', 'data-src',
+          ]) {
+            final raw = element.attributes[key] ?? '';
+            if (raw.isNotEmpty) {
+              await consider(raw, item.label + ' · ' +
+                  (textLabel.isEmpty ? 'اختيار سيرفر' : textLabel));
             }
-            for (final frame in choiceDocument.querySelectorAll(
-              'iframe[src], iframe[data-src], iframe[data-lazy-src]',
-            )) {
-              final frameRaw = frame.attributes['src'] ??
-                  frame.attributes['data-src'] ??
-                  frame.attributes['data-lazy-src'] ?? '';
-              if (frameRaw.trim().isEmpty) continue;
-              final framePage = await fetch(
-                absolute(frameRaw, choicePage.finalUri),
-                userAgent: _userAgent,
-                referer: choicePage.finalUri.toString(),
-              );
-              final frameDocument = html_parser.parse(framePage.body);
-              for (final frameMedia in frameDocument.querySelectorAll(
-                'source[src], video[src], source[data-src], video[data-src]',
-              )) {
-                final frameMediaRaw = frameMedia.attributes['src'] ??
-                    frameMedia.attributes['data-src'] ?? '';
-                if (frameMediaRaw.trim().isEmpty) continue;
-                await validateMedia(
-                  output, seen, absolute(frameMediaRaw, framePage.finalUri),
-                  userAgent: _userAgent,
-                  referer: framePage.finalUri.toString(),
-                  name: 'Akwam Stream · مشغل مضمّن',
-                  cookie: cookie,
-                );
+          }
+          final onclick = element.attributes['onclick'] ?? '';
+          final pattern = RegExp(
+            r'''(?:https?:\/\/|\/)[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+''',
+          );
+          for (final match in pattern.allMatches(onclick)) {
+            await consider(match.group(0) ?? '', item.label + ' · onclick');
+          }
+        }
+      }
+
+      // Player configuration URLs embedded in inline scripts, including
+      // escaped URLs and common base64 atob()/data-config payloads.
+      for (final script in document.querySelectorAll('script')) {
+        final source = script.text.replaceAll(r'\/', '/')
+            .replaceAll(r'\u0026', '&')
+            .replaceAll(r'\\u0026', '&')
+            .replaceAll('&amp;', '&');
+        final pattern = RegExp(
+          r'''(?:https?:\/\/|\/)[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+''',
+          caseSensitive: false,
+        );
+        for (final match in pattern.allMatches(source)) {
+          final raw = match.group(0) ?? '';
+          final target = absolute(raw, response.finalUri);
+          if (isMedia(target) || isPlayerPage(target)) {
+            await consider(raw, item.label + ' · إعدادات المشغل');
+          }
+        }
+
+        final encoded = RegExp(
+          r'''(?:atob\s*\(\s*['"]|data-config\s*=\s*['"])([A-Za-z0-9+/=_-]{24,})''',
+        );
+        for (final match in encoded.allMatches(source)) {
+          try {
+            final decoded = utf8.decode(
+              base64.decode(base64Url.normalize(match.group(1) ?? '')),
+              allowMalformed: true,
+            );
+            for (final urlMatch in pattern.allMatches(decoded)) {
+              final raw = urlMatch.group(0) ?? '';
+              final target = absolute(raw, response.finalUri);
+              if (isMedia(target) || isPlayerPage(target)) {
+                await consider(raw, item.label + ' · إعدادات مشغل مشفرة');
               }
             }
           } catch (_) {
-            // A blocked/expired quality page must not stop other server choices.
+            // Ignore unrelated encoded script data.
           }
         }
-      } catch (_) {
-        // Try other watch pages.
       }
     }
+
     return output;
   }
 }
