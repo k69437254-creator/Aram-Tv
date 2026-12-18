@@ -34,11 +34,29 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      await CinemaLibraryService.initialize();
+      await CinemaLibraryService.initialize().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => throw TimeoutException(
+          'انتهت مهلة تهيئة مكتبة السينما. أعد المحاولة.',
+        ),
+      );
       final connector = CinemaCatalogConnectors.forWork(widget.work);
       if (connector == null) throw StateError('موصل هذا المصدر غير متوفر.');
-      final details = await connector.details(widget.work);
+      final details = await connector
+          .details(widget.work)
+          .timeout(
+            const Duration(seconds: 22),
+            onTimeout: () => throw TimeoutException(
+              'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 22 ثانية. تحقق من الاتصال ثم أعد المحاولة.',
+            ),
+          );
       if (!mounted) return;
       setState(() {
         _connector = connector;
@@ -70,19 +88,26 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
-    if (connector == null || details == null || _resolving || _downloading) return;
+    if (connector == null || details == null || _resolving || _downloading)
+      return;
     final pageUrl = episode?.url ?? details.work.url;
     final title = episode == null ? details.title : episode.title;
     setState(() => _resolving = true);
     try {
-      final sources = await connector.resolve(pageUrl).timeout(
-        const Duration(seconds: 35),
-        onTimeout: () => throw TimeoutException('انتهت مهلة استخراج روابط التشغيل بعد 35 ثانية.'),
-      );
+      final sources = await connector
+          .resolve(pageUrl)
+          .timeout(
+            const Duration(seconds: 35),
+            onTimeout: () => throw TimeoutException(
+              'انتهت مهلة استخراج روابط التشغيل بعد 35 ثانية.',
+            ),
+          );
       if (!mounted) return;
       if (sources.isEmpty) {
         setState(() => _resolving = false);
-        _message('لم يعثر المحرك على رابط تشغيل. تحقق من حالة المصدر أو جرّب لاحقًا.');
+        _message(
+          'لم يعثر المحرك على رابط تشغيل. تحقق من حالة المصدر أو جرّب لاحقًا.',
+        );
         return;
       }
       // Start with the first discovered source immediately; the native player
@@ -98,18 +123,20 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         'episodeTitle': episode?.title ?? '',
       });
       if (!mounted) return;
-      await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-        builder: (_) => CinemaPlayerScreen(
-          title: title,
-          streamUrl: selected.url,
-          headers: selected.headers,
-          fallbackUrls: selected.fallbackUrls,
-          fallbackSources: sources
-              .where((source) => !identical(source, selected))
-              .toList(growable: false),
-          resumeKey: pageUrl,
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => CinemaPlayerScreen(
+            title: title,
+            streamUrl: selected.url,
+            headers: selected.headers,
+            fallbackUrls: selected.fallbackUrls,
+            fallbackSources: sources
+                .where((source) => !identical(source, selected))
+                .toList(growable: false),
+            resumeKey: pageUrl,
+          ),
         ),
-      ));
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _resolving = false);
@@ -120,7 +147,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   Future<void> _chooseEpisodeToDownload() async {
     final details = _details;
     if (details == null || _downloading || _resolving) return;
-    final episodes = details.seasons.expand((season) => season.episodes).toList();
+    final episodes = details.seasons
+        .expand((season) => season.episodes)
+        .toList();
     if (!details.hasEpisodes || episodes.isEmpty) {
       await _download(null);
       return;
@@ -193,12 +222,14 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     });
 
     try {
-      final sources = await connector.resolve(pageUrl).timeout(
-        const Duration(seconds: 35),
-        onTimeout: () => throw TimeoutException(
-          'انتهت مهلة العثور على رابط التنزيل بعد 35 ثانية.',
-        ),
-      );
+      final sources = await connector
+          .resolve(pageUrl)
+          .timeout(
+            const Duration(seconds: 35),
+            onTimeout: () => throw TimeoutException(
+              'انتهت مهلة العثور على رابط التنزيل بعد 35 ثانية.',
+            ),
+          );
       final candidates = <_CinemaDownloadCandidate>[];
       final seen = <String>{};
 
@@ -211,13 +242,15 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         final pathName = uri == null || uri.pathSegments.isEmpty
             ? ''
             : uri.pathSegments.last;
-        candidates.add(_CinemaDownloadCandidate(
-          url: url,
-          title: title,
-          headers: source.headers,
-          referer: referer,
-          filenameHint: pathName.isEmpty ? '$title.mp4' : pathName,
-        ));
+        candidates.add(
+          _CinemaDownloadCandidate(
+            url: url,
+            title: title,
+            headers: source.headers,
+            referer: referer,
+            filenameHint: pathName.isEmpty ? '$title.mp4' : pathName,
+          ),
+        );
       }
 
       for (final source in sources) {
@@ -268,7 +301,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
               _downloadBytesReceived = 0;
               _downloadBytesTotal = null;
             });
-            _message('اكتمل تنزيل المحتوى وأُضيف إلى مكتبة التنزيلات: ${record['filename']}');
+            _message(
+              'اكتمل تنزيل المحتوى وأُضيف إلى مكتبة التنزيلات: ${record['filename']}',
+            );
           }
           return;
         } catch (error) {
@@ -301,7 +336,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   }
 
   String _downloadButtonLabel(CinemaDetails details) {
-    if (!_downloading) return details.hasEpisodes ? 'تنزيل حلقة' : 'تنزيل العمل';
+    if (!_downloading)
+      return details.hasEpisodes ? 'تنزيل حلقة' : 'تنزيل العمل';
     final progress = _downloadProgress;
     return progress == null
         ? 'جارٍ التنزيل'
@@ -314,7 +350,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   }
 
   void _message(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -323,28 +360,40 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     return Scaffold(
       backgroundColor: AppColors.backgroundDeep,
       appBar: AppBar(
-        title: Text(details?.title ?? widget.work.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          details?.title ?? widget.work.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: <Widget>[
           IconButton(
             tooltip: _favorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
             onPressed: details == null ? null : _toggleFavorite,
-            icon: Icon(_favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              color: _favorite ? AppColors.accentGold : null),
+            icon: Icon(
+              _favorite
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              color: _favorite ? AppColors.accentGold : null,
+            ),
           ),
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary))
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.accentPrimary),
+            )
           : _error != null
-              ? _ErrorState(message: _error.toString(), onRetry: _load)
-              : details == null
-                  ? const Center(child: Text('لا توجد تفاصيل متاحة.'))
-                  : _buildDetails(details),
+          ? _ErrorState(message: _error.toString(), onRetry: _load)
+          : details == null
+          ? const Center(child: Text('لا توجد تفاصيل متاحة.'))
+          : _buildDetails(details),
     );
   }
 
   Widget _buildDetails(CinemaDetails details) {
-    final episodes = details.seasons.expand((season) => season.episodes).toList();
+    final episodes = details.seasons
+        .expand((season) => season.episodes)
+        .toList();
     final canPlayPage = !details.hasEpisodes;
     final poster = details.backgroundUrl ?? details.work.posterUrl;
     return ListView(
@@ -352,45 +401,92 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       children: <Widget>[
         SizedBox(
           height: 260,
-          child: Stack(fit: StackFit.expand, children: <Widget>[
-            if (poster != null && poster.startsWith('http'))
-              Image.network(poster, fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const _BackdropFallback())
-            else
-              const _BackdropFallback(),
-            DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[Colors.black.withOpacity(0.05), AppColors.backgroundDeep],
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (poster != null && poster.startsWith('http'))
+                Image.network(
+                  poster,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const _BackdropFallback(),
+                )
+              else
+                const _BackdropFallback(),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Colors.black.withOpacity(0.05),
+                      AppColors.backgroundDeep,
+                    ],
+                  ),
+                ),
               ),
-            )),
-            PositionedDirectional(
-              start: 18, end: 18, bottom: 18,
-              child: Text(details.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900,
-                  shadows: <Shadow>[Shadow(color: Colors.black, blurRadius: 10)])),
-            ),
-          ]),
+              PositionedDirectional(
+                start: 18,
+                end: 18,
+                bottom: 18,
+                child: Text(
+                  details.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    shadows: <Shadow>[
+                      Shadow(color: Colors.black, blurRadius: 10),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-          child: Wrap(spacing: 8, runSpacing: 7, children: <Widget>[
-            _MetaChip(text: details.work.category.labelAr),
-            if (details.year != null) _MetaChip(text: details.year.toString()),
-            if (details.rating != null) _MetaChip(text: '★ ' + details.rating!.toStringAsFixed(1)),
-            _MetaChip(text: details.work.providerId == 'akwam' ? 'Akwam' : 'Dima Toon'),
-          ]),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 7,
+            children: <Widget>[
+              _MetaChip(text: details.work.category.labelAr),
+              if (details.year != null)
+                _MetaChip(text: details.year.toString()),
+              if (details.rating != null)
+                _MetaChip(text: '★ ' + details.rating!.toStringAsFixed(1)),
+              _MetaChip(
+                text: details.work.providerId == 'akwam'
+                    ? 'Akwam'
+                    : 'Dima Toon',
+              ),
+            ],
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text(details.description.isEmpty ? 'لا يتوفر وصف من المصدر.' : details.description,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.6)),
+          child: Text(
+            details.description.isEmpty
+                ? 'لا يتوفر وصف من المصدر.'
+                : details.description,
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 13,
+              height: 1.6,
+            ),
+          ),
         ),
         if (details.genres.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Wrap(spacing: 7, runSpacing: 7, children: details.genres.map((genre) => _MetaChip(text: genre)).toList()),
+            child: Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: details.genres
+                  .map((genre) => _MetaChip(text: genre))
+                  .toList(),
+            ),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
@@ -401,12 +497,12 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                   onPressed: (_resolving || _downloading)
                       ? null
                       : () => _play(
-                            canPlayPage
-                                ? null
-                                : episodes.isEmpty
-                                    ? null
-                                    : episodes.first,
-                          ),
+                          canPlayPage
+                              ? null
+                              : episodes.isEmpty
+                              ? null
+                              : episodes.first,
+                        ),
                   icon: _resolving
                       ? const SizedBox(
                           width: 18,
@@ -449,7 +545,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                       ? 'تم تنزيل ${_formatDownloadBytes(_downloadBytesReceived)}'
                       : '${_formatDownloadBytes(_downloadBytesReceived)} من ${_formatDownloadBytes(_downloadBytesTotal!)}',
                   textAlign: TextAlign.end,
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 10,
+                  ),
                 ),
               ],
             ),
@@ -457,26 +556,50 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         if (details.hasEpisodes) ...<Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-            child: Text('المواسم والحلقات', style: const TextStyle(
-              color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.w900,
-            )),
+            child: Text(
+              'المواسم والحلقات',
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
           ),
           for (final season in details.seasons) ...<Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Text(season.title, style: const TextStyle(
-                color: AppColors.accentGold, fontSize: 14, fontWeight: FontWeight.w800,
-              )),
+              child: Text(
+                season.title,
+                style: const TextStyle(
+                  color: AppColors.accentGold,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
             for (final episode in season.episodes)
               ListTile(
                 leading: const CircleAvatar(
                   backgroundColor: AppColors.backgroundElevated,
-                  child: Icon(Icons.play_arrow_rounded, color: AppColors.accentGold),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    color: AppColors.accentGold,
+                  ),
                 ),
-                title: Text(episode.title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
-                subtitle: Text('الحلقة ' + (episode.number?.toString() ?? '—'),
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                title: Text(
+                  episode.title,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  'الحلقة ' + (episode.number?.toString() ?? '—'),
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
@@ -496,7 +619,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                     ),
                   ],
                 ),
-                onTap: (_resolving || _downloading) ? null : () => _play(episode),
+                onTap: (_resolving || _downloading)
+                    ? null
+                    : () => _play(episode),
               ),
           ],
         ],
@@ -504,7 +629,6 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     );
   }
 }
-
 
 /// One resolved direct-media URL and the request metadata required to download it.
 class _CinemaDownloadCandidate {
@@ -534,7 +658,14 @@ class _MetaChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: AppColors.goldHairline.withOpacity(0.25)),
     ),
-    child: Text(text, style: const TextStyle(color: AppColors.textMuted, fontSize: 10, fontWeight: FontWeight.w700)),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: AppColors.textMuted,
+        fontSize: 10,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
   );
 }
 
@@ -544,7 +675,11 @@ class _BackdropFallback extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     color: AppColors.backgroundElevated,
     alignment: Alignment.center,
-    child: const Icon(Icons.movie_outlined, size: 70, color: AppColors.accentGold),
+    child: const Icon(
+      Icons.movie_outlined,
+      size: 70,
+      color: AppColors.accentGold,
+    ),
   );
 }
 
@@ -553,16 +688,38 @@ class _ErrorState extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
   @override
-  Widget build(BuildContext context) => Center(child: Padding(
-    padding: const EdgeInsets.all(24),
-    child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-      const Icon(Icons.cloud_off_rounded, color: AppColors.warning, size: 44),
-      const SizedBox(height: 12),
-      const Text('تعذر تحميل تفاصيل العمل', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 7),
-      Text(message, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-      const SizedBox(height: 13),
-      OutlinedButton(onPressed: onRetry, child: const Text('إعادة المحاولة')),
-    ]),
-  ));
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const Icon(
+            Icons.cloud_off_rounded,
+            color: AppColors.warning,
+            size: 44,
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'تعذر تحميل تفاصيل العمل',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+          ),
+          const SizedBox(height: 13),
+          OutlinedButton(
+            onPressed: onRetry,
+            child: const Text('إعادة المحاولة'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

@@ -223,6 +223,30 @@ void main() {
       },
     );
 
+    test('Anime3rb title page recovers the latest episode route when JS omits the list', () async {
+      final transport = _ProviderFakeTransport(<String, String>{
+        '/titles/one-piece': '<html><h1>One Piece</h1><p>الحلقات -</p></html>',
+        '/': '<a class="latest-episode" href="/episode/one-piece/1180">One Piece الحلقة 1180</a>',
+      });
+      final connector = CinemaConfiguredProviderConnector(
+        cinemaProviderById('anime3rb')!,
+        transport: transport,
+      );
+      const work = CinemaWork(
+        title: 'One Piece',
+        url: 'https://anime3rb.com/titles/one-piece',
+        category: CinemaCategory.anime,
+        providerId: 'anime3rb',
+      );
+      final details = await connector.details(work);
+      final episodes = details.seasons
+          .expand((season) => season.episodes)
+          .toList();
+      expect(episodes, isNotEmpty);
+      expect(episodes.first.url, 'https://anime3rb.com/episode/one-piece/1180');
+      expect(episodes.first.number, 1180);
+    });
+
     test('Anime3rb extracts video_sources from the upstream player and skips premium mirrors', () async {
       final transport = _ProviderFakeTransport(<String, String>{
         '/naruto/episode-1': '<script>var player = "https:\\/\\/video.vid3rb.com\\/player\\/episode-1?key=abc";</script>',
@@ -284,6 +308,39 @@ void main() {
       expect(transport.postHeaders.single['X-Livewire'], '1');
       expect(transport.postBodies.single, contains('csrf-test'));
     });
+
+    test(
+      'Anime4Up expands the complete episode list from its first episode page',
+      () async {
+        final transport = _ProviderFakeTransport(<String, String>{
+          '/anime/one-piece': '<h1 class="anime-details-title">One Piece</h1><div class="anime-external-links"><a class="anime-first-ep" href="/episode/one-piece-1">مشاهدة الحلقة الأولى</a></div>',
+          '/episode/one-piece-1': '<ul class="all-episodes-list"><li><a href="/episode/one-piece-1">الحلقة 1</a></li><li><a href="/episode/one-piece-2">الحلقة 2</a></li></ul>',
+        });
+        final connector = CinemaConfiguredProviderConnector(
+          cinemaProviderById('anime4up')!,
+          transport: transport,
+        );
+        const work = CinemaWork(
+          title: 'One Piece',
+          url: 'https://w1.anime4up.rest/anime/one-piece',
+          category: CinemaCategory.anime,
+          providerId: 'anime4up',
+        );
+        final details = await connector.details(work);
+        final episodes = details.seasons
+            .expand((season) => season.episodes)
+            .toList();
+        expect(episodes, hasLength(2));
+        expect(
+          episodes.map((episode) => episode.url),
+          contains('https://w1.anime4up.rest/episode/one-piece-2'),
+        );
+        expect(
+          transport.requested.map((uri) => uri.path),
+          contains('/episode/one-piece-1'),
+        );
+      },
+    );
 
     test(
       'Anime4up resolves data-watch IDs through the a4sl_media POST endpoint',

@@ -72,7 +72,14 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
       _streamError = null;
     });
     try {
-      final streams = await _service.fetchStreams(match);
+      final streams = await _service
+          .fetchStreams(match)
+          .timeout(
+            const Duration(seconds: 45),
+            onTimeout: () => throw const SyriaLiveException(
+              'انتهت مهلة تحليل صفحات البث بعد 45 ثانية؛ أعد المحاولة.',
+            ),
+          );
       if (!mounted) return;
       setState(() {
         _streams = streams;

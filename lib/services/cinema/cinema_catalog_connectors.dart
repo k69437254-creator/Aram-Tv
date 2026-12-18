@@ -2736,6 +2736,150 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           );
     }
 
+    // Anime3rb's newer /titles/<slug> pages may render the episode list with
+    // JavaScript and return no episode anchors to a plain HTTP client. Recover
+    // the latest public episode link for that exact slug from the provider's
+    // server-rendered latest-episodes list, instead of treating the series page
+    // itself as a playable media page.
+    if (provider.id == 'anime3rb' &&
+        episodeGroups.values.every((episodes) => episodes.isEmpty) &&
+        pageUri.pathSegments.length >= 2 &&
+        pageUri.pathSegments.first == 'titles') {
+      final slug = pageUri.pathSegments.last.toLowerCase();
+      try {
+        final latest = await fetch(
+          _siteUri,
+          userAgent: _anime3rbUserAgent,
+          referer: _siteUri.toString(),
+        ).timeout(const Duration(seconds: 7));
+        final latestDoc = html_parser.parse(latest.body);
+        for (final anchor in latestDoc.querySelectorAll(
+          'a[href*="/episode/"], .video-list a[href], a[href*="/watch/"]',
+        )) {
+          final raw = (anchor.attributes['href'] ?? '').trim();
+          if (raw.isEmpty || raw == '#') continue;
+          final target = absolute(raw, latest.finalUri).removeFragment();
+          final segments = target.pathSegments
+              .map((value) => value.toLowerCase())
+              .toList();
+          final belongsToSeries =
+              segments.length >= 3 &&
+              segments.first == 'episode' &&
+              segments[1] == slug;
+          if (!belongsToSeries ||
+              (target.scheme != 'http' && target.scheme != 'https') ||
+              !seenEpisodes.add(target.toString())) {
+            continue;
+          }
+          var episodeTitle = anchor.text.trim();
+          if (episodeTitle.isEmpty) {
+            episodeTitle = anchor.attributes['title']?.trim() ?? '';
+          }
+          final number = episodeNumber('$episodeTitle ${segments.last}');
+          if (episodeTitle.isEmpty) {
+            episodeTitle = number == null ? 'أحدث حلقة' : 'الحلقة $number';
+          }
+          episodeGroups
+              .putIfAbsent(1, () => <CinemaEpisode>[])
+              .add(
+                CinemaEpisode(
+                  title: episodeTitle,
+                  url: target.toString(),
+                  season: 1,
+                  number: number,
+                  posterUrl: poster(anchor, latest.finalUri),
+                ),
+              );
+          if (episodeGroups.values.fold<int>(
+                0,
+                (count, list) => count + list.length,
+              ) >=
+              12) {
+            break;
+          }
+        }
+      } catch (_) {
+        // The normal details page remains usable if the latest list is offline.
+      }
+    }
+
+    // Anime4Up frequently places the full episode navigation on its first
+    // episode page. Follow that provider-specific route as in its CloudStream
+    // extension, and merge all episodes while de-duplicating the initial link.
+    if (provider.id == 'anime4up') {
+      final firstEpisodeAnchor =
+          document.querySelector(
+            '.anime-external-links a.anime-first-ep[href]',
+          ) ??
+          document.querySelector('#episodesList .themexblock a[href]') ??
+          document.querySelector('.anime-page-link a[href]') ??
+          document.querySelector('a[href*="/episode/"]');
+      final firstEpisodeRaw = (firstEpisodeAnchor?.attributes['href'] ?? '')
+          .trim();
+      if (firstEpisodeRaw.isNotEmpty && firstEpisodeRaw != '#') {
+        final firstEpisodeUri = absolute(
+          firstEpisodeRaw,
+          response.finalUri,
+        ).removeFragment();
+        if ((firstEpisodeUri.scheme == 'http' ||
+                firstEpisodeUri.scheme == 'https') &&
+            firstEpisodeUri.host.isNotEmpty &&
+            firstEpisodeUri != response.finalUri) {
+          try {
+            final episodePage = await fetch(
+              firstEpisodeUri,
+              userAgent: _anime4upUserAgent,
+              referer: response.finalUri.toString(),
+            ).timeout(const Duration(seconds: 8));
+            final episodeDoc = html_parser.parse(episodePage.body);
+            final seasonTitle =
+                '${episodeDoc.querySelector('h1, h2')?.text ?? ''} ${firstEpisodeUri.path}';
+            final season = this.seasonNumber(seasonTitle);
+            final episodes = episodeGroups.putIfAbsent(
+              season,
+              () => <CinemaEpisode>[],
+            );
+            for (final anchor in episodeDoc.querySelectorAll(
+              'ul.all-episodes-list li a[href], .all-episodes-list li a[href], #episodesList a[href]',
+            )) {
+              final raw = (anchor.attributes['href'] ?? '').trim();
+              if (raw.isEmpty || raw == '#') continue;
+              final target = absolute(
+                raw,
+                episodePage.finalUri,
+              ).removeFragment();
+              if ((target.scheme != 'http' && target.scheme != 'https') ||
+                  target.host.isEmpty ||
+                  target == response.finalUri ||
+                  _looksLikeAsset(target) ||
+                  !seenEpisodes.add(target.toString())) {
+                continue;
+              }
+              var episodeTitle = anchor.text.trim();
+              if (episodeTitle.isEmpty)
+                episodeTitle = (anchor.attributes['title'] ?? '').trim();
+              final number = episodeNumber(
+                '$episodeTitle ${target.pathSegments.isEmpty ? '' : target.pathSegments.last}',
+              );
+              if (episodeTitle.isEmpty)
+                episodeTitle = number == null ? 'حلقة' : 'الحلقة $number';
+              episodes.add(
+                CinemaEpisode(
+                  title: episodeTitle,
+                  url: target.toString(),
+                  season: season,
+                  number: number,
+                  posterUrl: poster(anchor, episodePage.finalUri),
+                ),
+              );
+            }
+          } catch (_) {
+            // Keep episodes already parsed from the title page if this route fails.
+          }
+        }
+      }
+    }
+
     // Some sites list seasons as separate pages. Follow only links found in a
     // season selector, with a strict cap; one inaccessible season is non-fatal.
     final seasonLinks = <Uri>[];
