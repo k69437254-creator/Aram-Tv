@@ -169,7 +169,7 @@ class CinemaLibraryService {
         request.headers.set(HttpHeaders.cookieHeader, cookie);
       final origin = headers['Origin'];
       if (origin != null && origin.isNotEmpty)
-        request.headers.set(HttpHeaders.originHeader, origin);
+        request.headers.set('Origin', origin);
       final response = await request.close();
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
