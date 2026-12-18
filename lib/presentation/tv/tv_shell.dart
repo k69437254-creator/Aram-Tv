@@ -7,7 +7,6 @@ import '../matches/match_guide_screen.dart';
 import 'screens/tv_epg_screen.dart';
 import 'screens/tv_pairing_screen.dart';
 import 'screens/tv_settings_screen.dart';
-import '../vip/vip_screen.dart';
 
 class TvShell extends StatefulWidget {
   const TvShell({super.key});

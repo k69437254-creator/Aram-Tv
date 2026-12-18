@@ -7,7 +7,6 @@ import '../broadcast/live_broadcast_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
 import 'screens/phone_settings_screen.dart';
-import '../vip/vip_screen.dart';
 
 class PhoneShell extends StatefulWidget {
   const PhoneShell({super.key});
