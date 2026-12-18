@@ -1200,11 +1200,205 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
     );
   }
 
+  /// Ports the explicit link path used by re-3arabi's Akwam loadLinks():
+  /// episode page -> download/watch page -> direct video candidates.
+  /// This intentionally does not require an HTTP Range probe before handing
+  /// an explicitly extracted link to the in-app player; many hosts reject Range
+  /// requests while still accepting a normal playback request.
+  Future<List<CinemaStreamSource>> _resolveCloudStreamAkwamLinks(
+    Uri episodeUri,
+  ) async {
+    const maxSources = 12;
+    final output = <CinemaStreamSource>[];
+    final seen = <String>{};
+
+    Uri? normalizeCandidate(String raw, Uri base) {
+      var value = raw
+          .trim()
+          .replaceAll('&amp;', '&')
+          .replaceAll(' ', '%20')
+          .replaceAll(r'\/', '/');
+      if (value.isEmpty || value == '#' || value.startsWith('javascript:')) {
+        return null;
+      }
+      final parsed = Uri.tryParse(value);
+      if (parsed == null) return null;
+      final absoluteUri = (parsed.hasScheme ? parsed : base.resolveUri(parsed))
+          .removeFragment();
+      if ((absoluteUri.scheme != 'http' && absoluteUri.scheme != 'https') ||
+          absoluteUri.host.isEmpty) {
+        return null;
+      }
+      // Keep provider and watch/download-page requests on their original
+      // scheme. The Akwam extension changes the scheme only for extracted
+      // media links, not for the pages that must be fetched first.
+      return absoluteUri;
+    }
+
+    int? qualityFrom(String value) {
+      final match = RegExp(
+        r'(?<!\d)(2160|1440|1080|720|576|480|360)(?:p)?\b',
+        caseSensitive: false,
+      ).firstMatch(value);
+      return int.tryParse(match?.group(1) ?? '');
+    }
+
+    void addCandidate(
+      String raw, {
+      required Uri base,
+      required String label,
+      required String referer,
+      int? quality,
+    }) {
+      if (output.length >= maxSources) return;
+      final parsedTarget = normalizeCandidate(raw, base);
+      if (parsedTarget == null || parsedTarget == episodeUri) return;
+      // Match Akwam's direct-link normalization, after resolving the page URL.
+      final target = Uri.tryParse(parsedTarget.toString().replaceFirst(
+        RegExp(r'^https://', caseSensitive: false),
+        'http://',
+      ));
+      if (target == null || !seen.add(target.toString())) return;
+      final headers = <String, String>{
+        HttpHeaders.userAgentHeader: _userAgent,
+        HttpHeaders.refererHeader: referer,
+        ...cookieHeader(target),
+      };
+      output.add(
+        CinemaStreamSource(
+          name: label,
+          url: target.toString(),
+          format: formatFor(target, ''),
+          headers: headers,
+          quality: quality,
+          // The source URL was explicitly returned by an Akwam playback or
+          // download selector, like CloudStream's ExtractorLink. It has not
+          // been claimed to be verified by a separate probe.
+          verified: false,
+          verificationNote:
+              'استُخرج الرابط من محددات المشاهدة/التنزيل الصريحة في Akwam؛ '
+              'لم يُشترط نجاح فحص Range المسبق لقبوله.',
+        ),
+      );
+    }
+
+    final episodeResponse = await fetch(
+      episodeUri,
+      userAgent: _userAgent,
+      referer: _baseUri.toString(),
+    ).timeout(const Duration(seconds: 10));
+    final episodeDocument = html_parser.parse(episodeResponse.body);
+
+    // First, mirror Akwam's download flow. It is kept before the watch flow,
+    // which gives the player a direct-file candidate before weaker embed links.
+    final downloadElements = episodeDocument.querySelectorAll(
+      'a.link-download, a[href*="/download/"]',
+    );
+    for (final downloadElement in downloadElements) {
+      if (output.length >= maxSources) break;
+      final rawHref = downloadElement.attributes['href'] ?? '';
+      if (rawHref.trim().isEmpty) continue;
+      final downloadUri = normalizeCandidate(rawHref, episodeResponse.finalUri);
+      if (downloadUri == null) continue;
+
+      try {
+        final downloadResponse = await fetch(
+          downloadUri,
+          userAgent: _userAgent,
+          referer: episodeUri.toString(),
+        ).timeout(const Duration(seconds: 8));
+        final downloadDocument = html_parser.parse(downloadResponse.body);
+        final sizeText =
+            downloadElement.querySelector('span.font-size-14')?.text.trim() ?? '';
+        final directElements = downloadDocument.querySelectorAll(
+          'a[href*="downet.net"], a[href*=".mp4"], a.link-btn',
+        );
+        for (final directElement in directElements) {
+          if (output.length >= maxSources) break;
+          final rawUrl = directElement.attributes['href']?.trim() ?? '';
+          if (rawUrl.isEmpty) continue;
+          final anchorText = directElement.text.trim();
+          final detail = sizeText.isNotEmpty
+              ? 'تنزيل $sizeText'
+              : (anchorText.isNotEmpty ? 'تنزيل $anchorText' : 'سيرفر تنزيل');
+          addCandidate(
+            rawUrl,
+            base: downloadResponse.finalUri,
+            label: 'Akwam · $detail',
+            referer: downloadUri.toString(),
+            quality: qualityFrom('$sizeText $anchorText'),
+          );
+        }
+      } catch (_) {
+        // A failed download mirror must not prevent trying other mirrors or
+        // the watch flow below.
+      }
+    }
+
+    // Then mirror Akwam's watch flow. The Referer is the watch page itself,
+    // not the generic provider homepage.
+    final watchElements = episodeDocument.querySelectorAll(
+      'a.link-show, a[href*="/watch/"]',
+    );
+    for (final watchElement in watchElements) {
+      if (output.length >= maxSources) break;
+      final rawHref = watchElement.attributes['href']?.trim() ?? '';
+      if (rawHref.isEmpty) continue;
+      final watchUri = normalizeCandidate(rawHref, episodeResponse.finalUri);
+      if (watchUri == null) continue;
+
+      try {
+        final watchResponse = await fetch(
+          watchUri,
+          userAgent: _userAgent,
+          referer: episodeUri.toString(),
+        ).timeout(const Duration(seconds: 8));
+        final watchDocument = html_parser.parse(watchResponse.body);
+        final sourceElements = watchDocument.querySelectorAll(
+          'source[src], video[src], source[data-src], video[data-src], '
+          'source[data-url], video[data-url], source[data-hls], video[data-hls]',
+        );
+        for (final sourceElement in sourceElements) {
+          if (output.length >= maxSources) break;
+          final rawUrl = sourceElement.attributes['src'] ??
+              sourceElement.attributes['data-src'] ??
+              sourceElement.attributes['data-url'] ??
+              sourceElement.attributes['data-hls'] ??
+              '';
+          if (rawUrl.trim().isEmpty) continue;
+          final qualityText = sourceElement.attributes['size'] ??
+              sourceElement.attributes['label'] ??
+              '720p';
+          addCandidate(
+            rawUrl,
+            base: watchResponse.finalUri,
+            label: 'Akwam · مشاهدة $qualityText',
+            referer: watchUri.toString(),
+            quality: qualityFrom(qualityText),
+          );
+        }
+      } catch (_) {
+        // Keep any direct download links already discovered.
+      }
+    }
+
+    return output;
+  }
+
   @override
   Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async {
     final start = Uri.tryParse(mediaPageUrl);
     if (start == null || (start.scheme != 'http' && start.scheme != 'https')) {
       throw const FormatException('رابط صفحة العمل غير صالح');
+    }
+
+    // Prefer the provider-specific extraction contract used by the working
+    // CloudStream Akwam extension. The general HTML crawler remains fallback.
+    try {
+      final pluginCompatibleLinks = await _resolveCloudStreamAkwamLinks(start);
+      if (pluginCompatibleLinks.isNotEmpty) return pluginCompatibleLinks;
+    } catch (_) {
+      // Fall through to the existing bounded crawler if this path is unavailable.
     }
 
     final resolutionDeadline = DateTime.now().add(const Duration(seconds: 28));
