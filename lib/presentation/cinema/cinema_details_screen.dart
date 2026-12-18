@@ -94,8 +94,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     if (mounted) setState(() => _favorite = !_favorite);
   }
 
-  Future<void> _openBrowserResolver(String pageUrl, String title) async {
+  Future<void> _resolveInsideAram(String pageUrl, String title) async {
     try {
+      // This is an internal extraction worker: its WebView is concealed and
+      // only a validated media URL can be returned to CinemaPlayerScreen.
       final resolved = await Navigator.of(context).push<WebResolvedMedia>(
         MaterialPageRoute<WebResolvedMedia>(
           builder: (_) => WebStreamResolverScreen(
@@ -104,8 +106,12 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ),
         ),
       );
-      if (resolved == null || !mounted) return;
-      final reopenSource = await Navigator.of(context).push<bool>(
+      if (!mounted) return;
+      if (resolved == null) {
+        _message('لم يعثر المصدر على رابط فيديو صالح للتشغيل داخل أرام.');
+        return;
+      }
+      final retryWithInternalResolver = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
             title: title,
@@ -120,11 +126,11 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ),
         ),
       );
-      if (reopenSource == true && mounted) {
-        await _openBrowserResolver(pageUrl, title);
+      if (retryWithInternalResolver == true && mounted) {
+        await _resolveInsideAram(pageUrl, title);
       }
-    } catch (error) {
-      if (mounted) _message('تعذر فتح صفحة المصدر: $error');
+    } catch (_) {
+      if (mounted) _message('تعذر استخراج رابط وسائط صالح للتشغيل الداخلي.');
     }
   }
 
@@ -148,8 +154,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       if (!mounted) return;
       if (sources.isEmpty) {
         setState(() => _resolving = false);
-        _message('لم يظهر رابط ثابت؛ سيتم فتح صفحة المصدر لاستخراج طلبات المشغّل الفعلية.');
-        await _openBrowserResolver(pageUrl, title);
+        await _resolveInsideAram(pageUrl, title);
         return;
       }
       final selected = sources.first;
@@ -162,7 +167,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         'episodeTitle': episode?.title ?? '',
       });
       if (!mounted) return;
-      final reopenSource = await Navigator.of(context).push<bool>(
+      final retryWithInternalResolver = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
             title: title,
@@ -177,14 +182,13 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ),
         ),
       );
-      if (reopenSource == true && mounted) {
-        await _openBrowserResolver(pageUrl, title);
+      if (retryWithInternalResolver == true && mounted) {
+        await _resolveInsideAram(pageUrl, title);
       }
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _resolving = false);
-      _message('تعذر الاستخراج الآلي؛ افتح صفحة المصدر لإكمال اختيار السيرفر.');
-      await _openBrowserResolver(pageUrl, title);
+      await _resolveInsideAram(pageUrl, title);
     }
   }
 
@@ -423,20 +427,13 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         ],
       ),
       body: _loading
-          ? Center(
+          ? const Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  const CircularProgressIndicator(color: AppColors.accentPrimary),
-                  const SizedBox(height: 14),
-                  TextButton.icon(
-                    onPressed: () => _openBrowserResolver(
-                      widget.work.url,
-                      widget.work.title,
-                    ),
-                    icon: const Icon(Icons.open_in_browser_rounded),
-                    label: const Text('فتح المصدر دون انتظار التفاصيل'),
-                  ),
+                  CircularProgressIndicator(color: AppColors.accentPrimary),
+                  SizedBox(height: 14),
+                  Text('جارٍ تحميل تفاصيل المحتوى...'),
                 ],
               ),
             )
@@ -444,10 +441,6 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ? _ErrorState(
               message: _error.toString(),
               onRetry: _load,
-              onOpenSource: () => _openBrowserResolver(
-                widget.work.url,
-                widget.work.title,
-              ),
             )
           : details == null
           ? const Center(child: Text('لا توجد تفاصيل متاحة.'))
@@ -749,14 +742,10 @@ class _BackdropFallback extends StatelessWidget {
 }
 
 class _ErrorState extends StatelessWidget {
-  const _ErrorState({
-    required this.message,
-    required this.onRetry,
-    required this.onOpenSource,
-  });
+  const _ErrorState({required this.message, required this.onRetry});
   final String message;
   final VoidCallback onRetry;
-  final VoidCallback onOpenSource;
+
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
@@ -787,12 +776,6 @@ class _ErrorState extends StatelessWidget {
           OutlinedButton(
             onPressed: onRetry,
             child: const Text('إعادة المحاولة'),
-          ),
-          const SizedBox(height: 7),
-          TextButton.icon(
-            onPressed: onOpenSource,
-            icon: const Icon(Icons.open_in_browser_rounded),
-            label: const Text('فتح صفحة المصدر داخل أرام'),
           ),
         ],
       ),

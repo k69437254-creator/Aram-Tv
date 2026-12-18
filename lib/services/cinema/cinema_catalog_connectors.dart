@@ -270,8 +270,9 @@ class CinemaPlaybackResolutionEngine {
         prefix.contains('just a moment'))
       return true;
     if (type.contains('text/html')) {
-      if (prefix.isEmpty)
-        return probe.statusCode >= 200 && probe.statusCode < 400;
+      // A text/html response is a page, not a playable stream, even when a
+      // server returns it with an error status and an empty Range response.
+      if (prefix.isEmpty) return true;
       final playlist = prefix.startsWith('#extm3u');
       final dash = prefix.contains('<mpd') || prefix.contains(':mpd');
       final binary =
@@ -303,7 +304,14 @@ class CinemaPlaybackResolutionEngine {
   }) {
     final type = probe.contentType.toLowerCase();
     final prefix = probe.prefix.trimLeft();
-    final format = _format(uri, probe.contentType);
+    final mediaPrefix = prefix.toLowerCase();
+    // Some anime CDNs serve extensionless manifests with generic MIME types.
+    // Detect HLS/DASH by the response body, as the provider extractor does.
+    final format = mediaPrefix.startsWith('#extm3u')
+        ? CinemaStreamFormat.hls
+        : (mediaPrefix.contains('<mpd') || mediaPrefix.contains(':mpd'))
+            ? CinemaStreamFormat.dash
+            : _format(uri, probe.contentType);
     final hls = format == CinemaStreamFormat.hls;
     final dash = format == CinemaStreamFormat.dash;
     final knownMedia =
@@ -825,6 +833,7 @@ class _CinemaConnectorBase {
     int depth = 0,
     bool explicitMedia = false,
     List<String>? diagnostics,
+    Map<String, String> extraHeaders = const <String, String>{},
   }) async {
     if (uri.scheme != 'http' && uri.scheme != 'https') {
       diagnostics?.add('تم تجاهل رابط ببروتوكول غير مدعوم');
@@ -836,6 +845,7 @@ class _CinemaConnectorBase {
       HttpHeaders.userAgentHeader: userAgent,
       HttpHeaders.refererHeader: referer,
       if (cookieForUri.isNotEmpty) HttpHeaders.cookieHeader: cookieForUri,
+      ...extraHeaders,
     };
     try {
       final validation = await _playbackEngine.validate(
@@ -888,6 +898,7 @@ class _CinemaConnectorBase {
                 depth: depth + 1,
                 explicitMedia: true,
                 diagnostics: diagnostics,
+                extraHeaders: extraHeaders,
               );
               variants++;
             }
@@ -1718,6 +1729,11 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
               quality: quality,
               explicitMedia: explicitMedia || isMedia(target),
               diagnostics: diagnostics,
+              extraHeaders: provider.id == 'anime4up'
+                  ? <String, String>{
+                      'Origin': '${response.finalUri.scheme}://${response.finalUri.authority}',
+                    }
+                  : const <String, String>{},
             ).timeout(remaining);
           } on TimeoutException {
             diagnostics.add('انتهت المهلة الآمنة أثناء فحص رابط وسائط.');
@@ -2128,24 +2144,25 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
       );
     }
     final target = absolute(raw, response.finalUri);
-    if (!target.path.toLowerCase().endsWith('.mp4') &&
-        !target.path.toLowerCase().endsWith('.m3u8')) {
-      return const <CinemaStreamSource>[];
-    }
+    // Dima Toon (re-3arabi) does not require .mp4/.m3u8 in the URL. Its
+    // plugin passes extensionless media to the extractor and trusts the
+    // response MIME/body to identify HLS or progressive video. An HTML hoster
+    // page is deliberately rejected here and handled by Aram's internal
+    // WebView extractor, never passed to the video player as media.
     final output = <CinemaStreamSource>[];
     await validateMedia(
       output,
       <String>{},
       target,
       userAgent: _userAgent,
-      referer: _baseUri.toString(),
+      referer: response.finalUri.toString(),
       name: 'Dima Toon',
       cookie: cookieHeader(response.finalUri)[HttpHeaders.cookieHeader] ?? '',
-      explicitMedia: true,
+      explicitMedia: false,
     );
     if (output.isEmpty) {
       throw const CinemaResolutionException(
-        'رفض فحص رابط Dima Toon الصفحة أو تعذر تأكيد نوع الوسائط.',
+        'رابط Dima Toon ليس وسيطًا مباشرًا مؤكدًا؛ يجب تتبّع صفحة المستضيف داخليًا.',
       );
     }
     return output;

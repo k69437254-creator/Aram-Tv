@@ -292,10 +292,10 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     _scheduleHideControls();
   }
 
-  Future<void> _close({bool openSource = false}) async {
+  Future<void> _close({bool retryInternalExtraction = false}) async {
     await _persistPosition();
     await _restorePlaybackOrientation();
-    if (mounted) Navigator.of(context).pop(openSource);
+    if (mounted) Navigator.of(context).pop(retryInternalExtraction);
   }
 
   @override
@@ -325,9 +325,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
               _PlayerError(
                 message: _error.toString(),
                 onBack: _close,
-                onOpenSource: widget.resumeKey == null
-                    ? null
-                    : () => _close(openSource: true),
+                onReextract: () => _close(retryInternalExtraction: true),
               )
             else if (!_ready || controller == null)
               const Center(
@@ -512,11 +510,12 @@ class _PlayerError extends StatelessWidget {
   const _PlayerError({
     required this.message,
     required this.onBack,
-    this.onOpenSource,
+    required this.onReextract,
   });
   final String message;
   final VoidCallback onBack;
-  final VoidCallback? onOpenSource;
+  final VoidCallback onReextract;
+
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
@@ -531,7 +530,7 @@ class _PlayerError extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const Text(
-            'تعذر تشغيل هذا الرابط داخل مشغّل أرام',
+            'تعذر تشغيل رابط الوسائط داخل مشغّل أرام',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
           ),
@@ -547,14 +546,12 @@ class _PlayerError extends StatelessWidget {
             icon: const Icon(Icons.arrow_back),
             label: const Text('العودة للتفاصيل'),
           ),
-          if (onOpenSource != null) ...<Widget>[
-            const SizedBox(height: 7),
-            TextButton.icon(
-              onPressed: onOpenSource,
-              icon: const Icon(Icons.open_in_browser_rounded),
-              label: const Text('إعادة الاستخراج من صفحة المصدر'),
-            ),
-          ],
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: onReextract,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('إعادة استخراج رابط بديل داخل أرام'),
+          ),
         ],
       ),
     ),

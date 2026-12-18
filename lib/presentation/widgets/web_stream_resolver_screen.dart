@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../services/cinema/cinema_catalog_connectors.dart';
 
 /// A media URL intercepted from a source page and handed to Aram's native player.
 class WebResolvedMedia {
@@ -43,9 +44,19 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
   InAppWebViewController? _controller;
   final List<_WebMediaCandidate> _media = <_WebMediaCandidate>[];
   final Set<String> _seen = <String>{};
+  final Set<String> _attempted = <String>{};
+  final Set<String> _visitedPlayerPages = <String>{};
+  final IoCinemaTransport _probeTransport = IoCinemaTransport();
+  late final CinemaPlaybackResolutionEngine _mediaValidator =
+      CinemaPlaybackResolutionEngine(_probeTransport);
   String _currentUrl = '';
   String? _pageError;
   bool _loading = true;
+  bool _processingCandidates = false;
+  bool _waitingForPlayerPage = false;
+  bool _resolved = false;
+  int _pageDepth = 0;
+  DateTime? _deadlineAt;
   Timer? _deadlineTimer;
   Timer? _selectionTimer;
 
@@ -61,7 +72,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
         const path = url.pathname.toLowerCase();
         const extension = /\.(m3u8?|mpd|mp4|m4v|webm|mov|mkv)$/i.test(path);
-        const initiator = /^(video|audio|media)$/i.test(String(kind || ''));
+        const initiator = /^(video|audio|media|source|iframe)$/i.test(String(kind || ''));
         const contentType = String(mime || '').toLowerCase();
         const mediaMime = contentType.startsWith('video/') ||
           contentType.includes('mpegurl') || contentType.includes('dash+xml');
@@ -79,6 +90,31 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
       } catch (_) {}
     };
 
+    // Inspect JSON/text player responses. Some hosts expose extensionless
+    // streamUrl values only through AJAX and never place them in the DOM.
+    const inspectPayload = (raw) => {
+      try {
+        let text = String(raw || '')
+          .replace(/\\\//g, '/')
+          .replace(/\\u0026/gi, '&')
+          .replace(/&amp;/gi, '&');
+        const packed = /(?:atob|AlbaPlayerControl)\(\s*['"]([A-Za-z0-9+/=]{16,})['"]\s*\)/g;
+        let packedMatch;
+        while ((packedMatch = packed.exec(text)) !== null) {
+          try { text += '\n' + atob(packedMatch[1]); } catch (_) {}
+        }
+        const mediaFields = /['"]?(?:file|src|source|hls|mp4|m3u8|dash|streamUrl|videoUrl|mediaUrl|hlsUrl|fileUrl|playUrl)['"]?\s*[:=]\s*['"]([^'"]{4,})['"]/gi;
+        let match;
+        while ((match = mediaFields.exec(text)) !== null) {
+          candidate(match[1], 'video', '');
+        }
+        const playerFields = /['"]?(?:embed|player|iframe|watchUrl)['"]?\s*[:=]\s*['"]([^'"]{4,})['"]/gi;
+        while ((match = playerFields.exec(text)) !== null) {
+          candidate(match[1], 'iframe', '');
+        }
+      } catch (_) {}
+    };
+
     const autoStart = () => {
       try {
         document.querySelectorAll('video, audio').forEach((media) => {
@@ -87,18 +123,24 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         });
         if (window.__aramServerSelected) return;
         const selectors = [
-          '#stream-open-link',
+          'ul#episode-servers li[data-watch]',
           'ul.aplr-menu li a.aplr-link',
           '.servers a[onclick]',
-          'ul#episode-servers li[data-watch]',
           'ul#watch li[data-watch]',
-          'div.embeding li[data-embed]'
+          'div.embeding li[data-embed]',
+          '#stream-open-link'
         ];
         for (const selector of selectors) {
-          const server = document.querySelector(selector);
-          if (!server) continue;
+          const servers = Array.from(document.querySelectorAll(selector));
+          if (!servers.length) continue;
           window.__aramServerSelected = true;
-          server.click();
+          // Mirror the provider plugin's multi-server pass instead of stopping
+          // after the first server row. Each result is independently validated.
+          servers.slice(0, 8).forEach((server, index) => {
+            window.setTimeout(() => {
+              try { server.click(); } catch (_) {}
+            }, index * 850);
+          });
           break;
         }
       } catch (_) {}
@@ -114,6 +156,15 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
           const parent = element.closest('video, audio');
           const kind = parent ? parent.tagName.toLowerCase() : element.tagName.toLowerCase();
           if (raw) candidate(raw, kind, element.getAttribute('type') || '');
+        });
+        document.querySelectorAll('iframe[src], iframe[data-src], iframe[data-lazy-src], [data-embed], [data-player], [data-embed-url]').forEach((element) => {
+          const raw = element.getAttribute('data-src') ||
+            element.getAttribute('data-lazy-src') ||
+            element.getAttribute('data-embed') ||
+            element.getAttribute('data-player') ||
+            element.getAttribute('data-embed-url') ||
+            element.getAttribute('src') || '';
+          if (raw) candidate(raw, 'iframe', '');
         });
         performance.getEntriesByType('resource').forEach((entry) => {
           candidate(entry.name, entry.initiatorType, '');
@@ -142,6 +193,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
             let mime = '';
             try { mime = response.headers.get('content-type') || ''; } catch (_) {}
             candidate(response.url || raw, 'fetch', mime);
+            try { response.clone().text().then(inspectPayload).catch(() => {}); } catch (_) {}
             return response;
           });
         };
@@ -160,6 +212,12 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
           let mime = '';
           try { mime = this.getResponseHeader('content-type') || ''; } catch (_) {}
           candidate(this.responseURL || this.__aramRequestUrl, 'xhr', mime);
+          try {
+            const payload = this.responseType === 'json'
+              ? JSON.stringify(this.response)
+              : this.responseText;
+            inspectPayload(payload);
+          } catch (_) {}
         });
         return originalSend.apply(this, args);
       };
@@ -186,17 +244,20 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
   void dispose() {
     _deadlineTimer?.cancel();
     _selectionTimer?.cancel();
+    _probeTransport.close();
     super.dispose();
   }
 
   void _armDeadline() {
     _deadlineTimer?.cancel();
-    _deadlineTimer = Timer(const Duration(seconds: 30), () {
-      if (!mounted || _media.isNotEmpty) return;
+    _deadlineAt = DateTime.now().add(const Duration(seconds: 40));
+    _deadlineTimer = Timer(const Duration(seconds: 40), () {
+      if (!mounted || _resolved) return;
       setState(() {
         _loading = false;
-        _pageError =
-            'لم يكشف المصدر رابط فيديو مباشرًا خلال المهلة. لم يتم فتح صفحة الموقع كمشغّل.';
+        _pageError = _media.isEmpty
+            ? 'لم يكشف المصدر رابط وسائط خلال المهلة.'
+            : 'لم يجتز أي رابط فحص الوسائط؛ تم رفض صفحات HTML وروابط المشغّلات غير المباشرة.';
       });
     });
   }
@@ -217,7 +278,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
             ),
             const Text(
-              'استخراج رابط للمشغّل الداخلي',
+              'تهيئة البث للمشغّل الداخلي',
               style: TextStyle(fontSize: 10, color: AppColors.textMuted),
             ),
           ],
@@ -254,6 +315,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
                       UserScript(
                         source: _observerScript,
                         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                        forMainFrameOnly: false,
                       ),
                     ],
                   ),
@@ -277,12 +339,19 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
                   },
                   onLoadStart: (controller, url) {
                     if (url != null) _currentUrl = url.toString();
-                    if (mounted) setState(() => _loading = true);
+                    if (mounted) {
+                      setState(() {
+                        _loading = true;
+                        _pageError = null;
+                      });
+                    }
                   },
                   onLoadStop: (controller, url) async {
                     if (url != null) _currentUrl = url.toString();
+                    _waitingForPlayerPage = false;
                     if (mounted) setState(() => _loading = false);
                     await _inspectPage(controller);
+                    _scheduleCandidateProcessing();
                   },
                   onUpdateVisitedHistory: (controller, url, isReload) async {
                     if (url != null) _currentUrl = url.toString();
@@ -296,11 +365,13 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
                   },
                   onReceivedError: (controller, request, error) {
                     if (!mounted || request.isForMainFrame != true) return;
+                    _waitingForPlayerPage = false;
                     setState(() {
                       _loading = false;
                       _pageError =
-                          'تعذر تحميل صفحة استخراج الرابط: ${error.description}';
+                          'تعذر تحميل صفحة المستضيف: ${error.description}';
                     });
+                    _scheduleCandidateProcessing();
                   },
                 ),
               ),
@@ -341,7 +412,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
                               ? 'تعذّر استخراج رابط التشغيل'
                               : _media.isNotEmpty
                                   ? 'تم العثور على رابط، يجري فتح المشغّل'
-                                  : 'يجري استخراج رابط الفيديو',
+                                  : 'جارٍ فحص روابط البث',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: AppColors.textPrimary,
@@ -388,7 +459,12 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     if (!mounted) return;
     _selectionTimer?.cancel();
     _seen.clear();
+    _attempted.clear();
+    _visitedPlayerPages.clear();
     _media.clear();
+    _pageDepth = 0;
+    _waitingForPlayerPage = false;
+    _resolved = false;
     setState(() {
       _loading = true;
       _pageError = null;
@@ -410,6 +486,12 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
             add(e.currentSrc || e.src || e.getAttribute('data-src') ||
               e.getAttribute('data-file') || e.getAttribute('data-hls') || '',
               e.tagName.toLowerCase(), e.getAttribute('type') || '');
+          });
+          document.querySelectorAll('iframe[src], iframe[data-src], iframe[data-lazy-src], [data-embed], [data-player], [data-embed-url]').forEach((e) => {
+            add(e.getAttribute('data-src') || e.getAttribute('data-lazy-src') ||
+              e.getAttribute('data-embed') || e.getAttribute('data-player') ||
+              e.getAttribute('data-embed-url') || e.getAttribute('src') || '',
+              'iframe', '');
           });
           (window.__aramMediaQueue || []).forEach((entry) => {
             add(entry[0], entry[1], entry[2]);
@@ -467,8 +549,11 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
       r'\.(?:m3u8?|mpd|mp4|m4v|webm|mov|mkv)$',
       caseSensitive: false,
     ).hasMatch(path);
-    final mediaInitiator =
-        initiator == 'video' || initiator == 'audio' || initiator == 'media';
+    final mediaInitiator = initiator == 'video' ||
+        initiator == 'audio' ||
+        initiator == 'media' ||
+        initiator == 'source' ||
+        initiator == 'iframe';
     final mediaMime = mime.startsWith('video/') ||
         mime.contains('mpegurl') ||
         mime.contains('dash+xml');
@@ -477,49 +562,34 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     }
 
     final key = '${uri.toString()}\n$_currentUrl';
-    if (!_seen.add(key) || _media.length >= 20 || !mounted) return;
+    if (!_seen.add(key) || _media.length >= 30 || !mounted) return;
 
     final kind = _kindFor(path, mime, uri.queryParameters);
     setState(() {
+      _pageError = null;
+      _loading = true;
       _media.add(
         _WebMediaCandidate(
           url: uri.toString(),
           pageUrl: _currentUrl.isEmpty ? widget.initialUrl : _currentUrl,
           kind: kind,
+          initiatorType: initiator,
         ),
       );
     });
+    _scheduleCandidateProcessing();
+  }
 
-    _selectionTimer ??= Timer(const Duration(milliseconds: 650), () {
-      if (!mounted || _media.isEmpty) return;
-      final selected = _media.firstWhere(
-        (item) => item.kind == 'قائمة بث HLS',
-        orElse: () => _media.firstWhere(
-          (item) => item.kind == 'بث MPEG-DASH',
-          orElse: () => _media.first,
-        ),
-      );
-      unawaited(_selectMedia(selected));
+  void _scheduleCandidateProcessing() {
+    if (!mounted || _resolved || _processingCandidates || _media.isEmpty) return;
+    _selectionTimer?.cancel();
+    _selectionTimer = Timer(const Duration(milliseconds: 450), () {
+      _selectionTimer = null;
+      unawaited(_processCandidateQueue());
     });
   }
 
-  String _kindFor(String path, String mime, Map<String, String> query) {
-    final normalizedQuery = query.map(
-      (key, value) => MapEntry(key.toLowerCase(), value.toLowerCase()),
-    );
-    if (path.endsWith('.m3u8') ||
-        path.endsWith('.m3u') ||
-        mime.contains('mpegurl') ||
-        normalizedQuery.values.any((value) => value.contains('m3u8'))) {
-      return 'قائمة بث HLS';
-    }
-    if (path.endsWith('.mpd') || mime.contains('dash+xml')) {
-      return 'بث MPEG-DASH';
-    }
-    return 'ملف فيديو مباشر';
-  }
-
-  Future<void> _selectMedia(_WebMediaCandidate item) async {
+  Future<Map<String, String>> _headersFor(_WebMediaCandidate item) async {
     final headers = <String, String>{
       ...widget.initialHeaders,
       'Accept': '*/*',
@@ -546,17 +616,180 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
             .join('; ');
       }
     } catch (_) {}
-    if (!mounted) return;
-    _deadlineTimer?.cancel();
-    _selectionTimer?.cancel();
-    Navigator.of(context).pop(
-      WebResolvedMedia(
-        url: item.url,
-        name: item.kind,
-        headers: Map<String, String>.unmodifiable(headers),
-      ),
-    );
+    return headers;
   }
+
+  bool _hasMediaExtension(Uri uri) => RegExp(
+    r'\.(?:m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)$',
+    caseSensitive: false,
+  ).hasMatch(uri.path);
+
+  bool _isPlayerPageCandidate(_WebMediaCandidate item, Uri uri) {
+    if (_hasMediaExtension(uri)) return false;
+    final path = uri.path.toLowerCase();
+    final playerPath = RegExp(
+      r'/(?:embed|embed-|player|watch|video|stream|server|e|v|f|d)(?:[-/]|$)',
+    ).hasMatch(path);
+    final initiator = item.initiatorType.toLowerCase();
+    return playerPath ||
+        const <String>{'video', 'audio', 'media', 'source', 'iframe'}
+            .contains(initiator);
+  }
+
+  Future<void> _processCandidateQueue() async {
+    if (!mounted || _resolved || _processingCandidates) return;
+    _processingCandidates = true;
+    try {
+      final currentPageCandidates = _media
+          .where((item) => item.pageUrl == _currentUrl)
+          .toList(growable: false);
+      final otherPageCandidates = _media
+          .where((item) => item.pageUrl != _currentUrl)
+          .toList(growable: false);
+      final pending = <_WebMediaCandidate>[
+        ...currentPageCandidates,
+        ...otherPageCandidates,
+      ];
+      for (final item in pending) {
+        if (!mounted || _resolved) return;
+        final deadline = _deadlineAt;
+        if (deadline == null || !DateTime.now().isBefore(deadline)) return;
+        final attemptKey = '${item.url}
+${item.pageUrl}';
+        if (!_attempted.add(attemptKey)) continue;
+        final uri = Uri.tryParse(item.url);
+        if (uri == null || !uri.hasAuthority) continue;
+        final headers = await _headersFor(item);
+        CinemaMediaValidation? validation;
+        try {
+          validation = await _mediaValidator
+              .validate(
+                uri,
+                headers: headers,
+                explicitMedia: _hasMediaExtension(uri),
+              )
+              .timeout(const Duration(seconds: 12));
+        } catch (_) {
+          validation = null;
+        }
+
+        if (validation != null) {
+          var manifestIsValid = true;
+          if (validation.format == CinemaStreamFormat.hls) {
+            try {
+              final response = await _probeTransport
+                  .get(uri, headers: headers)
+                  .timeout(const Duration(seconds: 12));
+              manifestIsValid = response.statusCode >= 200 &&
+                  response.statusCode < 400 &&
+                  response.body.trimLeft().startsWith('#EXTM3U');
+            } catch (_) {
+              manifestIsValid = false;
+            }
+          } else if (validation.format == CinemaStreamFormat.dash) {
+            try {
+              final response = await _probeTransport
+                  .get(uri, headers: headers)
+                  .timeout(const Duration(seconds: 12));
+              final body = response.body.toLowerCase();
+              manifestIsValid = response.statusCode >= 200 &&
+                  response.statusCode < 400 &&
+                  (body.contains('<mpd') || body.contains(':mpd'));
+            } catch (_) {
+              manifestIsValid = false;
+            }
+          }
+
+          final stillWithinDeadline = _deadlineAt != null &&
+              DateTime.now().isBefore(_deadlineAt!);
+          if (manifestIsValid && stillWithinDeadline) {
+            _resolved = true;
+            _deadlineTimer?.cancel();
+            _selectionTimer?.cancel();
+            final name = validation.format == CinemaStreamFormat.hls
+                ? 'قائمة بث HLS'
+                : validation.format == CinemaStreamFormat.dash
+                    ? 'بث MPEG-DASH'
+                    : 'ملف فيديو مباشر';
+            if (mounted) {
+              Navigator.of(context).pop(
+                WebResolvedMedia(
+                  url: item.url,
+                  name: name,
+                  headers: Map<String, String>.unmodifiable(headers),
+                ),
+              );
+            }
+            return;
+          }
+        }
+
+        // CloudStream's provider plugins pass non-media server URLs to a
+        // second extractor. Mirror that hand-off by loading the hoster page
+        // inside this concealed WebView and observing its actual media requests.
+        if (_isPlayerPageCandidate(item, uri) &&
+            _pageDepth < 5 &&
+            _visitedPlayerPages.add(uri.toString())) {
+          final controller = _controller;
+          if (controller != null) {
+            _pageDepth++;
+            _waitingForPlayerPage = true;
+            if (mounted) setState(() => _loading = true);
+            try {
+              await controller.loadUrl(
+                urlRequest: URLRequest(
+                  url: WebUri(item.url),
+                  headers: headers,
+                ),
+              );
+              return;
+            } catch (_) {
+              _waitingForPlayerPage = false;
+              if (_pageDepth >= 5) break;
+            }
+          }
+        }
+      }
+
+      final hasUntested = _media.any(
+        (item) => !_attempted.contains('${item.url}
+${item.pageUrl}'),
+      );
+      if (!hasUntested && mounted && !_resolved) {
+        setState(() {
+          _loading = false;
+          _pageError =
+              'لم يتم العثور على رابط وسائط صالح. تم رفض صفحات HTML وروابط المشغّلات غير المباشرة.';
+        });
+      }
+    } finally {
+      _processingCandidates = false;
+      if (mounted &&
+          !_resolved &&
+          !_waitingForPlayerPage &&
+          _media.any((item) => !_attempted.contains('${item.url}
+${item.pageUrl}'))) {
+        _scheduleCandidateProcessing();
+      }
+    }
+  }
+
+  String _kindFor(String path, String mime, Map<String, String> query) {
+    final normalizedQuery = query.map(
+      (key, value) => MapEntry(key.toLowerCase(), value.toLowerCase()),
+    );
+    if (path.endsWith('.m3u8') ||
+        path.endsWith('.m3u') ||
+        mime.contains('mpegurl') ||
+        normalizedQuery.values.any((value) => value.contains('m3u8'))) {
+      return 'قائمة بث HLS';
+    }
+    if (path.endsWith('.mpd') || mime.contains('dash+xml')) {
+      return 'بث MPEG-DASH';
+    }
+    return 'ملف فيديو مباشر';
+  }
+
 }
 
 class _WebMediaCandidate {
@@ -564,9 +797,11 @@ class _WebMediaCandidate {
     required this.url,
     required this.pageUrl,
     required this.kind,
+    required this.initiatorType,
   });
 
   final String url;
   final String pageUrl;
   final String kind;
+  final String initiatorType;
 }

@@ -316,6 +316,37 @@ void main() {
       },
     );
 
+    test('media classifier identifies extensionless HLS and DASH from manifest bodies', () {
+      final engine = CinemaPlaybackResolutionEngine(
+        _FakeTransport(pages: <String, String>{}),
+      );
+      final hls = engine.classify(
+        Uri.parse('https://cdn.example/live/master?id=extensionless'),
+        const CinemaProbeResponse(
+          statusCode: 200,
+          contentType: 'text/plain',
+          prefix: '#EXTM3U\n#EXT-X-VERSION:3',
+        ),
+        explicitMedia: true,
+      );
+      expect(hls, isNotNull);
+      expect(hls?.format, CinemaStreamFormat.hls);
+      expect(hls?.verified, isTrue);
+
+      final dash = engine.classify(
+        Uri.parse('https://cdn.example/live/manifest?id=extensionless'),
+        const CinemaProbeResponse(
+          statusCode: 200,
+          contentType: 'text/plain',
+          prefix: '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>',
+        ),
+        explicitMedia: true,
+      );
+      expect(dash, isNotNull);
+      expect(dash?.format, CinemaStreamFormat.dash);
+      expect(dash?.verified, isTrue);
+    });
+
     test('resolve retains signed MP4 when the server rejects Range', () async {
       const streamUrl = 'https://cdn.example/signed/video.mp4?token=temporary';
       final transport = _FakeTransport(

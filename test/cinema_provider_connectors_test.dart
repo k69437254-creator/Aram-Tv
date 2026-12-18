@@ -379,6 +379,45 @@ void main() {
     );
 
     test(
+      'Anime4up resolves VNX streamUrl with player Origin and Referer headers',
+      () async {
+        const media = 'https://cdn.example/vnx/master?id=one-piece';
+        const playerPage = 'https://video.example/embed/one-piece-1';
+        final transport = _ProviderFakeTransport(
+          <String, String>{
+            '/episode/one-piece-1': '<iframe src="$playerPage"></iframe>',
+            playerPage: '<script>let streamUrl = "$media";</script>',
+            media: '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.0,\nsegment.ts\n#EXT-X-ENDLIST',
+          },
+          probes: const <String, CinemaProbeResponse>{
+            media: CinemaProbeResponse(
+              statusCode: 200,
+              contentType: 'application/vnd.apple.mpegurl',
+              prefix: '#EXTM3U\n#EXT-X-VERSION:3',
+            ),
+          },
+        );
+        final connector = CinemaConfiguredProviderConnector(
+          cinemaProviderById('anime4up')!,
+          transport: transport,
+        );
+        final streams = await connector.resolve(
+          'https://w1.anime4up.rest/episode/one-piece-1',
+        );
+        expect(streams, hasLength(1));
+        expect(streams.single.url, media);
+        expect(streams.single.format, CinemaStreamFormat.hls);
+        expect(
+          streams.single.headers.entries.any(
+            (entry) => entry.key.toLowerCase() == 'referer' && entry.value == playerPage,
+          ),
+          isTrue,
+        );
+        expect(streams.single.headers['Origin'], 'https://video.example');
+      },
+    );
+
+    test(
       'Anime4up extracts extensionless HLS URLs exposed as streamUrl',
       () async {
         const media = 'https://cdn.example/live/master?id=one-piece';
@@ -408,6 +447,37 @@ void main() {
         expect(streams.single.format, CinemaStreamFormat.hls);
       },
     );
+
+    test('Dima Toon resolves extensionless HLS exposed by its video source', () async {
+      const media = 'https://cdn.example/live/master?id=dima-episode';
+      final episodeUrl = 'https://www.dima-toon.com/cartoon-episode/test';
+      final transport = _ProviderFakeTransport(
+        <String, String>{
+          '/cartoon-episode/test':
+              '<video class=\"easy-video-player\"><source src=\"$media\" type=\"application/vnd.apple.mpegurl\"></video>',
+          media:
+              '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.0,\nsegment.ts\n#EXT-X-ENDLIST',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          media: CinemaProbeResponse(
+            statusCode: 200,
+            contentType: 'application/vnd.apple.mpegurl',
+            prefix: '#EXTM3U\n#EXT-X-VERSION:3',
+          ),
+        },
+      );
+      final connector = CinemaDimaToonConnector(transport: transport);
+      final streams = await connector.resolve(episodeUrl);
+      expect(streams, hasLength(1));
+      expect(streams.single.url, media);
+      expect(streams.single.format, CinemaStreamFormat.hls);
+      expect(
+        streams.single.headers.entries.any(
+          (entry) => entry.key.toLowerCase() == 'referer' && entry.value == episodeUrl,
+        ),
+        isTrue,
+      );
+    });
 
     test('base64 server payloads resolve to embedded video URLs', () async {
       const media = 'https://cdn.example/encoded-server-720.mp4';
