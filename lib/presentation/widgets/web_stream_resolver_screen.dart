@@ -654,8 +654,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         if (!mounted || _resolved) return;
         final deadline = _deadlineAt;
         if (deadline == null || !DateTime.now().isBefore(deadline)) return;
-        final attemptKey = '${item.url}
-${item.pageUrl}';
+        final attemptKey = '${item.url}\n${item.pageUrl}';
         if (!_attempted.add(attemptKey)) continue;
         final uri = Uri.tryParse(item.url);
         if (uri == null || !uri.hasAuthority) continue;
@@ -752,8 +751,7 @@ ${item.pageUrl}';
       }
 
       final hasUntested = _media.any(
-        (item) => !_attempted.contains('${item.url}
-${item.pageUrl}'),
+        (item) => !_attempted.contains('${item.url}\n${item.pageUrl}'),
       );
       if (!hasUntested && mounted && !_resolved) {
         setState(() {
@@ -767,8 +765,7 @@ ${item.pageUrl}'),
       if (mounted &&
           !_resolved &&
           !_waitingForPlayerPage &&
-          _media.any((item) => !_attempted.contains('${item.url}
-${item.pageUrl}'))) {
+          _media.any((item) => !_attempted.contains('${item.url}\n${item.pageUrl}'))) {
         _scheduleCandidateProcessing();
       }
     }

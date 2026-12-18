@@ -1729,11 +1729,6 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
               quality: quality,
               explicitMedia: explicitMedia || isMedia(target),
               diagnostics: diagnostics,
-              extraHeaders: provider.id == 'anime4up'
-                  ? <String, String>{
-                      'Origin': '${response.finalUri.scheme}://${response.finalUri.authority}',
-                    }
-                  : const <String, String>{},
             ).timeout(remaining);
           } on TimeoutException {
             diagnostics.add('انتهت المهلة الآمنة أثناء فحص رابط وسائط.');
@@ -3401,6 +3396,15 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           HttpHeaders.refererHeader: referer,
           ...cookieHeader(target),
         };
+        final refererUri = Uri.tryParse(referer);
+        final originHeaders = provider.id == 'anime4up' &&
+                refererUri != null &&
+                (refererUri.scheme == 'http' || refererUri.scheme == 'https') &&
+                refererUri.host.isNotEmpty
+            ? <String, String>{
+                'Origin': '${refererUri.scheme}://${refererUri.authority}',
+              }
+            : const <String, String>{};
         try {
           await validateMedia(
             output,
@@ -3411,6 +3415,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
             name: label,
             cookie: headers[HttpHeaders.cookieHeader] ?? '',
             explicitMedia: true,
+            extraHeaders: originHeaders,
           ).timeout(deadline.difference(DateTime.now()));
         } on TimeoutException {
           // Do not block playback forever on a mirror's range probe.
