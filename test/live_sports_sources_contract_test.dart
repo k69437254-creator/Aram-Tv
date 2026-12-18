@@ -54,7 +54,12 @@ void main() {
         'https://raw.githubusercontent.com/famelack/famelack-data/refs/heads/main/tv/categories/sports.json',
       ),
     );
-    expect(service, contains('fetchChannels({required bool arabicOnly})'));
+    expect(
+      RegExp(r'fetchChannels\(\{\s*required bool arabicOnly,?\s*\}\)\s*async')
+          .hasMatch(service),
+      isTrue,
+      reason: 'TvGardenSportsService must expose fetchChannels with required arabicOnly argument',
+    );
     expect(service, contains("path.endsWith('.m3u8')"));
     expect(service, contains("path.endsWith('.m3u')"));
     expect(service, contains("path.endsWith('.mp4')"));
