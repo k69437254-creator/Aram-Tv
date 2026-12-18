@@ -33,12 +33,12 @@ void main() {
       final sources = await connector.resolve('https://akwam.ss/episode/test');
 
       expect(sources, hasLength(2));
-      expect(sources.first.url, 'http://downet.net/files/movie.mp4?token=abc');
+      expect(sources.first.url, 'https://downet.net/files/movie.mp4?token=abc');
       expect(
         sources.first.headers[HttpHeaders.refererHeader],
         'https://akwam.ss/download/test',
       );
-      expect(sources.last.url, 'http://cdn.akwam.ss/video.m3u8');
+      expect(sources.last.url, 'https://cdn.akwam.ss/video.m3u8');
       expect(
         sources.last.headers[HttpHeaders.refererHeader],
         'https://akwam.ss/watch/test',
@@ -62,7 +62,7 @@ void main() {
       final sources = await connector.resolve('https://akwam.ss/episode/test');
 
       expect(sources, hasLength(1));
-      expect(sources.single.url, 'http://cdn.akwam.ss/ok.mp4');
+      expect(sources.single.url, 'https://cdn.akwam.ss/ok.mp4');
     });
   });
 }

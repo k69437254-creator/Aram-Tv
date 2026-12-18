@@ -1256,27 +1256,33 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
       final target = normalizeCandidate(raw, base);
       if (target == null ||
           target == episodeUri ||
-          seen.contains(target.toString())) {
+          !seen.add(target.toString())) {
         return;
       }
 
-      // Keep the source's original HTTP/HTTPS scheme. A video URL is only
-      // forwarded to the native player after media validation; failed Range
-      // probes can remain unverified, but 404/410 and HTML pages are rejected.
-      await validateMedia(
-        output,
-        seen,
-        target,
-        userAgent: _userAgent,
-        referer: referer,
-        name: label,
-        cookie: cookieHeader(target)[HttpHeaders.cookieHeader] ?? '',
-        quality: quality,
-        explicitMedia: true,
-        diagnostics: diagnostics,
+      // CloudStream's Akwam loadLinks returns explicit media links without a
+      // preliminary Range request. Some signed/CDN links reject Range even
+      // when playback is allowed, so don't treat a failed preflight as a dead
+      // stream. Preserve HTTPS rather than downgrading a secure source to HTTP.
+      final headers = <String, String>{
+        HttpHeaders.userAgentHeader: _userAgent,
+        HttpHeaders.refererHeader: referer,
+        ...cookieHeader(target),
+      };
+      output.add(
+        CinemaStreamSource(
+          name: label,
+          url: target.toString(),
+          format: formatFor(target, ''),
+          headers: headers,
+          quality: quality,
+          verified: false,
+          verificationNote:
+              'رابط صريح من صفحة مشاهدة/تنزيل Akwam؛ لم يُجرَ فحص Range مسبق، '
+              'ويجري تأكيد قابلية التشغيل عند فتحه في المشغل.',
+        ),
       );
     }
-
     final episodeResponse = await fetch(
       episodeUri,
       userAgent: _userAgent,

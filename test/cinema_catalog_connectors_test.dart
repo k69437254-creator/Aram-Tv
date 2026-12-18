@@ -130,21 +130,13 @@ void main() {
     );
 
     test(
-      'resolve only returns HLS after the response validates as a playlist',
+      'resolve keeps explicit HLS candidates without a Range preflight',
       () async {
         const streamUrl = 'https://cdn.example/episode/master.m3u8';
         final transport = _FakeTransport(
           pages: <String, String>{
             '/movie/demo': '<a class="link-show" href="/watch/one">Watch</a>',
             '/watch/one': '<video><source src="$streamUrl"></video>',
-            streamUrl: '#EXTM3U\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST',
-          },
-          probes: const <String, CinemaProbeResponse>{
-            streamUrl: CinemaProbeResponse(
-              statusCode: 200,
-              contentType: 'application/vnd.apple.mpegurl',
-              prefix: '#EXTM3U\n#EXTINF:6,',
-            ),
           },
         );
         final connector = CinemaAkwamConnector(transport: transport);
@@ -154,15 +146,13 @@ void main() {
         expect(streams.single.url, streamUrl);
         expect(streams.single.format, CinemaStreamFormat.hls);
         expect(
-          transport.requested.any((uri) => uri.toString() == streamUrl),
-          isTrue,
+          streams.single.headers[HttpHeaders.refererHeader],
+          'https://akwam.ss/watch/one',
         );
         expect(
-          transport.requestHeaders.any(
-            (headers) =>
-                headers.keys.any((key) => key.toLowerCase() == 'referer'),
-          ),
-          isTrue,
+          transport.requested.any((uri) => uri.toString() == streamUrl),
+          isFalse,
+          reason: 'Explicit stream URLs must not be Range-probed before playback.',
         );
       },
     );
@@ -292,27 +282,22 @@ void main() {
     );
 
     test(
-      'resolve rejects HTML returned with a misleading video content type',
-      () async {
+      'media classifier rejects HTML with a misleading video content type',
+      () {
         const streamUrl = 'https://cdn.example/redirected/page.mp4';
-        final transport = _FakeTransport(
-          pages: <String, String>{
-            '/movie/demo': '<a class="link-show" href="/watch/one">Watch</a>',
-            '/watch/one': '<video><source src="$streamUrl"></video>',
-          },
-          probes: const <String, CinemaProbeResponse>{
-            streamUrl: CinemaProbeResponse(
-              statusCode: 200,
-              contentType: 'video/mp4',
-              prefix: '<html><body>advertisement</body></html>',
-            ),
-          },
+        final engine = CinemaPlaybackResolutionEngine(
+          _FakeTransport(pages: <String, String>{}),
         );
-        final connector = CinemaAkwamConnector(transport: transport);
-        await expectLater(
-          connector.resolve('https://akwam.ss/movie/demo'),
-          throwsA(isA<CinemaResolutionException>()),
+        final classified = engine.classify(
+          Uri.parse(streamUrl),
+          const CinemaProbeResponse(
+            statusCode: 200,
+            contentType: 'video/mp4',
+            prefix: '<html><body>advertisement</body></html>',
+          ),
+          explicitMedia: true,
         );
+        expect(classified, isNull);
       },
     );
 
