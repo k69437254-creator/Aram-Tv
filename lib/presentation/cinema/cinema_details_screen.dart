@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
+import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import 'cinema_player_screen.dart';
 
