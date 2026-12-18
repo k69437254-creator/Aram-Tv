@@ -125,6 +125,29 @@ void main() {
       expect(transport.requestHeaders.any((headers) => headers.keys.any((key) => key.toLowerCase() == 'referer')), isTrue);
     });
 
+    test('resolve follows nested Akwam quality pages', () async {
+      const streamUrl = 'https://cdn.example/final/movie.mp4';
+      final transport = _FakeTransport(
+        pages: <String, String>{
+          '/movie/nested': '<a class=\"link-show\" href=\"/watch/server-one\">مشاهدة</a>',
+          '/watch/server-one': '<a href=\"/watch/quality-720\">720p</a>',
+          '/watch/quality-720': '<video><source src=\"$streamUrl\"></video>',
+        },
+        probes: const <String, CinemaProbeResponse>{
+          streamUrl: CinemaProbeResponse(
+            statusCode: 206,
+            contentType: 'video/mp4',
+            prefix: '....ftypisom',
+          ),
+        },
+      );
+      final connector = CinemaAkwamConnector(transport: transport);
+      final streams = await connector.resolve('https://akwam.ss/movie/nested');
+      expect(streams, hasLength(1));
+      expect(streams.single.url, streamUrl);
+      expect(transport.requested.any((uri) => uri.path == '/watch/quality-720'), isTrue);
+    });
+
     test('resolve rejects HTML returned with a misleading video content type', () async {
       const streamUrl = 'https://cdn.example/redirected/page.mp4';
       final transport = _FakeTransport(

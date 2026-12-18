@@ -797,6 +797,77 @@ class CinemaAkwamConnector extends _CinemaConnectorBase implements CinemaCatalog
             quality: int.tryParse(RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? ''),
           );
         }
+
+        // Current Akwam watch pages often expose quality/server choices as
+        // another /watch/<id>/ link instead of a video/source element.
+        for (final choice in watchDocument.querySelectorAll(
+          'a[href*="/watch/"], a[href*="/embed/"], a[href*="/player/"], '
+          'iframe[src], iframe[data-src], iframe[data-lazy-src]',
+        )) {
+          final rawChoice = choice.attributes['href'] ??
+              choice.attributes['src'] ??
+              choice.attributes['data-src'] ??
+              choice.attributes['data-lazy-src'] ?? '';
+          if (rawChoice.trim().isEmpty) continue;
+          final choiceUri = absolute(rawChoice, watchPage.finalUri);
+          try {
+            final choicePage = await fetch(
+              choiceUri,
+              userAgent: _userAgent,
+              referer: watchPage.finalUri.toString(),
+            );
+            final choiceDocument = html_parser.parse(choicePage.body);
+            for (final nestedMedia in choiceDocument.querySelectorAll(
+              'source[src], video[src], source[data-src], video[data-src]',
+            )) {
+              final nestedRaw = nestedMedia.attributes['src'] ??
+                  nestedMedia.attributes['data-src'] ?? '';
+              if (nestedRaw.trim().isEmpty) continue;
+              final label = nestedMedia.attributes['size'] ??
+                  nestedMedia.attributes['label'] ?? 'تلقائي';
+              await validateMedia(
+                output, seen, absolute(nestedRaw, choicePage.finalUri),
+                userAgent: _userAgent,
+                referer: choicePage.finalUri.toString(),
+                name: 'Akwam Stream · ' + label,
+                cookie: cookie,
+                quality: int.tryParse(
+                  RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? '',
+                ),
+              );
+            }
+            for (final frame in choiceDocument.querySelectorAll(
+              'iframe[src], iframe[data-src], iframe[data-lazy-src]',
+            )) {
+              final frameRaw = frame.attributes['src'] ??
+                  frame.attributes['data-src'] ??
+                  frame.attributes['data-lazy-src'] ?? '';
+              if (frameRaw.trim().isEmpty) continue;
+              final framePage = await fetch(
+                absolute(frameRaw, choicePage.finalUri),
+                userAgent: _userAgent,
+                referer: choicePage.finalUri.toString(),
+              );
+              final frameDocument = html_parser.parse(framePage.body);
+              for (final frameMedia in frameDocument.querySelectorAll(
+                'source[src], video[src], source[data-src], video[data-src]',
+              )) {
+                final frameMediaRaw = frameMedia.attributes['src'] ??
+                    frameMedia.attributes['data-src'] ?? '';
+                if (frameMediaRaw.trim().isEmpty) continue;
+                await validateMedia(
+                  output, seen, absolute(frameMediaRaw, framePage.finalUri),
+                  userAgent: _userAgent,
+                  referer: framePage.finalUri.toString(),
+                  name: 'Akwam Stream · مشغل مضمّن',
+                  cookie: cookie,
+                );
+              }
+            }
+          } catch (_) {
+            // A blocked/expired quality page must not stop other server choices.
+          }
+        }
       } catch (_) {
         // Try other watch pages.
       }
