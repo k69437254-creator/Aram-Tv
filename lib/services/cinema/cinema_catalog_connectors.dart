@@ -645,7 +645,7 @@ class _CinemaConnectorBase {
       ...cookieHeader(uri),
       ...extraHeaders,
     };
-    final response = await postTransport
+    final response = await (postTransport as CinemaPostTransport)
         .post(uri, headers: headers, body: body)
         .timeout(const Duration(seconds: 10));
     captureCookies(response);
