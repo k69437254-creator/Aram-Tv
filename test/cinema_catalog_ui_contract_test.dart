@@ -13,7 +13,7 @@ void main() {
     expect(screen, contains('CinemaDetailsScreen'));
     expect(search, contains('connector.search'));
     expect(compactDetails, contains('connector.details'));
-    expect(details, contains('connector.resolve'));
+    expect(compactDetails, contains('connector.resolve'));
     expect(screen, isNot(contains('CinemaSourceBrowserScreen')));
     expect(search, isNot(contains('CinemaSourceBrowserScreen')));
   });
