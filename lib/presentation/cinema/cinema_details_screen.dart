@@ -505,6 +505,24 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   }
 }
 
+
+/// One resolved direct-media URL and the request metadata required to download it.
+class _CinemaDownloadCandidate {
+  const _CinemaDownloadCandidate({
+    required this.url,
+    required this.title,
+    required this.headers,
+    required this.referer,
+    required this.filenameHint,
+  });
+
+  final String url;
+  final String title;
+  final Map<String, String> headers;
+  final String referer;
+  final String filenameHint;
+}
+
 class _MetaChip extends StatelessWidget {
   const _MetaChip({required this.text});
   final String text;
