@@ -44,10 +44,9 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
   }
 
   Future<void> _enterPlaybackMode() async {
-    await SystemChrome.setPreferredOrientations(const <DeviceOrientation>[
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    // Respect device rotation settings instead of rotating the entire Flutter
+    // screen sideways when auto-rotate is locked on the phone.
+    await SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
@@ -71,9 +70,12 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
       await controller.setLooping(false);
       final resumeKey = widget.resumeKey;
       if (resumeKey != null && resumeKey.isNotEmpty) {
-        final milliseconds = CinemaLibraryService.watchPositionMilliseconds(resumeKey);
+        final milliseconds = CinemaLibraryService.watchPositionMilliseconds(
+          resumeKey,
+        );
         final duration = controller.value.duration.inMilliseconds;
-        if (milliseconds > 1500 && (duration <= 0 || milliseconds < duration - 12000)) {
+        if (milliseconds > 1500 &&
+            (duration <= 0 || milliseconds < duration - 12000)) {
           await controller.seekTo(Duration(milliseconds: milliseconds));
         }
       }
@@ -93,10 +95,16 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
   Future<void> _persistPosition() async {
     final key = widget.resumeKey;
     final controller = _controller;
-    if (key == null || key.isEmpty || controller == null || !controller.value.isInitialized) {
+    if (key == null ||
+        key.isEmpty ||
+        controller == null ||
+        !controller.value.isInitialized) {
       return;
     }
-    await CinemaLibraryService.saveWatchPosition(key, controller.value.position);
+    await CinemaLibraryService.saveWatchPosition(
+      key,
+      controller.value.position,
+    );
   }
 
   void _scheduleHideControls() {
@@ -120,8 +128,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     final safe = target < Duration.zero
         ? Duration.zero
         : target > controller.value.duration
-            ? controller.value.duration
-            : target;
+        ? controller.value.duration
+        : target;
     await controller.seekTo(safe);
     _scheduleHideControls();
   }
@@ -150,7 +158,9 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     _positionTimer?.cancel();
     unawaited(_persistPosition());
     unawaited(_controller?.dispose());
-    unawaited(SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]));
+    unawaited(
+      SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]),
+    );
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     super.dispose();
   }
@@ -170,7 +180,11 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
             if (_error != null)
               _PlayerError(message: _error.toString(), onBack: _close)
             else if (!_ready || controller == null)
-              const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary))
+              const Center(
+                child: CircularProgressIndicator(
+                  color: AppColors.accentPrimary,
+                ),
+              )
             else
               Center(
                 child: AspectRatio(
@@ -183,19 +197,35 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
             if (_ready && controller != null && _controlsVisible)
               Positioned.fill(
                 child: DecoratedBox(
-                  decoration: BoxDecoration(color: Colors.black.withOpacity(0.30)),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.30),
+                  ),
                   child: SafeArea(
                     child: Column(
                       children: <Widget>[
-                        Row(children: <Widget>[
-                          IconButton(
-                            onPressed: _close,
-                            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-                          ),
-                          Expanded(child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
-                          const SizedBox(width: 12),
-                        ]),
+                        Row(
+                          children: <Widget>[
+                            IconButton(
+                              onPressed: _close,
+                              icon: const Icon(
+                                Icons.arrow_back_rounded,
+                                color: Colors.white,
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                widget.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                          ],
+                        ),
                         const Spacer(),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -203,59 +233,83 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                             IconButton(
                               iconSize: 34,
                               onPressed: () => _seekBy(-10),
-                              icon: const Icon(Icons.replay_10_rounded, color: Colors.white),
+                              icon: const Icon(
+                                Icons.replay_10_rounded,
+                                color: Colors.white,
+                              ),
                             ),
                             const SizedBox(width: 20),
                             IconButton.filledTonal(
                               iconSize: 42,
                               onPressed: _togglePlayback,
-                              icon: Icon(controller.value.isPlaying
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded),
+                              icon: Icon(
+                                controller.value.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
                             ),
                             const SizedBox(width: 20),
                             IconButton(
                               iconSize: 34,
                               onPressed: () => _seekBy(10),
-                              icon: const Icon(Icons.forward_10_rounded, color: Colors.white),
+                              icon: const Icon(
+                                Icons.forward_10_rounded,
+                                color: Colors.white,
+                              ),
                             ),
                           ],
                         ),
                         const Spacer(),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
-                          child: Column(children: <Widget>[
-                            VideoProgressIndicator(
-                              controller,
-                              allowScrubbing: true,
-                              colors: const VideoProgressColors(
-                                playedColor: AppColors.accentPrimary,
-                                bufferedColor: Colors.white38,
-                                backgroundColor: Colors.white24,
-                              ),
-                            ),
-                            const SizedBox(height: 7),
-                            Row(children: <Widget>[
-                              ValueListenableBuilder<VideoPlayerValue>(
-                                valueListenable: controller,
-                                builder: (context, value, _) => Text(
-                                  _duration(value.position) + ' / ' + _duration(value.duration),
-                                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                          child: Column(
+                            children: <Widget>[
+                              VideoProgressIndicator(
+                                controller,
+                                allowScrubbing: true,
+                                colors: const VideoProgressColors(
+                                  playedColor: AppColors.accentPrimary,
+                                  bufferedColor: Colors.white38,
+                                  backgroundColor: Colors.white24,
                                 ),
                               ),
-                              const Spacer(),
-                              const Icon(Icons.volume_up_rounded, color: Colors.white70, size: 17),
-                              SizedBox(
-                                width: 110,
-                                child: Slider(
-                                  value: controller.value.volume.clamp(0.0, 1.0).toDouble(),
-                                  onChanged: (value) => controller.setVolume(value),
-                                  activeColor: AppColors.accentPrimary,
-                                  inactiveColor: Colors.white24,
-                                ),
+                              const SizedBox(height: 7),
+                              Row(
+                                children: <Widget>[
+                                  ValueListenableBuilder<VideoPlayerValue>(
+                                    valueListenable: controller,
+                                    builder: (context, value, _) => Text(
+                                      _duration(value.position) +
+                                          ' / ' +
+                                          _duration(value.duration),
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  const Icon(
+                                    Icons.volume_up_rounded,
+                                    color: Colors.white70,
+                                    size: 17,
+                                  ),
+                                  SizedBox(
+                                    width: 110,
+                                    child: Slider(
+                                      value: controller.value.volume
+                                          .clamp(0.0, 1.0)
+                                          .toDouble(),
+                                      onChanged: (value) =>
+                                          controller.setVolume(value),
+                                      activeColor: AppColors.accentPrimary,
+                                      inactiveColor: Colors.white24,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ]),
-                          ]),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -285,19 +339,37 @@ class _PlayerError extends StatelessWidget {
   final String message;
   final VoidCallback onBack;
   @override
-  Widget build(BuildContext context) => Center(child: Padding(
-    padding: const EdgeInsets.all(22),
-    child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-      const Icon(Icons.error_outline_rounded, color: Colors.orangeAccent, size: 46),
-      const SizedBox(height: 12),
-      const Text('تعذر تشغيل هذا الرابط داخل مشغّل أرام',
-        textAlign: TextAlign.center,
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 8),
-      Text(message, textAlign: TextAlign.center,
-        style: const TextStyle(color: Colors.white60, fontSize: 11)),
-      const SizedBox(height: 14),
-      OutlinedButton.icon(onPressed: onBack, icon: const Icon(Icons.arrow_back), label: const Text('العودة للتفاصيل')),
-    ]),
-  ));
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const Icon(
+            Icons.error_outline_rounded,
+            color: Colors.orangeAccent,
+            size: 46,
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'تعذر تشغيل هذا الرابط داخل مشغّل أرام',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white60, fontSize: 11),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: onBack,
+            icon: const Icon(Icons.arrow_back),
+            label: const Text('العودة للتفاصيل'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
