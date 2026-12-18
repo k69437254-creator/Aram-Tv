@@ -3,16 +3,49 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('phone and TV channel tabs open the two-source picker', () {
-    final phoneShell = File('lib/presentation/phone/phone_shell.dart').readAsStringSync();
-    final tvShell = File('lib/presentation/tv/tv_shell.dart').readAsStringSync();
-    final matchScreen = File('lib/presentation/matches/majed_sport_screen.dart').readAsStringSync();
-    final sourcePicker = File('lib/presentation/matches/sports_source_picker_screen.dart').readAsStringSync();
+  test('live broadcast hub routes all four channel sections to their existing screens', () {
+    final phoneShell = File('lib/presentation/phone/phone_shell.dart')
+        .readAsStringSync();
+    final tvShell = File('lib/presentation/tv/tv_shell.dart')
+        .readAsStringSync();
+    final hub = File('lib/presentation/broadcast/live_broadcast_screen.dart')
+        .readAsStringSync();
+    final sourcePicker = File(
+      'lib/presentation/matches/sports_source_picker_screen.dart',
+    ).readAsStringSync();
+    final matchScreen = File('lib/presentation/matches/majed_sport_screen.dart')
+        .readAsStringSync();
 
-    expect(phoneShell, contains("import '../matches/sports_source_picker_screen.dart';"));
-    expect(phoneShell, contains('const SportsSourcePickerScreen()'));
-    expect(tvShell, contains("import '../matches/sports_source_picker_screen.dart';"));
-    expect(tvShell, contains('const SportsSourcePickerScreen(isTv: true)'));
+    expect(
+      phoneShell,
+      contains("import '../broadcast/live_broadcast_screen.dart';"),
+    );
+    expect(phoneShell, contains('const LiveBroadcastScreen(isTv: false)'));
+    expect(
+      tvShell,
+      contains("import '../broadcast/live_broadcast_screen.dart';"),
+    );
+    expect(tvShell, contains('const LiveBroadcastScreen(isTv: true)'));
+
+    expect(
+      hub,
+      contains("import '../matches/sports_source_picker_screen.dart';"),
+    );
+    expect(hub, contains('SportsSourcePickerScreen(isTv: widget.isTv)'));
+    expect(hub, contains('const PhoneHomeScreen()'));
+    expect(hub, contains('const TvHomeScreen()'));
+    expect(hub, contains('BeinSportsScreen(isTv: widget.isTv)'));
+    expect(hub, contains('VipScreen(isTv: widget.isTv, onExit: _returnToHub)'));
+
+    final aramIndex = hub.indexOf("title: 'قنوات آرام'");
+    final openIndex = hub.indexOf("title: 'القنوات المفتوحة'");
+    final beinIndex = hub.indexOf("title: 'beIN SPORTS'");
+    final vipIndex = hub.indexOf("title: 'VIP'");
+    expect(aramIndex, greaterThanOrEqualTo(0));
+    expect(openIndex, greaterThan(aramIndex));
+    expect(beinIndex, greaterThan(openIndex));
+    expect(vipIndex, greaterThan(beinIndex));
+
     expect(sourcePicker, contains('المصدر الأول'));
     expect(sourcePicker, contains('المصدر الثاني'));
     expect(sourcePicker, contains('MajedSportScreen'));
@@ -21,8 +54,10 @@ void main() {
   });
 
   test("source one uses source two's stadium, match-card design and Majed-site crests", () {
-    final screen = File('lib/presentation/matches/majed_sport_screen.dart').readAsStringSync();
-    final service = File('lib/services/sports/majed_sport_service.dart').readAsStringSync();
+    final screen = File('lib/presentation/matches/majed_sport_screen.dart')
+        .readAsStringSync();
+    final service = File('lib/services/sports/majed_sport_service.dart')
+        .readAsStringSync();
 
     expect(screen, contains('AramStadiumBackground()'));
     expect(screen, contains('const Color(0xFFB59A63)'));
@@ -47,10 +82,11 @@ void main() {
     expect(screen, isNot(contains('await _service.loadPlayerSource(match)')));
     expect(screen, isNot(contains('nativeProviderControls: true')));
 
-    final playerScreen = File('lib/presentation/matches/majed_sport_player_screen.dart').readAsStringSync();
+    final playerScreen = File(
+      'lib/presentation/matches/majed_sport_player_screen.dart',
+    ).readAsStringSync();
     expect(playerScreen, contains('final bool autoStartPlayback;'));
     expect(playerScreen, contains('widget.autoStartPlayback'));
     expect(playerScreen, contains('ARAM_AUTO_START_PLAYBACK'));
   });
-
 }

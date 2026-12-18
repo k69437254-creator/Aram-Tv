@@ -79,29 +79,43 @@ void main() {
     },
   );
 
-
-  test('Aram channels open the source picker and retain the protected player', () {
+  test('Live Broadcast opens existing Aram routes and retains the protected player', () {
     final phoneShell = _source('lib/presentation/phone/phone_shell.dart');
     final tvShell = _source('lib/presentation/tv/tv_shell.dart');
+    final hub = _source(
+      'lib/presentation/broadcast/live_broadcast_screen.dart',
+    );
     final sourcePicker = _source(
       'lib/presentation/matches/sports_source_picker_screen.dart',
     );
-    final matchScreen = _source('lib/presentation/matches/majed_sport_screen.dart');
-    final player = _source('lib/presentation/matches/majed_sport_player_screen.dart');
+    final matchScreen = _source(
+      'lib/presentation/matches/majed_sport_screen.dart',
+    );
+    final player = _source(
+      'lib/presentation/matches/majed_sport_player_screen.dart',
+    );
 
     expect(
       phoneShell,
-      contains("import '../matches/sports_source_picker_screen.dart';"),
+      contains("import '../broadcast/live_broadcast_screen.dart';"),
     );
-    expect(phoneShell, contains('const SportsSourcePickerScreen()'));
+    expect(phoneShell, contains('const LiveBroadcastScreen(isTv: false)'));
     expect(
       tvShell,
+      contains("import '../broadcast/live_broadcast_screen.dart';"),
+    );
+    expect(tvShell, contains('const LiveBroadcastScreen(isTv: true)'));
+
+    expect(
+      hub,
       contains("import '../matches/sports_source_picker_screen.dart';"),
     );
-    expect(
-      tvShell,
-      contains('const SportsSourcePickerScreen(isTv: true)'),
-    );
+    expect(hub, contains('SportsSourcePickerScreen(isTv: widget.isTv)'));
+    expect(hub, contains('const PhoneHomeScreen()'));
+    expect(hub, contains('const TvHomeScreen()'));
+    expect(hub, contains('BeinSportsScreen(isTv: widget.isTv)'));
+    expect(hub, contains('VipScreen(isTv: widget.isTv, onExit: _returnToHub)'));
+
     expect(sourcePicker, contains("title: 'المصدر الأول'"));
     expect(sourcePicker, contains("title: 'المصدر الثاني'"));
     expect(sourcePicker, contains('MajedSportScreen(isTv: isTv)'));
@@ -109,7 +123,14 @@ void main() {
 
     expect(matchScreen, contains('widget.service ?? MajedSportService()'));
     expect(player, contains('this.nativeProviderControls = false'));
-    expect(player, contains(RegExp(r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true')));
+    expect(
+      player,
+      contains(
+        RegExp(
+          r'mediaPlaybackRequiresUserGesture:\s*widget\.nativeProviderControls\s*\|\|\s*widget\.autoStartPlayback\s*\?\s*false\s*:\s*true',
+        ),
+      ),
+    );
     expect(player, contains('supportZoom: false'));
     expect(player, contains('safeBrowsingEnabled: true'));
   });

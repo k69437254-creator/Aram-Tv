@@ -59,42 +59,36 @@ void main() {
     expect(service, contains('scoreText'));
   });
 
-  test(
-    'phone navigation order is Aram Channels, Open Channels, beIN SPORTS, Match Schedule',
-    () {
-      final shell = _read('lib/presentation/phone/phone_shell.dart');
-      expect(
-        shell.indexOf('const MajedSportScreen()'),
-        lessThan(shell.indexOf('const PhoneHomeScreen()')),
-      );
-      expect(
-        shell.indexOf('const PhoneHomeScreen()'),
-        lessThan(shell.indexOf('const BeinSportsScreen(isTv: false)')),
-      );
-      expect(
-        shell.indexOf('const BeinSportsScreen(isTv: false)'),
-        lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 3)')),
-      );
-      final strings = _read('lib/core/utils/constants.dart');
-      expect(strings, contains("'open_channels':"));
-      expect(strings, contains("'match_schedule':"));
-    },
-  );
+  test('phone navigation opens Live Broadcast before Match Schedule', () {
+    final shell = _read('lib/presentation/phone/phone_shell.dart');
+    expect(shell, contains('const LiveBroadcastScreen(isTv: false)'));
+    expect(
+      shell.indexOf('const LiveBroadcastScreen(isTv: false)'),
+      lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 1)')),
+    );
 
-  test('TV navigation order matches the first four phone sections', () {
+    final strings = _read('lib/core/utils/constants.dart');
+    expect(strings, contains("'live_broadcasts':"));
+    expect(strings, contains("'match_schedule':"));
+
+    final hub = _read('lib/presentation/broadcast/live_broadcast_screen.dart');
+    final aramIndex = hub.indexOf("title: 'قنوات آرام'");
+    final openIndex = hub.indexOf("title: 'القنوات المفتوحة'");
+    final beinIndex = hub.indexOf("title: 'beIN SPORTS'");
+    final vipIndex = hub.indexOf("title: 'VIP'");
+    expect(aramIndex, greaterThanOrEqualTo(0));
+    expect(openIndex, greaterThan(aramIndex));
+    expect(beinIndex, greaterThan(openIndex));
+    expect(vipIndex, greaterThan(beinIndex));
+  });
+
+  test('TV navigation opens Live Broadcast before Match Schedule', () {
     final shell = _read('lib/presentation/tv/tv_shell.dart');
+    expect(shell, contains('const LiveBroadcastScreen(isTv: true)'));
     expect(
-      shell.indexOf('const MajedSportScreen(isTv: true)'),
-      lessThan(shell.indexOf('const TvHomeScreen()')),
-    );
-    expect(
-      shell.indexOf('const TvHomeScreen()'),
-      lessThan(shell.indexOf('const BeinSportsScreen(isTv: true)')),
-    );
-    expect(
-      shell.indexOf('const BeinSportsScreen(isTv: true)'),
+      shell.indexOf('const LiveBroadcastScreen(isTv: true)'),
       lessThan(
-        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 3)'),
+        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 1)'),
       ),
     );
   });
