@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../broadcast/live_broadcast_screen.dart';
+import '../cinema/cinema_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
 import 'screens/tv_epg_screen.dart';
@@ -21,6 +22,7 @@ class _TvShellState extends State<TvShell> {
 
   static const _items = [
     (icon: Icons.live_tv_rounded, label: 'بث مباشر'),
+    (icon: Icons.movie_filter_rounded, label: 'سينما'),
     (icon: Icons.sports_soccer_rounded, label: 'جدول المباريات'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
@@ -32,7 +34,8 @@ class _TvShellState extends State<TvShell> {
   Widget build(BuildContext context) {
     final screens = <Widget>[
       const LiveBroadcastScreen(isTv: true),
-      MatchGuideScreen(isTv: true, isActive: _index == 1),
+      const CinemaScreen(isTv: true),
+      MatchGuideScreen(isTv: true, isActive: _index == 2),
       const TvEpgScreen(),
       const TvPairingScreen(),
       const AnnouncementsScreen(),

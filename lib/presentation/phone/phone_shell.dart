@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
 import '../broadcast/live_broadcast_screen.dart';
+import '../cinema/cinema_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../matches/match_guide_screen.dart';
 import 'screens/phone_settings_screen.dart';
@@ -21,6 +22,7 @@ class _PhoneShellState extends State<PhoneShell> {
 
   static const _items = [
     (icon: Icons.live_tv_rounded, labelKey: 'live_broadcasts'),
+    (icon: Icons.movie_filter_rounded, labelKey: 'cinema'),
     (icon: Icons.sports_soccer_rounded, labelKey: 'match_schedule'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
@@ -59,7 +61,8 @@ class _PhoneShellState extends State<PhoneShell> {
   Widget build(BuildContext context) {
     final screens = <Widget>[
       const LiveBroadcastScreen(isTv: false),
-      MatchGuideScreen(isActive: _index == 1),
+      const CinemaScreen(isTv: false),
+      MatchGuideScreen(isActive: _index == 2),
       const AnnouncementsScreen(),
       const PhoneSettingsScreen(),
     ];
