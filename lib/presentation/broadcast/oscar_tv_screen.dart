@@ -132,6 +132,9 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
         streamUrl: stream.url,
         logoUrl: channel.logoUrl,
         headers: stream.headers,
+        // The upstream OscarTvProvider emits M3U8 for every stream
+        // except URLs containing .mp4, including index.m3u URLs.
+        forceHls: !stream.url.toLowerCase().contains('.mp4'),
       );
     } catch (_) {
       if (mounted) {

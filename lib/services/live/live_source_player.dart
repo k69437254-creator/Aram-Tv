@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/models.dart';
 import '../../state/providers.dart';
 import '../../services/vip/vip_stream_headers.dart';
+import 'live_stream_playback_hints.dart';
 import '../../presentation/phone/player/phone_player_screen.dart';
 import '../../presentation/tv/player/tv_player_screen.dart';
 
@@ -22,6 +23,7 @@ Future<void> playLiveSourceStream({
   required String streamUrl,
   String? logoUrl,
   Map<String, String> headers = const <String, String>{},
+  bool? forceHls,
 }) async {
   final uri = Uri.tryParse(streamUrl.trim());
   if (uri == null ||
@@ -77,6 +79,12 @@ Future<void> playLiveSourceStream({
         userAgent: _headerValue(headers, 'user-agent'),
       );
   await VipStreamHeaders.saveForChannel(channelId, headers);
+  if (forceHls != null) {
+    await LiveStreamPlaybackHints.saveForceHlsForChannel(
+      channelId,
+      forceHls: forceHls,
+    );
+  }
   ref.read(dataRevisionProvider.notifier).state++;
 
   if (!context.mounted) return;

@@ -17,6 +17,7 @@ import '../../../services/commentary/anis_fm_service.dart';
 import '../../../services/commentary/fox_fm_service.dart';
 import '../../../services/commentary/external_commentary_playback_options.dart';
 import '../../../services/iptv/aram_hls_endpoint.dart';
+import '../../../services/live/live_stream_playback_hints.dart';
 import '../../../services/vip/vip_stream_headers.dart';
 
 class TvPlayerScreen extends ConsumerStatefulWidget {
@@ -114,9 +115,10 @@ class _TvPlayerScreenState extends ConsumerState<TvPlayerScreen> {
       if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
         throw const FormatException('رابط بث غير صالح.');
       }
+      final forcedHls = LiveStreamPlaybackHints.forceHlsForChannel(channel.id);
       controller = VideoPlayerController.networkUrl(
         uri,
-        formatHint: isAramHlsServerUrl(channel.streamUrl)
+        formatHint: (forcedHls ?? isAramHlsServerUrl(channel.streamUrl))
             ? VideoFormat.hls
             : null,
         httpHeaders: VipStreamHeaders.forChannel(
