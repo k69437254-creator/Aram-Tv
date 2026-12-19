@@ -272,29 +272,66 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
             title: title,
             streamUrl: selected.url,
             streamFormat: selected.format,
+            streamQuality: selected.quality,
             headers: selected.headers,
             fallbackUrls: selected.fallbackUrls,
             fallbackSources: sources
                 .where((source) => !identical(source, selected))
                 .toList(growable: false),
             resumeKey: connectorPageUrl,
-            onPlaybackFailure: (playerContext, requestHeaders) async {
+            onPlaybackFailure:
+                (playerContext, requestHeaders, attemptedUrls) async {
+              // Playback failure reopens every independent extraction path,
+              // in the same order as initial resolution: the Dart source
+              // connector first, then the concealed WebView. Previously only
+              // the WebView was retried, so a single unplayable CloudStream
+              // link (e.g. HEVC the decoder rejects) stranded playback even
+              // when the connector could supply a compatible mirror.
+              final recovered = <CinemaStreamSource>[];
+              final fallbackConnector = _connector;
+              if (fallbackConnector != null) {
+                try {
+                  final connectorSources =
+                      await fallbackConnector.resolve(connectorPageUrl).timeout(
+                            const Duration(seconds: 35),
+                            onTimeout: () => throw TimeoutException(
+                              'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
+                            ),
+                          );
+                  recovered.addAll(
+                    connectorSources.where(
+                      (source) => !attemptedUrls.contains(source.url),
+                    ),
+                  );
+                } catch (error) {
+                  debugPrint(
+                    'Cinema playback-failure connector retry failed: $error',
+                  );
+                }
+              }
+              if (recovered.isNotEmpty) return recovered;
+              if (!playerContext.mounted) return recovered;
               final media = await _resolveInsideAram(
                 connectorPageUrl,
                 title,
                 navigatorContext: playerContext,
                 initialHeaders: requestHeaders,
               );
-              if (media == null) return null;
-              return CinemaStreamSource(
-                name: media.name,
-                url: media.url,
-                format: _webResolvedFormat(media),
-                headers: media.headers,
-                verified: false,
-                verificationNote:
-                    'استخرج المستضيف الداخلي رابطًا مرشحًا بعد فشل تهيئة روابط الإضافات.',
+              if (media == null || attemptedUrls.contains(media.url)) {
+                return recovered;
+              }
+              recovered.add(
+                CinemaStreamSource(
+                  name: media.name,
+                  url: media.url,
+                  format: _webResolvedFormat(media),
+                  headers: media.headers,
+                  verified: false,
+                  verificationNote:
+                      'استخرج المستضيف الداخلي رابطًا مرشحًا بعد فشل تهيئة روابط الإضافات.',
+                ),
               );
+              return recovered;
             },
           ),
         ),
@@ -884,37 +921,38 @@ class _ErrorState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          const Icon(
-            Icons.cloud_off_rounded,
-            color: AppColors.warning,
-            size: 44,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.cloud_off_rounded,
+                color: AppColors.warning,
+                size: 44,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'تعذر تحميل تفاصيل العمل',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(color: AppColors.textMuted, fontSize: 11),
+              ),
+              const SizedBox(height: 13),
+              OutlinedButton(
+                onPressed: onRetry,
+                child: const Text('إعادة المحاولة'),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          const Text(
-            'تعذر تحميل تفاصيل العمل',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 7),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
-          ),
-          const SizedBox(height: 13),
-          OutlinedButton(
-            onPressed: onRetry,
-            child: const Text('إعادة المحاولة'),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }

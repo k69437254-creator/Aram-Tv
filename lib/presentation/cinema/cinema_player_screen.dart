@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
+import '../../services/cinema/cinema_playback_policy.dart';
 
 class CinemaPlayerScreen extends StatefulWidget {
   const CinemaPlayerScreen({
@@ -15,6 +17,7 @@ class CinemaPlayerScreen extends StatefulWidget {
     required this.title,
     this.streamUrl,
     this.streamFormat,
+    this.streamQuality,
     this.headers = const <String, String>{},
     this.fallbackUrls = const <String>[],
     this.fallbackSources = const <CinemaStreamSource>[],
@@ -26,14 +29,20 @@ class CinemaPlayerScreen extends StatefulWidget {
   final String title;
   final String? streamUrl;
   final CinemaStreamFormat? streamFormat;
+  final int? streamQuality;
   final Map<String, String> headers;
   final List<String> fallbackUrls;
   final List<CinemaStreamSource> fallbackSources;
   final File? file;
   final String? resumeKey;
-  final Future<CinemaStreamSource?> Function(
+
+  /// Reopens the independent extraction paths after every candidate failed
+  /// real player initialization. Returns every recovered source so the
+  /// player can try each one, not just a single WebView result.
+  final Future<List<CinemaStreamSource>> Function(
     BuildContext context,
     Map<String, String> initialHeaders,
+    Set<String> attemptedUrls,
   )? onPlaybackFailure;
 
   @override
@@ -106,61 +115,90 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
   }
 
   List<_CinemaPlaybackCandidate> _playbackCandidates() {
-    final result = <_CinemaPlaybackCandidate>[];
+    final primaries = <_CinemaPlaybackCandidate>[];
+    final protocolFallbacks = <_CinemaPlaybackCandidate>[];
     final seen = <String>{};
 
     void add(
+      List<_CinemaPlaybackCandidate> target,
       String rawUrl,
       Map<String, String> headers,
       String label,
       CinemaStreamFormat? format,
+      int? quality,
     ) {
       final url = rawUrl.trim();
       if (url.isEmpty) return;
-      var referer = '';
-      for (final entry in headers.entries) {
-        if (entry.key.toLowerCase() == 'referer') {
-          referer = entry.value;
-          break;
-        }
-      }
-      // A URL can require a different Referer even when the path is repeated.
-      final key = '$url\n$referer';
-      if (!seen.add(key)) return;
-      result.add(
+      // The same URL with different Cookie/User-Agent/Authorization headers
+      // is a different candidate; only exact request duplicates are dropped.
+      if (!seen.add(cinemaCandidateDedupeKey(url, headers))) return;
+      target.add(
         _CinemaPlaybackCandidate(
           url: url,
           headers: headers,
           label: label,
           format: format,
+          quality: quality,
         ),
       );
     }
 
     final selectedUrl = widget.streamUrl;
     if (selectedUrl != null) {
-      add(selectedUrl, widget.headers, widget.title, widget.streamFormat);
+      add(primaries, selectedUrl, widget.headers, widget.title,
+          widget.streamFormat, widget.streamQuality);
       for (final url in widget.fallbackUrls) {
         add(
-          url,
-          widget.headers,
-          widget.title + ' (بديل البروتوكول)',
-          widget.streamFormat,
-        );
+            protocolFallbacks,
+            url,
+            widget.headers,
+            '${widget.title} (بديل البروتوكول)',
+            widget.streamFormat,
+            widget.streamQuality);
       }
     }
     for (final source in widget.fallbackSources) {
-      add(source.url, source.headers, source.name, source.format);
+      add(primaries, source.url, source.headers, source.name, source.format,
+          source.quality);
       for (final url in source.fallbackUrls) {
-        add(
-          url,
-          source.headers,
-          source.name + ' (بديل البروتوكول)',
-          source.format,
-        );
+        add(protocolFallbacks, url, source.headers,
+            '${source.name} (بديل البروتوكول)', source.format, source.quality);
       }
     }
-    return result.take(6).toList(growable: false);
+
+    // Distinct mirrors first, protocol duplicates of the same file last, so
+    // an http/https pair cannot crowd out a compatible lower rendition.
+    // Candidates that explicitly advertise HEVC/10-bit are tried after
+    // AVC/unknown ones: several devices reject HEVC Main10 at 1080p while
+    // playing the AVC mirror of the same episode fine.
+    int codecRank(_CinemaPlaybackCandidate c) =>
+        cinemaCandidateLooksHevc(c.label, c.url) ? 1 : 0;
+    final indexed = primaries.asMap().entries.toList()
+      ..sort((a, b) {
+        final rank = codecRank(a.value).compareTo(codecRank(b.value));
+        return rank != 0 ? rank : a.key.compareTo(b.key);
+      });
+    final ordered = <_CinemaPlaybackCandidate>[
+      ...indexed.map((e) => e.value),
+      ...protocolFallbacks,
+    ];
+    if (ordered.length <= 8) return ordered;
+
+    final selected = ordered.take(8).toList();
+    var replaceIndex = selected.length - 1;
+    void ensureIncluded(_CinemaPlaybackCandidate? candidate) {
+      if (candidate == null || selected.contains(candidate)) return;
+      selected[replaceIndex--] = candidate;
+    }
+
+    final byQuality = primaries.toList()
+      ..sort((a, b) => (a.quality ?? 1 << 30).compareTo(b.quality ?? 1 << 30));
+    ensureIncluded(byQuality.isEmpty ? null : byQuality.first);
+    final nonHevc = primaries
+        .where((c) => !cinemaCandidateLooksHevc(c.label, c.url))
+        .toList();
+    ensureIncluded(nonHevc.isEmpty ? null : nonHevc.first);
+    return selected;
   }
 
   VideoFormat? _formatHint(_CinemaPlaybackCandidate candidate) {
@@ -172,122 +210,208 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     return null;
   }
 
+  /// For HLS masters, prefer a variant the device decoder can actually
+  /// play (AVC at or below 1080p) instead of letting Media3 pick an
+  /// unsupported HEVC Main10 rendition. Any fetch/parse failure falls back
+  /// to the original master URL unchanged.
+  Future<String?> _compatibleHlsVariantUrl(
+    _CinemaPlaybackCandidate candidate,
+  ) async {
+    final uri = Uri.tryParse(candidate.url);
+    if (uri == null) return null;
+    final path = uri.path.toLowerCase();
+    final isHls = candidate.format == CinemaStreamFormat.hls ||
+        path.endsWith('.m3u8') ||
+        path.endsWith('.m3u');
+    if (!isHls) return null;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client.getUrl(uri).timeout(
+            const Duration(seconds: 6),
+          );
+      candidate.headers.forEach((key, value) {
+        final lower = key.toLowerCase();
+        if (lower == 'host' || lower == 'content-length') return;
+        request.headers.set(key, value);
+      });
+      final response = await request.close().timeout(
+            const Duration(seconds: 6),
+          );
+      if (response.statusCode < 200 || response.statusCode >= 400) {
+        await response.drain<void>().catchError((_) {});
+        return null;
+      }
+      final buffer = StringBuffer();
+      await for (final chunk in response.transform(utf8.decoder)) {
+        buffer.write(chunk);
+        if (buffer.length > 262144) break;
+      }
+      return chooseCompatibleHlsVariant(buffer.toString(), uri);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> _initializePlayer() async {
     Object? lastError;
     final attempted = <String>[];
+    final attemptedUrls = <String>{};
+    final failureKinds = <CinemaPlaybackFailureKind>[];
     final file = widget.file;
-    final candidates = file == null
-        ? _playbackCandidates()
-        : <_CinemaPlaybackCandidate>[];
-    final attemptCount = file == null ? candidates.length : 1;
-    if (attemptCount == 0 && widget.onPlaybackFailure == null) {
-      if (mounted) {
-        setState(
-          () =>
-              _error = StateError('لم يُعثر على رابط قابل للتجربة في المشغّل.'),
-        );
+    final candidates =
+        file == null ? _playbackCandidates() : <_CinemaPlaybackCandidate>[];
+
+    Future<bool> tryCandidate(
+      _CinemaPlaybackCandidate candidate, {
+      String labelPrefix = '',
+    }) async {
+      final urls = <String>[];
+      final variant = await _compatibleHlsVariantUrl(candidate);
+      if (variant != null && variant != candidate.url) urls.add(variant);
+      urls.add(candidate.url);
+      for (final url in urls) {
+        attemptedUrls.add(url);
+        VideoPlayerController? controller;
+        try {
+          controller = VideoPlayerController.networkUrl(
+            Uri.parse(url),
+            formatHint: _formatHint(candidate),
+            httpHeaders: candidate.headers,
+          );
+          _controller = controller;
+          await controller.initialize().timeout(
+                const Duration(seconds: 20),
+                onTimeout: () => throw TimeoutException(
+                    'لم يستجب مصدر الفيديو خلال 20 ثانية.'),
+              );
+          await _activateController(controller);
+          return true;
+        } catch (error) {
+          lastError = error;
+          final kind = classifyCinemaPlaybackError(error);
+          failureKinds.add(kind);
+          final uri = Uri.tryParse(url);
+          attempted.add(
+            '$labelPrefix${candidate.label} '
+            '(${uri?.scheme ?? '?'}://${uri?.host ?? 'رابط غير صالح'}): '
+            '${cinemaPlaybackFailureLabel(kind)}',
+          );
+          if (identical(_controller, controller)) _controller = null;
+          if (controller != null) {
+            try {
+              await controller.dispose();
+            } catch (_) {
+              // Continue to the next URL even if Media3 disposal also fails.
+            }
+          }
+          if (mounted) setState(() => _ready = false);
+          // A decoder rejection of the compatible variant will not be fixed
+          // by the higher master rendition of the same stream.
+          if (kind == CinemaPlaybackFailureKind.unsupportedCodec &&
+              urls.length > 1 &&
+              url == urls.first) {
+            break;
+          }
+        }
       }
-      return;
+      return false;
     }
 
-    for (var index = 0; index < attemptCount; index++) {
-      final candidate = file == null ? candidates[index] : null;
+    if (file != null) {
       VideoPlayerController? controller;
       try {
-        controller = file != null
-            ? VideoPlayerController.file(file)
-            : VideoPlayerController.networkUrl(
-                Uri.parse(candidate!.url),
-                formatHint: _formatHint(candidate),
-                httpHeaders: candidate.headers,
-              );
+        controller = VideoPlayerController.file(file);
         _controller = controller;
         await controller.initialize().timeout(
-          const Duration(seconds: 20),
-          onTimeout: () =>
-              throw TimeoutException('لم يستجب مصدر الفيديو خلال 20 ثانية.'),
-        );
+              const Duration(seconds: 20),
+              onTimeout: () => throw TimeoutException(
+                  'لم يستجب الملف المحلي خلال 20 ثانية.'),
+            );
         await _activateController(controller);
         return;
       } catch (error) {
         lastError = error;
-        if (candidate != null) {
-          final uri = Uri.tryParse(candidate.url);
-          attempted.add(
-            '${candidate.label} (${uri?.scheme ?? '?'}://${uri?.host ?? 'رابط غير صالح'}): ${error.runtimeType}',
-          );
-        } else {
-          attempted.add('الملف المحلي: ${error.runtimeType}');
-        }
+        final kind = classifyCinemaPlaybackError(error);
+        failureKinds.add(kind);
+        attempted.add('الملف المحلي: ${cinemaPlaybackFailureLabel(kind)}');
         if (identical(_controller, controller)) _controller = null;
-        if (controller != null) {
-          try {
-            await controller.dispose();
-          } catch (_) {
-            // Continue to the next URL even if Media3 disposal also fails.
-          }
-        }
-        if (mounted) setState(() => _ready = false);
+        try {
+          await controller?.dispose();
+        } catch (_) {}
+      }
+    } else {
+      for (final candidate in candidates) {
+        if (await tryCandidate(candidate)) return;
+        if (!mounted) return;
       }
     }
 
+    // Every extracted candidate failed real initialization (for example the
+    // only link was HEVC Main10 the decoder rejects). Reopen the independent
+    // extraction paths and try every recovered source, not just one.
     final internalFallback = widget.onPlaybackFailure;
-    if (internalFallback != null && mounted) {
+    if (internalFallback != null && mounted && file == null) {
       try {
-        // A URL returned by an extension is only a candidate. The native player
-        // has now tried to initialize every candidate; only then run the
-        // independent concealed WebView extractor, carrying request headers.
         final inheritedHeaders = candidates.isNotEmpty
             ? candidates.first.headers
             : const <String, String>{};
-        final recovered = await internalFallback(context, inheritedHeaders);
-        if (recovered != null && mounted) {
-          final fallbackCandidate = _CinemaPlaybackCandidate(
-            url: recovered.url,
-            headers: recovered.headers,
-            label: recovered.name,
-            format: recovered.format,
-          );
-          VideoPlayerController? fallbackController;
-          try {
-            fallbackController = VideoPlayerController.networkUrl(
-              Uri.parse(fallbackCandidate.url),
-              formatHint: _formatHint(fallbackCandidate),
-              httpHeaders: fallbackCandidate.headers,
-            );
-            _controller = fallbackController;
-            await fallbackController.initialize().timeout(
-              const Duration(seconds: 20),
-              onTimeout: () => throw TimeoutException(
-                'لم يستجب رابط المستخرج الداخلي خلال 20 ثانية.',
+        final recovered = await internalFallback(
+          context,
+          inheritedHeaders,
+          attemptedUrls,
+        );
+        if (!mounted) return;
+        if (recovered.isEmpty) {
+          attempted.add('مسارات الاستخراج البديلة: لم تُرجع وسيطًا جديدًا.');
+        }
+        for (final source in recovered) {
+          final recoveredCandidates = <_CinemaPlaybackCandidate>[
+            _CinemaPlaybackCandidate(
+              url: source.url,
+              headers: source.headers,
+              label: source.name,
+              format: source.format,
+              quality: source.quality,
+            ),
+            for (final url in source.fallbackUrls)
+              _CinemaPlaybackCandidate(
+                url: url,
+                headers: source.headers,
+                label: '${source.name} (بديل البروتوكول)',
+                format: source.format,
+                quality: source.quality,
               ),
-            );
-            await _activateController(fallbackController);
-            return;
-          } catch (error) {
-            lastError = error;
-            attempted.add('المستخرج الداخلي: ${error.runtimeType}');
-            if (identical(_controller, fallbackController)) _controller = null;
-            try {
-              await fallbackController?.dispose();
-            } catch (_) {}
-            if (mounted) setState(() => _ready = false);
+          ];
+          for (final candidate in recoveredCandidates) {
+            if (attemptedUrls.contains(candidate.url)) continue;
+            if (await tryCandidate(candidate, labelPrefix: 'بديل: ')) return;
+            if (!mounted) return;
           }
-        } else {
-          attempted.add('المستخرج الداخلي: لم يُرجع وسيطًا بعد التحقق.');
         }
       } catch (error) {
         lastError = error;
-        attempted.add('المستخرج الداخلي: $error');
+        attempted.add('مسارات الاستخراج البديلة: $error');
         if (mounted) setState(() => _ready = false);
       }
     }
 
     if (!mounted) return;
-    final summary = attempted.take(8).join('؛ ');
+    final summary = attempted.take(10).join('؛ ');
+    final allUnsupportedCodec = failureKinds.isNotEmpty &&
+        failureKinds.every(
+          (kind) => kind == CinemaPlaybackFailureKind.unsupportedCodec,
+        );
     setState(
       () => _error = StateError(
-        'فشل تشغيل جميع الروابط بعد اختبار تهيئتها فعليًا. المحاولات: $summary. آخر خطأ من المشغّل: $lastError',
+        allUnsupportedCodec
+            ? 'جهازك لا يدعم ترميز الفيديو الذي وفره المصدر '
+                '(مثل HEVC 10-bit بدقة عالية)، ولم يوفر المصدر نسخة '
+                'متوافقة يمكن تشغيلها. المحاولات: $summary. '
+                'آخر خطأ من المشغّل: $lastError'
+            : 'فشل تشغيل جميع الروابط بعد اختبار تهيئتها فعليًا. '
+                'المحاولات: $summary. آخر خطأ من المشغّل: $lastError',
       ),
     );
   }
@@ -576,12 +700,14 @@ class _CinemaPlaybackCandidate {
     required this.headers,
     required this.label,
     required this.format,
+    this.quality,
   });
 
   final String url;
   final Map<String, String> headers;
   final String label;
   final CinemaStreamFormat? format;
+  final int? quality;
 }
 
 class _PlayerError extends StatelessWidget {
@@ -592,36 +718,37 @@ class _PlayerError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(22),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          const Icon(
-            Icons.error_outline_rounded,
-            color: Colors.orangeAccent,
-            size: 46,
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.error_outline_rounded,
+                color: Colors.orangeAccent,
+                size: 46,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'تعذر تشغيل رابط الوسائط داخل مشغّل أرام',
+                textAlign: TextAlign.center,
+                style:
+                    TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white60, fontSize: 11),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: onBack,
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('العودة للتفاصيل'),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          const Text(
-            'تعذر تشغيل رابط الوسائط داخل مشغّل أرام',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white60, fontSize: 11),
-          ),
-          const SizedBox(height: 14),
-          OutlinedButton.icon(
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('العودة للتفاصيل'),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }

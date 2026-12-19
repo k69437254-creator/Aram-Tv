@@ -3,6 +3,7 @@ package com.aramtv.app.cloudstream
 import android.app.Activity
 import android.content.Context
 import android.os.Build
+import android.util.Base64
 import android.util.Log
 import dalvik.system.DexClassLoader
 import com.lagradost.cloudstream3.APIHolder
@@ -17,9 +18,15 @@ import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -27,8 +34,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import java.io.File
 import java.security.MessageDigest
+import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -112,6 +122,16 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                 // exact same provider-defined Episode.data payload.
                 warmExternalExtractors(activity, descriptor.internalName)
                 linkAttempts += collectLinks(api, playbackData)
+            }
+            if (linkAttempts.last().links.isEmpty() && isHttpUrl(playbackData)) {
+                // Provider markup can drift ahead of the compiled plugin: the
+                // episode page may expose plain server anchors while the
+                // plugin only understands its legacy encoded payload, so
+                // loadLinks returns true with zero links and never reaches
+                // loadExtractor. Harvest the server targets the page actually
+                // exposes and hand each one to CloudStream's extractor
+                // registry, mirroring what the plugin would have done.
+                linkAttempts += harvestServerLinks(api, playbackData)
             }
             val links = linkAttempts.last().links
             // Episode.data may itself be the selected episode page. Resolve relative media
@@ -572,6 +592,145 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         )
     }
 
+
+    private data class ServerTarget(val name: String, val url: String, val direct: Boolean)
+
+    /**
+     * Fallback for providers whose episode page exposes server anchors the
+     * compiled plugin no longer recognises (plain hrefs instead of encoded
+     * payloads, or vice versa). Every harvested target is resolved through
+     * CloudStream's own extractor registry; direct media targets become
+     * ExtractorLinks with the episode page as referer.
+     */
+    private suspend fun harvestServerLinks(api: MainAPI, episodePageUrl: String): LinkAttempt {
+        val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        var failure: Throwable? = null
+        try {
+            val html = withContext(Dispatchers.IO) {
+                val request = Request.Builder()
+                    .url(episodePageUrl)
+                    .header("User-Agent", BROWSER_USER_AGENT)
+                    .header("Referer", api.mainUrl)
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code} عند جلب صفحة الحلقة لاستخراج روابط الخوادم")
+                    }
+                    response.body?.string()?.take(MAX_EPISODE_HTML_CHARS).orEmpty()
+                }
+            }
+            val document = Jsoup.parse(html, episodePageUrl)
+            val targets = LinkedHashMap<String, ServerTarget>()
+            for (element in document.select("[data-server], .server-link, a[data-url], a[data-embed], iframe[src]")) {
+                val target = decodeServerTarget(element, episodePageUrl) ?: continue
+                targets.putIfAbsent(target.url, target)
+                if (targets.size >= MAX_SERVER_TARGETS) break
+            }
+            Log.i(TAG, "${api.name} server harvest found ${targets.size} targets on episode page")
+            if (targets.isNotEmpty()) {
+                supervisorScope {
+                    targets.values.map { target ->
+                        async {
+                            withTimeoutOrNull(SERVER_TARGET_TIMEOUT_MS) {
+                                runCatching {
+                                    if (target.direct) {
+                                        links.add(
+                                            newExtractorLink(
+                                                source = api.name,
+                                                name = target.name.ifBlank { api.name },
+                                                url = target.url,
+                                            ) {
+                                                referer = episodePageUrl
+                                            },
+                                        )
+                                    } else {
+                                        loadExtractor(
+                                            url = target.url,
+                                            referer = episodePageUrl,
+                                            subtitleCallback = {},
+                                            callback = { link -> links.add(link) },
+                                        )
+                                    }
+                                }.onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                    Log.w(TAG, "Server target failed (${target.name}): ${error.message}")
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            failure = error
+            Log.w(TAG, "${api.name} server harvest failed: ${error.message}", error)
+        }
+        val collected = synchronized(links) { links.toList() }
+        return LinkAttempt(links = collected, returned = collected.isNotEmpty(), failure = failure)
+    }
+
+    private fun decodeServerTarget(element: Element, episodePageUrl: String): ServerTarget? {
+        var name = element.text().trim().take(48)
+        var type = ""
+        var rawTarget = ""
+        val payload = element.attr("data-server").trim()
+        if (payload.isNotBlank()) {
+            val decoded = decodeServerPayload(payload)
+            if (decoded != null) {
+                rawTarget = decoded.optString("link")
+                    .ifBlank { decoded.optString("url") }
+                    .ifBlank { decoded.optString("src") }
+                type = decoded.optString("type").lowercase(Locale.ROOT)
+                if (name.isBlank()) name = decoded.optString("name").take(48)
+            }
+        }
+        if (rawTarget.isBlank()) {
+            for (attribute in listOf("href", "data-url", "data-embed", "data-src", "src")) {
+                val value = element.absUrl(attribute).ifBlank { element.attr(attribute).trim() }
+                if (value.isNotBlank() && value != "#" &&
+                    !value.startsWith("javascript:", ignoreCase = true)
+                ) {
+                    rawTarget = value
+                    break
+                }
+            }
+        }
+        if (rawTarget.isBlank()) {
+            // onclick handlers sometimes embed the hoster URL as a string.
+            val onclick = element.attr("onclick")
+            rawTarget = Regex("""https?://[^\s"'<>]+""").find(onclick)?.value.orEmpty()
+        }
+        val resolved = normalizeMediaUrl(rawTarget, episodePageUrl) ?: return null
+        if (resolved.substringBefore('#') == episodePageUrl.substringBefore('#')) return null
+        val path = runCatching { java.net.URI(resolved).path.orEmpty() }.getOrDefault("")
+        val direct = type == "direct" ||
+            Regex("""\.(m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)$""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(path)
+        return ServerTarget(name = name, url = resolved, direct = direct)
+    }
+
+    /** Decodes legacy server payloads: URL-encoded JSON, Base64 JSON, or both. */
+    private fun decodeServerPayload(raw: String): JSONObject? {
+        val candidates = LinkedHashSet<String>()
+        candidates += raw
+        runCatching { candidates += URLDecoder.decode(raw, "UTF-8") }
+        val base64 = raw.replace('-', '+').replace('_', '/').filterNot { it.isWhitespace() }
+        val padded = base64 + "=".repeat((4 - base64.length % 4) % 4)
+        runCatching {
+            val decoded = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+            candidates += decoded
+            runCatching { candidates += URLDecoder.decode(decoded, "UTF-8") }
+        }
+        for (candidate in candidates) {
+            val text = candidate.trim().trim('\uFEFF')
+            if (!text.startsWith("{")) continue
+            runCatching { return JSONObject(text) }
+        }
+        return null
+    }
+
     private suspend fun warmExternalExtractors(activity: Activity, activeInternalName: String) {
         if (externalExtractorWarmupAttempted) return
         externalExtractorWarmupAttempted = true
@@ -720,6 +879,12 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         const val PLUGIN_LIST_URL = "https://raw.githubusercontent.com/Abodabodd/re-3arabi/builds/plugins.json"
         const val USER_AGENT = "AramTV-CloudStreamRuntime/1.0"
         const val MAX_PLUGIN_BYTES = 12L * 1024L * 1024L
+        const val MAX_SERVER_TARGETS = 12
+        const val SERVER_TARGET_TIMEOUT_MS = 15_000L
+        const val MAX_EPISODE_HTML_CHARS = 2_000_000
+        const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
         val providerAliases = mapOf(
             "anime3rb" to "Anim3rb",

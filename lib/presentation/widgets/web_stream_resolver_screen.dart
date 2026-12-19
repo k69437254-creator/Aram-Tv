@@ -188,7 +188,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
 
     const inspectServerLink = (element) => {
       try {
-        if (!element) return;
+        if (!element) return false;
         const info = parseServerPayload(element.getAttribute('data-server'));
         const type = String(info && info.type || '').toLowerCase();
         let target = info
@@ -208,13 +208,13 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
           const onclick = element.getAttribute('onclick') || '';
           target = serverTargetFromValue(onclick);
         }
-        if (!target) return;
+        if (!target) return false;
         if (/<iframe\b/i.test(target)) {
           const parsed = new DOMParser().parseFromString(target, 'text/html');
           target = parsed.querySelector('iframe[src]')?.getAttribute('src') || '';
         }
         target = serverTargetFromValue(target);
-        if (!target) return;
+        if (!target) return false;
         let hasMediaExtension = false;
         try {
           hasMediaExtension = /\.(m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)(?:$|\?)/i
@@ -222,7 +222,8 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         } catch (_) {}
         const isDirect = type === 'direct' || hasMediaExtension;
         candidate(target, isDirect ? 'server-direct' : 'iframe', '');
-      } catch (_) {}
+        return true;
+      } catch (_) { return false; }
     };
 
     const scanServerLinks = () => {
@@ -246,10 +247,18 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         ));
         if (phoenixServers.length && !window.__aramServerSelected) {
           window.__aramServerSelected = true;
+          // Harvest every server target BEFORE any click. Clicking a plain
+          // anchor navigates the main frame to that hoster and destroys the
+          // episode page (and the timers below), stranding the resolver on
+          // one possibly-dead server page with the rest of the list lost.
+          // Only controls with no harvestable target are clicked, because
+          // their handlers may build an iframe or request the player URL.
+          const unharvested = phoenixServers.filter(
+            (server) => !inspectServerLink(server)
+          );
           const activateNext = (index) => {
-            const server = phoenixServers[index];
+            const server = unharvested[index];
             if (!server || index >= 8) return;
-            inspectServerLink(server);
             const capturedBeforeClick = window.__aramLastCapturedAt || 0;
             try {
               server.dispatchEvent(new MouseEvent('click', {
@@ -271,6 +280,26 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         }
 
         if (window.__aramServerSelected) return;
+        // Hoster pages often need one visible play/continue activation before
+        // any media request exists. Click at most one clearly-labelled
+        // control, and only when the page has no media/iframe yet.
+        if (!window.__aramPlayActivated &&
+            !document.querySelector('video, iframe[src]')) {
+          const playControls = Array.from(document.querySelectorAll(
+            'button, a, [role="button"], .play-button, [class*="play-btn"]'
+          )).filter((el) => {
+            const label = String(el.innerText || el.getAttribute('aria-label') || '')
+              .trim().toLowerCase();
+            const cls = String(el.className || '').toLowerCase();
+            return /^(play|watch now|continue|تشغيل|مشاهدة|متابعة)$/.test(label) ||
+              /(^|[-_ ])play($|[-_ ])/.test(cls);
+          });
+          if (playControls.length) {
+            window.__aramPlayActivated = true;
+            try { playControls[0].click(); } catch (_) {}
+            return;
+          }
+        }
         const selectors = [
           'ul#episode-servers li[data-watch]',
           'ul.aplr-menu li a.aplr-link',
@@ -449,8 +478,8 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
 
   void _armDeadline() {
     _deadlineTimer?.cancel();
-    _deadlineAt = DateTime.now().add(const Duration(seconds: 40));
-    _deadlineTimer = Timer(const Duration(seconds: 40), () {
+    _deadlineAt = DateTime.now().add(const Duration(seconds: 75));
+    _deadlineTimer = Timer(const Duration(seconds: 75), () {
       unawaited(_finishDeadlineWithDiagnostics());
     });
   }
@@ -928,14 +957,18 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         if (uri == null || !uri.hasAuthority) continue;
         final headers = await _headersFor(item);
         CinemaMediaValidation? validation;
+        final isHosterPage = !_hasMediaExtension(uri) &&
+            item.initiatorType.toLowerCase() == 'iframe';
         try {
-          validation = await _mediaValidator
-              .validate(
-                uri,
-                headers: headers,
-                explicitMedia: _hasMediaExtension(uri),
-              )
-              .timeout(const Duration(seconds: 12));
+          if (!isHosterPage) {
+            validation = await _mediaValidator
+                .validate(
+                  uri,
+                  headers: headers,
+                  explicitMedia: _hasMediaExtension(uri),
+                )
+                .timeout(const Duration(seconds: 12));
+          }
         } catch (_) {
           validation = null;
         }
@@ -995,7 +1028,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         // second extractor. Mirror that hand-off by loading the hoster page
         // inside this concealed WebView and observing its actual media requests.
         if (_isPlayerPageCandidate(item, uri) &&
-            _pageDepth < 5 &&
+            _pageDepth < 12 &&
             _visitedPlayerPages.add(uri.toString())) {
           final controller = _controller;
           if (controller != null) {
@@ -1012,7 +1045,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
               return;
             } catch (_) {
               _waitingForPlayerPage = false;
-              if (_pageDepth >= 5) break;
+              if (_pageDepth >= 12) break;
             }
           }
         }
