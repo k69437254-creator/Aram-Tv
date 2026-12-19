@@ -96,3 +96,9 @@ dependencies {
     implementation("androidx.annotation:annotation:1.10.0")
     implementation("org.conscrypt:conscrypt-android:2.5.2")
 }
+
+// Keep the Firebase 33.1.0 / protolite 18.0.0 stack compatible with NewPipeExtractor 0.25.2.
+// Pin protobuf-javalite below the duplicate-DescriptorProtos boundary while preserving minSdk 23.
+configurations.configureEach {
+    resolutionStrategy.force("com.google.protobuf:protobuf-javalite:4.26.1")
+}
