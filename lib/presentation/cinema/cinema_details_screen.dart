@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
+import '../../services/cinema/cloudstream_cinema_bridge.dart';
 import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import 'cinema_player_screen.dart';
-import '../widgets/web_stream_resolver_screen.dart';
 
 class CinemaDetailsScreen extends StatefulWidget {
   const CinemaDetailsScreen({super.key, required this.work});
@@ -94,71 +94,49 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     if (mounted) setState(() => _favorite = !_favorite);
   }
 
-  Future<void> _resolveInsideAram(String pageUrl, String title) async {
-    try {
-      // This is an internal extraction worker: its WebView is concealed and
-      // only a validated media URL can be returned to CinemaPlayerScreen.
-      final resolved = await Navigator.of(context).push<WebResolvedMedia>(
-        MaterialPageRoute<WebResolvedMedia>(
-          builder: (_) => WebStreamResolverScreen(
-            title: title,
-            initialUrl: pageUrl,
-          ),
-        ),
-      );
-      if (!mounted) return;
-      if (resolved == null) {
-        _message('لم يعثر المصدر على رابط فيديو صالح للتشغيل داخل أرام.');
-        return;
-      }
-      final retryWithInternalResolver = await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) => CinemaPlayerScreen(
-            title: title,
-            streamUrl: resolved.url,
-            streamFormat: resolved.name == 'قائمة بث HLS'
-                ? CinemaStreamFormat.hls
-                : resolved.name == 'بث MPEG-DASH'
-                    ? CinemaStreamFormat.dash
-                    : null,
-            headers: resolved.headers,
-            resumeKey: pageUrl,
-          ),
-        ),
-      );
-      if (retryWithInternalResolver == true && mounted) {
-        await _resolveInsideAram(pageUrl, title);
-      }
-    } catch (_) {
-      if (mounted) _message('تعذر استخراج رابط وسائط صالح للتشغيل الداخلي.');
-    }
-  }
-
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
-    if (connector == null || details == null || _resolving || _downloading)
-      return;
+    if (details == null || _resolving || _downloading) return;
+
     final pageUrl = episode?.url ?? details.work.url;
     final title = episode == null ? details.title : episode.title;
     setState(() => _resolving = true);
+
     try {
-      final sources = await connector
-          .resolve(pageUrl)
-          .timeout(
+      // CloudStream's original extension engine is the primary resolver.
+      var sources = await CloudStreamCinemaBridge.resolve(
+        providerId: details.work.providerId,
+        title: details.title,
+        pageUrl: pageUrl,
+        episodeTitle: episode?.title,
+        seasonNumber: episode?.season,
+        episodeNumber: episode?.number,
+      ).timeout(
+        const Duration(seconds: 148),
+        onTimeout: () => const <CinemaStreamSource>[],
+      );
+
+      // Keep Aram's existing source adapter as a secondary fallback.
+      if (sources.isEmpty && connector != null) {
+        try {
+          sources = await connector.resolve(pageUrl).timeout(
             const Duration(seconds: 35),
             onTimeout: () => throw TimeoutException(
-              'انتهت مهلة استخراج روابط التشغيل بعد 35 ثانية.',
+              'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
             ),
           );
+        } catch (fallbackError) {
+          debugPrint('Cinema fallback resolver failed: $fallbackError');
+        }
+      }
+
       if (!mounted) return;
       if (sources.isEmpty) {
-        setState(() => _resolving = false);
-        await _resolveInsideAram(pageUrl, title);
+        _message('لم يتمكن محرك الإضافات أو موصل المصدر من العثور على رابط تشغيل صالح.');
         return;
       }
-      final selected = sources.first;
-      setState(() => _resolving = false);
+
       await CinemaLibraryService.addHistory(<String, dynamic>{
         ...details.work.toMap(),
         'title': details.title,
@@ -167,6 +145,11 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         'episodeTitle': episode?.title ?? '',
       });
       if (!mounted) return;
+
+      // CloudStream returns direct ExtractorLink values; Aram's native player
+      // consumes the URL, request headers and HLS/DASH format without opening
+      // the old WebView resolver screen.
+      final selected = sources.first;
       final retryWithInternalResolver = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
@@ -183,12 +166,14 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         ),
       );
       if (retryWithInternalResolver == true && mounted) {
-        await _resolveInsideAram(pageUrl, title);
+        _message('لم يعد هناك مستخرج داخلي آخر لهذا الرابط. اختر مصدرًا آخر من صفحة العمل.');
       }
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
-      setState(() => _resolving = false);
-      await _resolveInsideAram(pageUrl, title);
+      debugPrint('Cinema playback resolution failed: $error');
+      _message('تعذّر تجهيز رابط التشغيل: $error');
+    } finally {
+      if (mounted && _resolving) setState(() => _resolving = false);
     }
   }
 

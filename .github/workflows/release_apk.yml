@@ -103,6 +103,37 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
+      - name: Set up Gradle 8.13 for CloudStream runtime
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Generate Gradle 8.13 wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYLOCAL'
+          import os
+          from pathlib import Path
+
+          local_properties = Path("android/local.properties")
+          values = {}
+          if local_properties.exists():
+              for line in local_properties.read_text(encoding="utf-8").splitlines():
+                  if "=" in line and not line.lstrip().startswith("#"):
+                      key, value = line.split("=", 1)
+                      values[key.strip()] = value.strip()
+          flutter_root = os.environ.get("FLUTTER_ROOT", "")
+          sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", "")
+          if not flutter_root or not sdk_root:
+              raise SystemExit("Flutter SDK or Android SDK path is missing in CI.")
+          values["flutter.sdk"] = flutter_root
+          values["sdk.dir"] = sdk_root
+          local_properties.write_text("".join(f"{key}={value}\n" for key, value in values.items()), encoding="utf-8")
+          PYLOCAL
+          gradle -p android wrapper --gradle-version 8.13
+          chmod +x android/gradlew
+
       - name: Analyze Dart code
         shell: bash
         run: |

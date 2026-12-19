@@ -1,0 +1,540 @@
+package com.aramtv.app.cloudstream
+
+import android.app.Activity
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import dalvik.system.DexClassLoader
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.plugins.BasePlugin
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.plugins.PluginManager
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.extractorApis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Executes original CloudStream .cs3 extensions and returns real ExtractorLink objects
+ * to Aram TV's existing Media3/ExoPlayer playback screen.
+ */
+internal class CloudStreamCinemaRuntime(context: Context) {
+    private val appContext = context.applicationContext
+    private val extensionDirectory = File(appContext.filesDir, "cloudstream/extensions")
+    private val optimizedDirectory = File(appContext.codeCacheDir, "cloudstream-dex")
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(18, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(50, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private val loadMutex = Mutex()
+    private val loadedPlugins = LinkedHashMap<String, LoadedPlugin>()
+    @Volatile private var pluginCatalog: List<PluginDescriptor>? = null
+    @Volatile private var externalExtractorWarmupAttempted = false
+
+    init {
+        extensionDirectory.mkdirs()
+        optimizedDirectory.mkdirs()
+    }
+
+    fun resolve(
+        activity: Activity,
+        providerId: String,
+        title: String,
+        pageUrl: String,
+        episodeTitle: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+    ): Map<String, Any> = runBlocking {
+        withTimeout(145_000L) {
+            CloudStreamRuntimeBootstrap.initialize(appContext, activity)
+
+            val descriptor = findDescriptor(providerId)
+                ?: throw IllegalStateException("لم يُعثر على إضافة CloudStream للمصدر: $providerId")
+            val loaded = loadPlugin(descriptor, activity)
+            val api = selectApi(loaded.apis, pageUrl)
+                ?: throw IllegalStateException("الإضافة ${descriptor.name} لم تسجّل أي MainAPI قابل للاستخدام.")
+
+            var response = safelyLoad(api, pageUrl)
+            var data = response?.let {
+                extractEpisodeData(it, seasonNumber, episodeNumber, episodeTitle)
+            }
+            if (data.isNullOrBlank()) {
+                // Some source pages load successfully but omit the selected episode's
+                // playback payload. Retry through the provider's own search result.
+                val matchedUrl = searchForPage(api, title, pageUrl)
+                if (matchedUrl != null) {
+                    response = safelyLoad(api, matchedUrl)
+                    data = response?.let {
+                        extractEpisodeData(it, seasonNumber, episodeNumber, episodeTitle)
+                    }
+                }
+            }
+            val playbackData = data?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("لم تُرجع الإضافة بيانات تشغيل للفيلم أو الحلقة المحددة.")
+
+            var links = collectLinks(api, playbackData)
+            if (links.isEmpty()) {
+                // Some providers delegate mirror URLs to ExtractorApi classes registered by
+                // sibling extensions. Download and register the repository's remaining
+                // extensions once, then retry the same provider's loadLinks contract.
+                warmExternalExtractors(activity, descriptor.internalName)
+                links = collectLinks(api, playbackData)
+            }
+
+            val cleanLinks = links
+                .filter { isHttpUrl(it.url) }
+                .distinctBy { "${it.url}\n${it.referer}\n${it.name}" }
+                .sortedWith(compareByDescending<ExtractorLink> { it.quality }.thenBy { it.name })
+
+            if (cleanLinks.isEmpty()) {
+                throw IllegalStateException("نفّذت إضافة ${descriptor.name} عملية loadLinks، لكنها لم تُرجع أي ExtractorLink صالح.")
+            }
+
+            mapOf(
+                "provider" to descriptor.name,
+                "pluginId" to descriptor.internalName,
+                "api" to api.name,
+                "streams" to cleanLinks.map { link -> linkToMap(link, api.name) },
+            )
+        }
+    }
+
+    private suspend fun findDescriptor(providerId: String): PluginDescriptor? {
+        val all = catalog()
+        val expected = providerAliases[normalise(providerId)] ?: providerId
+        val key = normalise(expected)
+        return all.firstOrNull { normalise(it.internalName) == key }
+            ?: all.firstOrNull { normalise(it.name) == key }
+            ?: all.firstOrNull { normalise(it.internalName) == normalise(providerId) }
+            ?: all.firstOrNull { normalise(it.name) == normalise(providerId) }
+    }
+
+    private suspend fun catalog(): List<PluginDescriptor> {
+        pluginCatalog?.let { return it }
+        return withContext(Dispatchers.IO) {
+            pluginCatalog?.let { return@withContext it }
+            val request = Request.Builder()
+                .url(PLUGIN_LIST_URL)
+                .header("User-Agent", USER_AGENT)
+                .header("Cache-Control", "no-cache")
+                .build()
+            val json = http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("تعذّر جلب قائمة إضافات re-3arabi (HTTP ${response.code}).")
+                }
+                response.body?.string() ?: throw IllegalStateException("قائمة إضافات re-3arabi فارغة.")
+            }
+            val array = JSONArray(json)
+            val entries = buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val name = item.optString("name").trim()
+                    val internalName = item.optString("internalName").trim()
+                    val url = item.optString("url").trim()
+                    val hash = item.optString("fileHash").removePrefix("sha256-").lowercase(Locale.ROOT)
+                    val size = item.optLong("fileSize", -1L)
+                    if (name.isBlank() || internalName.isBlank() || !isTrustedPluginUrl(url)) continue
+                    if (item.optInt("status", 1) != 1) continue
+                    if (!hash.matches(Regex("[a-f0-9]{64}")) || size <= 0L || size > MAX_PLUGIN_BYTES) continue
+                    add(
+                        PluginDescriptor(
+                            name = name,
+                            internalName = internalName,
+                            url = url,
+                            version = item.optInt("version", 0),
+                            expectedSize = size,
+                            sha256 = hash,
+                        ),
+                    )
+                }
+            }
+            if (entries.isEmpty()) throw IllegalStateException("قائمة الإضافات لا تحتوي عناصر صالحة.")
+            pluginCatalog = entries
+            entries
+        }
+    }
+
+    private suspend fun loadPlugin(descriptor: PluginDescriptor, activity: Activity): LoadedPlugin {
+        loadedPlugins[descriptor.internalName]?.let { return it }
+        return loadMutex.withLock {
+            loadedPlugins[descriptor.internalName]?.let { return@withLock it }
+            CloudStreamRuntimeBootstrap.initialize(appContext, activity)
+            val file = downloadAndVerify(descriptor)
+            val pluginClassName = readPluginClassName(file)
+                ?: throw IllegalStateException("ملف ${descriptor.name} لا يحتوي pluginClassName في manifest.json.")
+            if (!pluginClassName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))) {
+                throw IllegalStateException("اسم صنف الإضافة في ${descriptor.name} غير صالح.")
+            }
+            if (pluginClassName.startsWith("com.lagradost.cloudstream3.")) {
+                throw IllegalStateException("رفض تحميل صنف الإضافة من مساحة أسماء CloudStream الأساسية.")
+            }
+
+            val loader = DexClassLoader(
+                file.absolutePath,
+                optimizedDirectory.absolutePath,
+                null,
+                appContext.classLoader,
+            )
+            val pluginClass = loader.loadClass(pluginClassName)
+            val instance = pluginClass.getDeclaredConstructor().newInstance()
+            PluginManager.currentlyLoading = file.absolutePath
+            val registered: List<MainAPI>
+            val extractorCount: Int
+            try {
+                when (instance) {
+                    is Plugin -> {
+                        instance.filename = file.absolutePath
+                        instance.resources = appContext.resources
+                        // Plugin extends BasePlugin in the original CloudStream ABI.
+                        // The base registration methods populate these process registries.
+                        instance.load(activity as Context)
+                        registered = APIHolder.allProviders.filter { it.sourcePlugin == file.absolutePath }
+                        extractorCount = extractorApis.count { it.sourcePlugin == file.absolutePath }
+                    }
+                    is BasePlugin -> {
+                        instance.filename = file.absolutePath
+                        instance.load()
+                        // BasePlugin's registration methods add to CloudStream's global
+                        // registries; isolate entries belonging to this .cs3 package.
+                        registered = APIHolder.allProviders.filter { it.sourcePlugin == file.absolutePath }
+                        extractorCount = extractorApis.count { it.sourcePlugin == file.absolutePath }
+                    }
+                    else -> throw IllegalStateException(
+                        "الإضافة ${descriptor.name} لا ترث Plugin أو BasePlugin من CloudStream."
+                    )
+                }
+            } finally {
+                PluginManager.currentlyLoading = null
+            }
+
+            // Mirror CloudStream's provider initialisation step after registration.
+            registered.forEach { provider -> provider.init() }
+            val finalApis = (registered + APIHolder.allProviders.filter { it.sourcePlugin == file.absolutePath })
+                .distinctBy { "${it.name}|${it.mainUrl}" }
+            (instance as? BasePlugin)?.let { plugin ->
+                PluginManager.plugins[file.absolutePath] = plugin
+                PluginManager.urlPlugins[descriptor.url] = plugin
+            }
+            val loaded = LoadedPlugin(descriptor, file, loader, instance, finalApis)
+            loadedPlugins[descriptor.internalName] = loaded
+            Log.i(TAG, "Loaded ${descriptor.name}: ${loaded.apis.size} MainAPI, $extractorCount ExtractorApi")
+            loaded
+        }
+    }
+
+    private suspend fun downloadAndVerify(descriptor: PluginDescriptor): File = withContext(Dispatchers.IO) {
+        val target = File(extensionDirectory, "${safeFileName(descriptor.internalName)}.cs3")
+        if (target.isFile && target.length() == descriptor.expectedSize) {
+            val existingHash = sha256(target)
+            if (existingHash.equals(descriptor.sha256, ignoreCase = true)) {
+                ensureDexReadOnly(target)
+                return@withContext target
+            }
+        }
+
+        val request = Request.Builder()
+            .url(descriptor.url)
+            .header("User-Agent", USER_AGENT)
+            .header("Cache-Control", "no-cache")
+            .build()
+        val partial = File(extensionDirectory, target.name + ".part")
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("تعذّر تنزيل ${descriptor.name} (HTTP ${response.code}).")
+            }
+            val body = response.body ?: throw IllegalStateException("ملف ${descriptor.name} فارغ.")
+            val advertised = response.header("Content-Length")?.toLongOrNull() ?: -1L
+            if (advertised > MAX_PLUGIN_BYTES) throw IllegalStateException("ملف الإضافة ${descriptor.name} يتجاوز الحجم المسموح.")
+            body.byteStream().use { input ->
+                partial.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_PLUGIN_BYTES || total > descriptor.expectedSize) {
+                            throw IllegalStateException("حجم ملف ${descriptor.name} لا يطابق بيانات المستودع.")
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.flush()
+                    if (total != descriptor.expectedSize) {
+                        throw IllegalStateException("الحجم الفعلي لملف ${descriptor.name} لا يطابق fileSize.")
+                    }
+                }
+            }
+        }
+
+        val actualHash = sha256(partial)
+        if (!actualHash.equals(descriptor.sha256, ignoreCase = true)) {
+            partial.delete()
+            throw SecurityException("فشل التحقق من SHA-256 لإضافة ${descriptor.name}؛ رُفض تحميل الملف.")
+        }
+        if (target.exists()) target.delete()
+        if (!partial.renameTo(target)) {
+            partial.delete()
+            throw IllegalStateException("تعذّر حفظ ملف الإضافة ${descriptor.name} بعد التحقق منه.")
+        }
+        ensureDexReadOnly(target)
+        target
+    }
+
+    private fun readPluginClassName(file: File): String? {
+        return runCatching {
+            ZipFile(file).use { zip ->
+                val manifest = zip.getEntry("manifest.json") ?: return@use null
+                val content = zip.getInputStream(manifest).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                JSONObject(content).optString("pluginClassName").trim().ifBlank { null }
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun safelyLoad(api: MainAPI, url: String) = runCatching {
+        withTimeout(api.loadTimeoutMs ?: 25_000L) { api.load(url) }
+    }.onFailure { Log.w(TAG, "${api.name}.load failed: ${it.message}") }.getOrNull()
+
+    private suspend fun searchForPage(api: MainAPI, title: String, originalUrl: String): String? {
+        val items = runCatching {
+            withTimeout(api.searchTimeoutMs ?: 25_000L) { api.search(title, 1)?.items.orEmpty() }
+        }.onFailure { Log.w(TAG, "${api.name}.search failed: ${it.message}") }.getOrDefault(emptyList())
+        if (items.isEmpty()) return null
+        val target = normaliseTitle(title)
+        val best = items.maxByOrNull { item ->
+            val candidate = normaliseTitle(item.name)
+            when {
+                candidate == target -> 100
+                candidate.contains(target) || target.contains(candidate) -> 75
+                else -> tokenOverlap(candidate, target)
+            }
+        } ?: return null
+        val bestTitle = normaliseTitle(best.name)
+        val score = when {
+            bestTitle == target -> 100
+            bestTitle.contains(target) || target.contains(bestTitle) -> 75
+            else -> tokenOverlap(bestTitle, target)
+        }
+        return best.url.takeIf { score >= 35 && isHttpUrl(it) && it != originalUrl }
+    }
+
+    private fun extractEpisodeData(
+        response: Any,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeTitle: String,
+    ): String? {
+        return when (response) {
+            is MovieLoadResponse -> response.dataUrl.takeIf { it.isNotBlank() }
+            is TvSeriesLoadResponse -> selectEpisode(response.episodes, seasonNumber, episodeNumber, episodeTitle)?.data
+            is AnimeLoadResponse -> selectEpisode(response.episodes.values.flatten(), seasonNumber, episodeNumber, episodeTitle)?.data
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+    }
+
+    private fun selectEpisode(
+        episodes: List<Episode>,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeTitle: String,
+    ): Episode? {
+        if (episodes.isEmpty()) return null
+        if (episodeNumber != null) {
+            episodes.firstOrNull { episode ->
+                episode.episode == episodeNumber && (seasonNumber == null || episode.season == seasonNumber)
+            }?.let { return it }
+            episodes.firstOrNull { it.episode == episodeNumber }?.let { return it }
+        }
+        val title = normaliseTitle(episodeTitle)
+        if (title.isNotBlank()) {
+            episodes.firstOrNull { normaliseTitle(it.name.orEmpty()) == title }?.let { return it }
+            episodes.firstOrNull {
+                val candidate = normaliseTitle(it.name.orEmpty())
+                candidate.isNotBlank() && (candidate.contains(title) || title.contains(candidate))
+            }?.let { return it }
+        }
+        // Never silently substitute episode 1 when the user selected another
+        // episode and the plugin's metadata did not match it.
+        return if (episodeNumber == null && episodeTitle.isBlank()) {
+            episodes.firstOrNull { it.data.isNotBlank() }
+        } else null
+    }
+
+    private suspend fun collectLinks(api: MainAPI, data: String): List<ExtractorLink> {
+        val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        val subtitles = java.util.Collections.synchronizedList(mutableListOf<com.lagradost.cloudstream3.SubtitleFile>())
+        runCatching {
+            withTimeout(minOf(api.loadLinksTimeoutMs ?: 35_000L, 35_000L)) {
+                api.loadLinks(
+                    data = data,
+                    isCasting = false,
+                    subtitleCallback = { subtitles.add(it) },
+                    callback = { links.add(it) },
+                )
+            }
+        }.onFailure { Log.w(TAG, "${api.name}.loadLinks failed: ${it.message}") }
+        if (subtitles.isNotEmpty()) Log.d(TAG, "${api.name} returned ${subtitles.size} subtitle tracks (Cinema subtitle UI is not part of this bridge yet).")
+        return synchronized(links) { links.toList() }
+    }
+
+    private suspend fun warmExternalExtractors(activity: Activity, activeInternalName: String) {
+        if (externalExtractorWarmupAttempted) return
+        externalExtractorWarmupAttempted = true
+        // The selected repository has three add-ons that explicitly register shared
+        // ExtractorApi implementations (confirmed from their plugin entry classes).
+        // Loading these is enough for their providers without downloading all 46 packages.
+        val extractorPluginNames = setOf("tuktukcima", "witanime", "animerco")
+        val entries = runCatching { catalog() }.getOrDefault(emptyList())
+            .filter { normalise(it.internalName) in extractorPluginNames }
+            .filterNot { it.internalName.equals(activeInternalName, ignoreCase = true) }
+        Log.i(TAG, "Warming CloudStream sibling extractors from ${entries.size} extension packages")
+        for (entry in entries) {
+            if (loadedPlugins.containsKey(entry.internalName)) continue
+            runCatching {
+                // Each download is bounded so a dead extension host cannot hold Cinema forever.
+                kotlinx.coroutines.withTimeout(8_000L) { loadPlugin(entry, activity) }
+            }.onFailure { Log.w(TAG, "Skipped sibling extension ${entry.internalName}: ${it.message}") }
+        }
+    }
+
+    private fun linkToMap(link: ExtractorLink, apiName: String): Map<String, Any> {
+        val headers = LinkedHashMap<String, String>()
+        link.headers.forEach { (key, value) ->
+            if (key.isNotBlank() && value.isNotBlank()) headers[key] = value
+        }
+        if (link.referer.isNotBlank() && headers.keys.none { it.equals("referer", true) }) {
+            headers["Referer"] = link.referer
+        }
+        val format = when (link.type) {
+            ExtractorLinkType.M3U8 -> "hls"
+            ExtractorLinkType.DASH -> "dash"
+            else -> "progressive"
+        }
+        return mapOf(
+            "name" to link.name.ifBlank { apiName },
+            "source" to apiName,
+            "url" to link.url,
+            "format" to format,
+            "quality" to link.quality,
+            "headers" to headers,
+        )
+    }
+
+    private fun selectApi(apis: List<MainAPI>, pageUrl: String): MainAPI? {
+        if (apis.isEmpty()) return null
+        val host = runCatching { java.net.URI(pageUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
+        return apis.firstOrNull { api ->
+            val providerHost = runCatching { java.net.URI(api.mainUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
+            host != null && providerHost != null && (host == providerHost || host.endsWith(".$providerHost") || providerHost.endsWith(".$host"))
+        } ?: apis.firstOrNull()
+    }
+
+    private fun isHttpUrl(value: String): Boolean {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        return (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()
+    }
+
+    private fun isTrustedPluginUrl(value: String): Boolean {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        return uri.scheme == "https" &&
+            uri.host.equals("raw.githubusercontent.com", ignoreCase = true) &&
+            uri.path.startsWith("/Abodabodd/re-3arabi/builds/")
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun ensureDexReadOnly(file: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && file.canWrite()) file.setReadOnly()
+    }
+
+    private fun safeFileName(value: String): String = value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90)
+    private fun normalise(value: String): String = value.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+    private fun normaliseTitle(value: String): String = value.lowercase(Locale.ROOT)
+        .replace(Regex("[\\p{P}\\p{S}_ـ]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    private fun tokenOverlap(a: String, b: String): Int {
+        if (a.isBlank() || b.isBlank()) return 0
+        val left = a.split(Regex("\\s+")).filter { it.length > 1 }.toSet()
+        val right = b.split(Regex("\\s+")).filter { it.length > 1 }.toSet()
+        return if (left.isEmpty() || right.isEmpty()) 0 else (left.intersect(right).size * 60 / maxOf(left.size, right.size))
+    }
+
+    private data class PluginDescriptor(
+        val name: String,
+        val internalName: String,
+        val url: String,
+        val version: Int,
+        val expectedSize: Long,
+        val sha256: String,
+    )
+
+    private data class LoadedPlugin(
+        val descriptor: PluginDescriptor,
+        val file: File,
+        val classLoader: DexClassLoader,
+        val plugin: Any,
+        val apis: List<MainAPI>,
+    )
+
+    private companion object {
+        const val TAG = "AramCloudStreamRuntime"
+        const val PLUGIN_LIST_URL = "https://raw.githubusercontent.com/Abodabodd/re-3arabi/builds/plugins.json"
+        const val USER_AGENT = "AramTV-CloudStreamRuntime/1.0"
+        const val MAX_PLUGIN_BYTES = 12L * 1024L * 1024L
+
+        val providerAliases = mapOf(
+            "anime3rb" to "Anim3rb",
+            "animephoenix" to "Anime-Phoenix",
+            "anime4up" to "Anime4up",
+            "animewitcher" to "Animewitcher",
+            "asia2tv" to "Aia2tv 2",
+            "brstej" to "Bristege",
+            "egywatch" to "Egy",
+            "eshek" to "eseek",
+            "mycima" to "MyCimaProvider",
+            "topcinema" to "Topcinema",
+            "tuktukcima" to "TukTukcima",
+            "tuniflexblog" to "TuniflexBlog",
+            "dimatoon" to "dima-toon",
+            "faselhd" to "Faselhd",
+            "cimalight" to "Cimalight",
+            "cinemana" to "cinemana",
+        )
+    }
+}

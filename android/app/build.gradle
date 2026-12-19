@@ -19,7 +19,7 @@ def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 
 android {
     namespace = "com.aramtv.app"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -73,4 +73,26 @@ tasks.configureEach {
 
 flutter {
     source = "../.."
+}
+
+
+// Native CloudStream extension runtime used by Cinema only.
+dependencies {
+    implementation("com.github.recloudstream.cloudstream:library:v4.7.0")
+    implementation("com.github.Blatzar:NiceHttp:0.4.17")
+    implementation("org.jsoup:jsoup:1.21.2")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.13.1")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.13.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("me.xdrop:fuzzywuzzy:1.4.0")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.25.2")
+    implementation("com.uwetrottmann.tmdb2:tmdb-java:2.13.0")
+    implementation("org.mozilla:rhino:1.8.1")
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.9")
+    implementation("androidx.activity:activity-ktx:1.12.4")
+    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("androidx.annotation:annotation:1.10.0")
+    implementation("org.conscrypt:conscrypt-android:2.5.2")
 }

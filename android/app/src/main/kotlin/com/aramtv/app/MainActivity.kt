@@ -15,16 +15,22 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import com.aramtv.app.cloudstream.CloudStreamCinemaBridge
 
 /// نشاط Flutter الرئيسي، مع قناة ميثود بسيطة تكشف ما إذا كان الجهاز الحالي
 /// Android TV حقيقياً (عبر UiModeManager)، ليختار Dart الواجهة المناسبة.
 class MainActivity : FlutterActivity() {
     private val channelName = "aramtv/platform"
     private val oscarLiveBridge by lazy { OscarLiveBridge(applicationContext) }
+    private val cloudStreamCinemaBridge by lazy { CloudStreamCinemaBridge(applicationContext) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureUpdaterChannel(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/cloudstream")
+            .setMethodCallHandler { call, result ->
+                cloudStreamCinemaBridge.handle(call, result, this)
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/oscar")
             .setMethodCallHandler { call, result -> oscarLiveBridge.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
