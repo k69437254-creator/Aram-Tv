@@ -7,6 +7,7 @@ import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cloudstream_cinema_bridge.dart';
 import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_library_service.dart';
+import '../widgets/web_stream_resolver_screen.dart';
 import 'cinema_player_screen.dart';
 
 class CinemaDetailsScreen extends StatefulWidget {
@@ -94,6 +95,34 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     if (mounted) setState(() => _favorite = !_favorite);
   }
 
+  Future<WebResolvedMedia?> _resolveInsideAram(
+    String pageUrl,
+    String title,
+  ) {
+    return Navigator.of(context).push<WebResolvedMedia>(
+      MaterialPageRoute<WebResolvedMedia>(
+        builder: (_) => WebStreamResolverScreen(
+          title: title,
+          initialUrl: pageUrl,
+        ),
+      ),
+    );
+  }
+
+  CinemaStreamFormat _webResolvedFormat(WebResolvedMedia media) {
+    final name = media.name.toLowerCase();
+    final path = Uri.tryParse(media.url)?.path.toLowerCase() ?? '';
+    if (name.contains('hls') ||
+        path.endsWith('.m3u8') ||
+        path.endsWith('.m3u')) {
+      return CinemaStreamFormat.hls;
+    }
+    if (name.contains('dash') || path.endsWith('.mpd')) {
+      return CinemaStreamFormat.dash;
+    }
+    return CinemaStreamFormat.progressive;
+  }
+
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
@@ -131,9 +160,19 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         }
       }
 
-      if (!mounted) return;
+      WebResolvedMedia? webResolved;
       if (sources.isEmpty) {
-        _message('لم يتمكن محرك الإضافات أو موصل المصدر من العثور على رابط تشغيل صالح.');
+        try {
+          // Final in-app fallback: inspect the provider page without exposing it.
+          webResolved = await _resolveInsideAram(pageUrl, title);
+        } catch (resolverError) {
+          debugPrint('Cinema in-app resolver failed: $resolverError');
+        }
+      }
+
+      if (!mounted) return;
+      if (sources.isEmpty && webResolved == null) {
+        _message('لم يتمكن محرك الإضافات أو موصل المصدر أو المستخرج الداخلي من العثور على رابط تشغيل صالح.');
         return;
       }
 
@@ -146,27 +185,44 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       });
       if (!mounted) return;
 
-      // CloudStream returns direct ExtractorLink values; Aram's native player
-      // consumes the URL, request headers and HLS/DASH format without opening
-      // the old WebView resolver screen.
-      final selected = sources.first;
+      // CloudStream and the concealed in-app resolver hand media directly to
+      // Aram's native player with their request headers and stream format.
+      final selected = sources.isEmpty ? null : sources.first;
+      final streamUrl = selected?.url ?? webResolved!.url;
+      final streamFormat =
+          selected?.format ?? _webResolvedFormat(webResolved!);
+      final streamHeaders = selected?.headers ?? webResolved!.headers;
       final retryWithInternalResolver = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
             title: title,
-            streamUrl: selected.url,
-            streamFormat: selected.format,
-            headers: selected.headers,
-            fallbackUrls: selected.fallbackUrls,
-            fallbackSources: sources
-                .where((source) => !identical(source, selected))
-                .toList(growable: false),
+            streamUrl: streamUrl,
+            streamFormat: streamFormat,
+            headers: streamHeaders,
+            fallbackUrls: selected?.fallbackUrls ?? const <String>[],
+            fallbackSources: selected == null
+                ? const <CinemaStreamSource>[]
+                : sources
+                    .where((source) => !identical(source, selected))
+                    .toList(growable: false),
             resumeKey: pageUrl,
           ),
         ),
       );
       if (retryWithInternalResolver == true && mounted) {
-        _message('لم يعد هناك مستخرج داخلي آخر لهذا الرابط. اختر مصدرًا آخر من صفحة العمل.');
+        final retryMedia = await _resolveInsideAram(pageUrl, title);
+        if (!mounted || retryMedia == null) return;
+        await Navigator.of(context).push<bool>(
+          MaterialPageRoute<bool>(
+            builder: (_) => CinemaPlayerScreen(
+              title: title,
+              streamUrl: retryMedia.url,
+              streamFormat: _webResolvedFormat(retryMedia),
+              headers: retryMedia.headers,
+              resumeKey: pageUrl,
+            ),
+          ),
+        );
       }
     } catch (error) {
       if (!mounted) return;
