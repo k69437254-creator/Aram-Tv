@@ -53,6 +53,9 @@ void main() {
   test(
     'CloudStream keeps the exact selected anime episode payload end-to-end',
     () {
+      final playback = File(
+        'lib/presentation/cinema/cinema_details_screen.dart',
+      ).readAsStringSync();
       final bridge = File('lib/services/cinema/cloudstream_cinema_bridge.dart')
           .readAsStringSync();
       final models = File('lib/services/cinema/cinema_catalog_connectors.dart')
@@ -63,6 +66,19 @@ void main() {
       expect(bridge, contains("'details'"));
       expect(bridge, contains("'episodeData': episodeData ?? ''"));
       expect(models, contains('final String? cloudStreamData;'));
+      expect(playback, contains('String _fallbackSourcePageUrl({'));
+      expect(
+        playback,
+        contains('final connectorPageUrl = _fallbackSourcePageUrl('),
+      );
+      expect(playback, contains('.resolve(connectorPageUrl)'));
+      expect(playback, contains('\'lastEpisodeUrl\': connectorPageUrl'));
+      expect(playback, contains('resumeKey: connectorPageUrl'));
+      expect(playback, contains('uri.host.isNotEmpty'));
+      expect(playback, contains('final pageUrl = _fallbackSourcePageUrl('));
+      expect(runtime, contains('normalizeMediaUrl(link.url, pageUrl)'));
+      expect(runtime, contains('\"url\" to streamUrl'));
+      expect(runtime, contains('linkToMap(link, api.name, streamUrl)'));
       expect(runtime, contains('val directData = episodeData.trim()'));
       expect(runtime, contains('"cloudStreamData" to episode.data'));
     },

@@ -111,10 +111,16 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                 links = collectLinks(api, playbackData)
             }
 
-            val cleanLinks = links
-                .filter { isHttpUrl(it.url) }
-                .distinctBy { "${it.url}\n${it.referer}\n${it.name}" }
-                .sortedWith(compareByDescending<ExtractorLink> { it.quality }.thenBy { it.name })
+            val cleanLinks = links.mapNotNull { link ->
+                val streamUrl = normalizeMediaUrl(link.url, pageUrl)
+                    ?: return@mapNotNull null
+                link to streamUrl
+            }
+                .distinctBy { "${it.second}\n${it.first.referer}\n${it.first.name}" }
+                .sortedWith(
+                    compareByDescending<Pair<ExtractorLink, String>> { it.first.quality }
+                        .thenBy { it.first.name },
+                )
 
             if (cleanLinks.isEmpty()) {
                 throw IllegalStateException("نفّذت إضافة ${descriptor.name} عملية loadLinks، لكنها لم تُرجع أي ExtractorLink صالح.")
@@ -124,7 +130,7 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                 "provider" to descriptor.name,
                 "pluginId" to descriptor.internalName,
                 "api" to api.name,
-                "streams" to cleanLinks.map { link -> linkToMap(link, api.name) },
+                "streams" to cleanLinks.map { (link, streamUrl) -> linkToMap(link, api.name, streamUrl) },
             )
         }
     }
@@ -531,7 +537,7 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         }
     }
 
-    private fun linkToMap(link: ExtractorLink, apiName: String): Map<String, Any> {
+    private fun linkToMap(link: ExtractorLink, apiName: String, streamUrl: String): Map<String, Any> {
         val headers = LinkedHashMap<String, String>()
         link.headers.forEach { (key, value) ->
             if (key.isNotBlank() && value.isNotBlank()) headers[key] = value
@@ -547,7 +553,7 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         return mapOf(
             "name" to link.name.ifBlank { apiName },
             "source" to apiName,
-            "url" to link.url,
+            "url" to streamUrl,
             "format" to format,
             "quality" to link.quality,
             "headers" to headers,
@@ -561,6 +567,19 @@ internal class CloudStreamCinemaRuntime(context: Context) {
             val providerHost = runCatching { java.net.URI(api.mainUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
             host != null && providerHost != null && (host == providerHost || host.endsWith(".$providerHost") || providerHost.endsWith(".$host"))
         } ?: apis.firstOrNull()
+    }
+
+    /**
+     * CloudStream providers occasionally return protocol-relative or relative media URLs.
+     * Resolve them against the provider page before rejecting non-absolute strings.
+     */
+    private fun normalizeMediaUrl(raw: String, baseUrl: String): String? {
+        val candidate = raw.trim()
+        if (candidate.isBlank()) return null
+        val resolved = runCatching {
+            java.net.URI(baseUrl).resolve(candidate).toString()
+        }.getOrNull() ?: return null
+        return resolved.takeIf { isHttpUrl(it) }
     }
 
     private fun isHttpUrl(value: String): Boolean {

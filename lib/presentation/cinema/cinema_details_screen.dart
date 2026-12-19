@@ -117,12 +117,39 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     if (mounted) setState(() => _favorite = !_favorite);
   }
 
+  /// CloudStream's Episode.data is provider-defined. When it is an HTTP URL,
+  /// it often is the actual episode page, while episode.url may still be the
+  /// parent series URL used to select the provider API. Use the payload URL
+  /// only for Aram's HTML connector fallback; keep the provider page for
+  /// CloudStream's loadLinks contract.
+  String _fallbackSourcePageUrl({
+    required String pageUrl,
+    String? cloudStreamData,
+  }) {
+    final payload = cloudStreamData?.trim() ?? '';
+    final uri = Uri.tryParse(payload);
+    if (uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty) {
+      return payload;
+    }
+    return pageUrl;
+  }
+
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
     if (details == null || _resolving || _downloading) return;
 
     final pageUrl = episode?.url ?? details.work.url;
+    final connectorPageUrl = _fallbackSourcePageUrl(
+      pageUrl: pageUrl,
+      cloudStreamData:
+          episode?.cloudStreamData ??
+          (details.work.category == CinemaCategory.movie
+              ? null
+              : details.cloudStreamData),
+    );
     final title = episode == null ? details.title : episode.title;
     setState(() => _resolving = true);
 
@@ -142,11 +169,16 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
             onTimeout: () => const <CinemaStreamSource>[],
           );
 
+      debugPrint(
+        'Cinema CloudStream result: provider=${details.work.providerId}, '
+        'streams=${sources.length}, connectorUsesEpisodeUrl=${connectorPageUrl != pageUrl}',
+      );
+
       // Keep Aram's existing source adapter as a secondary fallback.
       if (sources.isEmpty && connector != null) {
         try {
           sources = await connector
-              .resolve(pageUrl)
+              .resolve(connectorPageUrl)
               .timeout(
                 const Duration(seconds: 35),
                 onTimeout: () => throw TimeoutException(
@@ -158,6 +190,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         }
       }
 
+      debugPrint(
+        'Cinema resolver final result: provider=${details.work.providerId}, '
+        'streams=${sources.length}, connectorUsesEpisodeUrl=${connectorPageUrl != pageUrl}',
+      );
       if (!mounted) return;
       if (sources.isEmpty) {
         _message(
@@ -170,7 +206,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         ...details.work.toMap(),
         'title': details.title,
         'url': details.work.url,
-        'lastEpisodeUrl': pageUrl,
+        'lastEpisodeUrl': connectorPageUrl,
         'episodeTitle': episode?.title ?? '',
       });
       if (!mounted) return;
@@ -188,7 +224,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
             fallbackSources: sources
                 .where((source) => !identical(source, selected))
                 .toList(growable: false),
-            resumeKey: pageUrl,
+            resumeKey: connectorPageUrl,
           ),
         ),
       );
@@ -270,7 +306,14 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       return;
     }
 
-    final pageUrl = episode?.url ?? details.work.url;
+    final pageUrl = _fallbackSourcePageUrl(
+      pageUrl: episode?.url ?? details.work.url,
+      cloudStreamData:
+          episode?.cloudStreamData ??
+          (details.work.category == CinemaCategory.movie
+              ? null
+              : details.cloudStreamData),
+    );
     final title = episode?.title ?? details.title;
     setState(() {
       _downloading = true;
