@@ -170,8 +170,21 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         }
       }
 
+      // Normalize the in-app WebView result to the shared source contract.
+      // This keeps automatic playback and retry handling identical for every resolver.
+      if (sources.isEmpty && webResolved != null) {
+        sources = <CinemaStreamSource>[
+          CinemaStreamSource(
+            name: webResolved.name,
+            url: webResolved.url,
+            format: _webResolvedFormat(webResolved),
+            headers: webResolved.headers,
+          ),
+        ];
+      }
+
       if (!mounted) return;
-      if (sources.isEmpty && webResolved == null) {
+      if (sources.isEmpty) {
         _message('لم يتمكن محرك الإضافات أو موصل المصدر أو المستخرج الداخلي من العثور على رابط تشغيل صالح.');
         return;
       }
@@ -185,26 +198,19 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       });
       if (!mounted) return;
 
-      // CloudStream and the concealed in-app resolver hand media directly to
-      // Aram's native player with their request headers and stream format.
-      final selected = sources.isEmpty ? null : sources.first;
-      final streamUrl = selected?.url ?? webResolved!.url;
-      final streamFormat =
-          selected?.format ?? _webResolvedFormat(webResolved!);
-      final streamHeaders = selected?.headers ?? webResolved!.headers;
+      // All resolvers now share CinemaStreamSource before native playback.
+      final selected = sources.first;
       final retryWithInternalResolver = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
             title: title,
-            streamUrl: streamUrl,
-            streamFormat: streamFormat,
-            headers: streamHeaders,
-            fallbackUrls: selected?.fallbackUrls ?? const <String>[],
-            fallbackSources: selected == null
-                ? const <CinemaStreamSource>[]
-                : sources
-                    .where((source) => !identical(source, selected))
-                    .toList(growable: false),
+            streamUrl: selected.url,
+            streamFormat: selected.format,
+            headers: selected.headers,
+            fallbackUrls: selected.fallbackUrls,
+            fallbackSources: sources
+                .where((source) => !identical(source, selected))
+                .toList(growable: false),
             resumeKey: pageUrl,
           ),
         ),
