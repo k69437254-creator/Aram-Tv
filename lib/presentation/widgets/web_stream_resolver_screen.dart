@@ -80,6 +80,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         const key = url.href;
         if (reported.has(key)) return;
         reported.add(key);
+        window.__aramLastCapturedAt = Date.now();
         const entry = [url.href, String(kind || ''), String(mime || '')];
         const bridge = window.flutter_inappwebview;
         if (bridge && typeof bridge.callHandler === 'function') {
@@ -153,18 +154,66 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
       return null;
     };
 
+    const serverTargetFromValue = (raw) => {
+      const value = String(raw || '').trim();
+      if (!value || value === '#' || /^javascript:/i.test(value)) return '';
+      const values = [value];
+      try { values.push(decodeURIComponent(value)); } catch (_) {}
+      // Some refreshed server buttons carry a JSON/Base64 payload under a
+      // different data-* attribute instead of the legacy data-server name.
+      const payload = parseServerPayload(value);
+      if (payload && typeof payload === 'object') {
+        values.unshift(payload.link || payload.url || payload.src || '');
+      }
+      for (const candidateValue of values) {
+        const candidateText = String(candidateValue || '').trim();
+        if (!candidateText || candidateText === '#') continue;
+        try {
+          const url = new URL(candidateText, location.href);
+          if ((url.protocol === 'http:' || url.protocol === 'https:') &&
+              url.href !== location.href) {
+            return url.href;
+          }
+        } catch (_) {}
+        const match = candidateText.match(/(?:https?:)?\/\/[^\s"'<>\\]+/i);
+        if (match) {
+          try {
+            const url = new URL(match[0], location.href);
+            if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
+          } catch (_) {}
+        }
+      }
+      return '';
+    };
+
     const inspectServerLink = (element) => {
       try {
-        const info = parseServerPayload(element && element.getAttribute('data-server'));
-        if (!info) return;
-        const type = String(info.type || '').toLowerCase();
-        let target = String(info.link || info.url || info.src || '').trim();
+        if (!element) return;
+        const info = parseServerPayload(element.getAttribute('data-server'));
+        const type = String(info && info.type || '').toLowerCase();
+        let target = info
+          ? String(info.link || info.url || info.src || '').trim()
+          : '';
+        if (!target) {
+          const attributes = [
+            'data-server-url', 'data-url', 'data-src', 'data-embed-url',
+            'data-embed', 'data-link', 'data-watch', 'data-href', 'href'
+          ];
+          for (const attribute of attributes) {
+            target = serverTargetFromValue(element.getAttribute(attribute));
+            if (target) break;
+          }
+        }
+        if (!target) {
+          const onclick = element.getAttribute('onclick') || '';
+          target = serverTargetFromValue(onclick);
+        }
         if (!target) return;
         if (/<iframe\b/i.test(target)) {
           const parsed = new DOMParser().parseFromString(target, 'text/html');
           target = parsed.querySelector('iframe[src]')?.getAttribute('src') || '';
         }
-        target = target.trim();
+        target = serverTargetFromValue(target);
         if (!target) return;
         let hasMediaExtension = false;
         try {
@@ -178,7 +227,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
 
     const scanServerLinks = () => {
       try {
-        document.querySelectorAll('[data-server]').forEach(inspectServerLink);
+        document.querySelectorAll('[data-server], .server-link').forEach(inspectServerLink);
       } catch (_) {}
     };
 
@@ -189,17 +238,35 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
           if (promise && typeof promise.catch === 'function') promise.catch(() => {});
         });
 
+        // The current Anime-Phoenix page exposes nine .server-link controls but
+        // no data-server attributes. Activate those controls anyway: their
+        // handlers may create an iframe or request the actual player URL.
         const phoenixServers = Array.from(document.querySelectorAll(
-          'a.server-link[data-server], button.server-link[data-server], [role="button"].server-link[data-server]'
+          'a.server-link, button.server-link, [role="button"].server-link'
         ));
         if (phoenixServers.length && !window.__aramServerSelected) {
           window.__aramServerSelected = true;
-          phoenixServers.slice(0, 8).forEach((server, index) => {
+          const activateNext = (index) => {
+            const server = phoenixServers[index];
+            if (!server || index >= 8) return;
             inspectServerLink(server);
-            window.setTimeout(() => {
+            const capturedBeforeClick = window.__aramLastCapturedAt || 0;
+            try {
+              server.dispatchEvent(new MouseEvent('click', {
+                bubbles: true, cancelable: true, view: window
+              }));
+            } catch (_) {
               try { server.click(); } catch (_) {}
-            }, index * 850);
-          });
+            }
+            window.setTimeout(() => {
+              scanServerLinks();
+              if ((window.__aramLastCapturedAt || 0) > capturedBeforeClick) return;
+              // Give the selected server a short chance to build its iframe or
+              // issue AJAX requests before trying the next mirror.
+              activateNext(index + 1);
+            }, 2600);
+          };
+          activateNext(0);
           return;
         }
 
@@ -358,7 +425,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     try {
       new MutationObserver(scan).observe(document.documentElement || document, {
         childList: true, subtree: true, attributes: true,
-        attributeFilter: ['src', 'data-src', 'data-file', 'data-hls', 'data-server']
+        attributeFilter: ['src', 'href', 'onclick', 'data-src', 'data-file', 'data-hls', 'data-server', 'data-url', 'data-link', 'data-embed', 'data-embed-url', 'data-watch', 'data-server-url']
       });
     } catch (_) {}
     scan();

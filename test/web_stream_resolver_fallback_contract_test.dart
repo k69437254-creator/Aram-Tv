@@ -133,6 +133,24 @@ void main() {
     },
   );
 
+
+  test(
+    'Anime-Phoenix activates plain server links without data-server payloads',
+    () {
+      final source = File(
+        'lib/presentation/widgets/web_stream_resolver_screen.dart',
+      ).readAsStringSync();
+      expect(source, contains("'a.server-link, button.server-link, [role=\"button\"].server-link'"));
+      expect(source, contains('const activateNext = (index) =>'));
+      expect(source, contains('server.dispatchEvent(new MouseEvent(\'click\''));
+      expect(source, contains('serverTargetFromValue'));
+      expect(source, contains("'data-server-url', 'data-url', 'data-src'"));
+      expect(source, contains('window.__aramLastCapturedAt'));
+      expect(source, contains("document.querySelectorAll('[data-server], .server-link')"));
+      expect(source, contains("'data-url', 'data-link', 'data-embed'"));
+    },
+  );
+
   test('Flash empty/error results expose the same interactive fallback', () {
     final source = File('lib/presentation/broadcast/syria_live_screen.dart')
         .readAsStringSync();
