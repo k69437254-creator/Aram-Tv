@@ -3,6 +3,15 @@ import 'package:flutter/services.dart';
 
 import 'cinema_catalog_connectors.dart';
 
+class CloudStreamCinemaException implements Exception {
+  const CloudStreamCinemaException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Native CloudStream extension runtime bridge for Cinema only.
 /// Live-TV and sports playback do not use this channel.
 class CloudStreamCinemaBridge {
@@ -131,7 +140,11 @@ class CloudStreamCinemaBridge {
       );
 
       final rawStreams = result?['streams'];
-      if (rawStreams is! List) return const <CinemaStreamSource>[];
+      if (rawStreams is! List) {
+        throw CloudStreamCinemaException(
+          'لم يُرجع CloudStream قائمة streams للمصدر $providerId. استجابة الإضافة غير مكتملة.',
+        );
+      }
 
       final sources = <CinemaStreamSource>[];
       for (final raw in rawStreams) {
@@ -177,18 +190,32 @@ class CloudStreamCinemaBridge {
           ),
         );
       }
+      if (sources.isEmpty) {
+        final plugin = (result?['pluginId'] ?? providerId).toString();
+        final api = (result?['api'] ?? 'غير معروف').toString();
+        throw CloudStreamCinemaException(
+          'أعادت إضافة CloudStream ($plugin / $api) صفر روابط HTTP(S) صالحة للمصدر $providerId.',
+        );
+      }
       return sources;
+    } on CloudStreamCinemaException {
+      rethrow;
     } on MissingPluginException catch (error) {
       debugPrint('CloudStream playback bridge missing: $error');
-      return const <CinemaStreamSource>[];
+      throw const CloudStreamCinemaException(
+        'جسر CloudStream غير متاح في هذا البناء؛ لم يتم استدعاء إضافة المصدر.',
+      );
     } on PlatformException catch (error) {
       debugPrint(
         'CloudStream playback failed: ${error.code}: ${error.message}',
       );
-      return const <CinemaStreamSource>[];
+      final details = error.details == null ? '' : ' تفاصيل: ${error.details}';
+      throw CloudStreamCinemaException(
+        'فشل CloudStream [${error.code}]: ${error.message ?? 'دون رسالة'}$details',
+      );
     } catch (error, stackTrace) {
       debugPrint('CloudStream playback parser failed: $error\n$stackTrace');
-      return const <CinemaStreamSource>[];
+      throw CloudStreamCinemaException('تعذّر تحليل استجابة CloudStream: $error');
     }
   }
 }

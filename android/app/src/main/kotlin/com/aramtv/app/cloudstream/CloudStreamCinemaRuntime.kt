@@ -17,7 +17,9 @@ import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.extractorApis
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -102,17 +104,21 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                     ?: throw IllegalStateException("لم تُرجع الإضافة بيانات تشغيل للفيلم أو الحلقة المحددة.")
             }
 
-            var links = collectLinks(api, playbackData)
-            if (links.isEmpty()) {
+            val linkAttempts = mutableListOf<LinkAttempt>()
+            linkAttempts += collectLinks(api, playbackData)
+            if (linkAttempts.last().links.isEmpty()) {
                 // Some providers delegate mirror URLs to ExtractorApi classes registered by
-                // sibling extensions. Download and register the repository's remaining
-                // extensions once, then retry the same provider's loadLinks contract.
+                // sibling extensions. Warm the known shared extractors once, then retry the
+                // exact same provider-defined Episode.data payload.
                 warmExternalExtractors(activity, descriptor.internalName)
-                links = collectLinks(api, playbackData)
+                linkAttempts += collectLinks(api, playbackData)
             }
-
+            val links = linkAttempts.last().links
+            // Episode.data may itself be the selected episode page. Resolve relative media
+            // URLs against that page, not against the parent series URL passed for API lookup.
+            val mediaBaseUrl = if (isHttpUrl(directData)) directData else pageUrl
             val cleanLinks = links.mapNotNull { link ->
-                val streamUrl = normalizeMediaUrl(link.url, pageUrl)
+                val streamUrl = normalizeMediaUrl(link.url, mediaBaseUrl)
                     ?: return@mapNotNull null
                 link to streamUrl
             }
@@ -123,7 +129,26 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                 )
 
             if (cleanLinks.isEmpty()) {
-                throw IllegalStateException("نفّذت إضافة ${descriptor.name} عملية loadLinks، لكنها لم تُرجع أي ExtractorLink صالح.")
+                val attemptDetails = linkAttempts.mapIndexed { index, attempt ->
+                    val outcome = when {
+                        attempt.failure != null -> "فشل ${attempt.failure.javaClass.simpleName}: ${attempt.failure.message ?: "دون رسالة"}"
+                        attempt.returned == false -> "loadLinks أعادت false دون إرسال ExtractorLink"
+                        attempt.returned == true -> "loadLinks أعادت true دون إرسال ExtractorLink"
+                        else -> "لم تُسجل نتيجة واضحة من الإضافة"
+                    }
+                    "المحاولة ${index + 1}: $outcome"
+                }.joinToString("؛ ")
+                val dataKind = when {
+                    directData.isBlank() -> "غير متوفر"
+                    isHttpUrl(directData) -> "رابط صفحة الحلقة"
+                    else -> "بيانات داخلية خاصة بالإضافة"
+                }
+                val pageHost = runCatching { java.net.URI(pageUrl).host }.getOrNull() ?: "غير معروف"
+                throw IllegalStateException(
+                    "فشلت إضافة ${descriptor.name} (plugin=${descriptor.internalName}, version=${descriptor.version}) " +
+                        "عبر API=${api.name} (${api.mainUrl})؛ pageHost=$pageHost؛ episodeData=$dataKind؛ " +
+                        "ExtractorLink=${links.size}، الصالح=${cleanLinks.size}. $attemptDetails",
+                )
             }
 
             mapOf(
@@ -431,14 +456,30 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         }.getOrNull()
     }
 
-    private suspend fun safelyLoad(api: MainAPI, url: String) = runCatching {
-        withTimeout(api.loadTimeoutMs ?: 25_000L) { api.load(url) }
-    }.onFailure { Log.w(TAG, "${api.name}.load failed: ${it.message}") }.getOrNull()
+    private suspend fun safelyLoad(api: MainAPI, url: String): Any? {
+        return try {
+            withTimeout(api.loadTimeoutMs ?: 25_000L) { api.load(url) }
+        } catch (error: TimeoutCancellationException) {
+            throw IllegalStateException("${api.name}.load انتهت مهلته عند $url", error)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Log.w(TAG, "${api.name}.load failed: ${error.message}", error)
+            throw IllegalStateException("${api.name}.load فشل عند $url: ${error.message ?: error.javaClass.simpleName}", error)
+        }
+    }
 
     private suspend fun searchForPage(api: MainAPI, title: String, originalUrl: String): String? {
-        val items = runCatching {
+        val items = try {
             withTimeout(api.searchTimeoutMs ?: 25_000L) { api.search(title, 1)?.items.orEmpty() }
-        }.onFailure { Log.w(TAG, "${api.name}.search failed: ${it.message}") }.getOrDefault(emptyList())
+        } catch (error: TimeoutCancellationException) {
+            throw IllegalStateException("${api.name}.search انتهت مهلته للعنوان: $title", error)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Log.w(TAG, "${api.name}.search failed: ${error.message}", error)
+            throw IllegalStateException("${api.name}.search فشل: ${error.message ?: error.javaClass.simpleName}", error)
+        }
         if (items.isEmpty()) return null
         val target = normaliseTitle(title)
         val best = items.maxByOrNull { item ->
@@ -500,11 +541,13 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         } else null
     }
 
-    private suspend fun collectLinks(api: MainAPI, data: String): List<ExtractorLink> {
+    private suspend fun collectLinks(api: MainAPI, data: String): LinkAttempt {
         val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
         val subtitles = java.util.Collections.synchronizedList(mutableListOf<com.lagradost.cloudstream3.SubtitleFile>())
-        runCatching {
-            withTimeout(minOf(api.loadLinksTimeoutMs ?: 35_000L, 35_000L)) {
+        var returned: Boolean? = null
+        var failure: Throwable? = null
+        try {
+            returned = withTimeout(minOf(api.loadLinksTimeoutMs ?: 35_000L, 35_000L)) {
                 api.loadLinks(
                     data = data,
                     isCasting = false,
@@ -512,9 +555,21 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                     callback = { links.add(it) },
                 )
             }
-        }.onFailure { Log.w(TAG, "${api.name}.loadLinks failed: ${it.message}") }
+        } catch (error: TimeoutCancellationException) {
+            failure = error
+            Log.w(TAG, "${api.name}.loadLinks timed out: ${error.message}", error)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            failure = error
+            Log.w(TAG, "${api.name}.loadLinks failed: ${error.message}", error)
+        }
         if (subtitles.isNotEmpty()) Log.d(TAG, "${api.name} returned ${subtitles.size} subtitle tracks (Cinema subtitle UI is not part of this bridge yet).")
-        return synchronized(links) { links.toList() }
+        return LinkAttempt(
+            links = synchronized(links) { links.toList() },
+            returned = returned,
+            failure = failure,
+        )
     }
 
     private suspend fun warmExternalExtractors(activity: Activity, activeInternalName: String) {
@@ -563,10 +618,22 @@ internal class CloudStreamCinemaRuntime(context: Context) {
     private fun selectApi(apis: List<MainAPI>, pageUrl: String): MainAPI? {
         if (apis.isEmpty()) return null
         val host = runCatching { java.net.URI(pageUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
-        return apis.firstOrNull { api ->
+        val matched = apis.mapNotNull { api ->
             val providerHost = runCatching { java.net.URI(api.mainUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
-            host != null && providerHost != null && (host == providerHost || host.endsWith(".$providerHost") || providerHost.endsWith(".$host"))
-        } ?: apis.firstOrNull()
+            val sameProviderHost = host != null && providerHost != null &&
+                (host == providerHost || host.endsWith(".$providerHost") || providerHost.endsWith(".$host"))
+            if (sameProviderHost) api to providerHost!!.length else null
+        }.maxByOrNull { it.second }?.first
+        if (matched != null) return matched
+        // A single-provider extension has an unambiguous API even when its page
+        // uses an accepted alias/redirect host. Multi-provider extensions must
+        // never silently dispatch a page to the first unrelated MainAPI.
+        if (apis.size == 1) return apis.single()
+        val registered = apis.joinToString { "${it.name}=${it.mainUrl}" }
+        throw IllegalStateException(
+            "تعذر اختيار MainAPI الصحيح: نطاق صفحة العمل '$host' لا يطابق أيًا من ${apis.size} واجهات الإضافة. " +
+                "لن يتم اختيار أول API عشوائيًا. الواجهات المسجلة: $registered",
+        )
     }
 
     /**
@@ -624,6 +691,12 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         val right = b.split(Regex("\\s+")).filter { it.length > 1 }.toSet()
         return if (left.isEmpty() || right.isEmpty()) 0 else (left.intersect(right).size * 60 / maxOf(left.size, right.size))
     }
+
+    private data class LinkAttempt(
+        val links: List<ExtractorLink>,
+        val returned: Boolean?,
+        val failure: Throwable?,
+    )
 
     private data class PluginDescriptor(
         val name: String,
