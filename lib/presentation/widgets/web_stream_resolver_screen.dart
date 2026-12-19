@@ -228,6 +228,54 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
 
     window.__aramScanServerLinks = scanServerLinks;
     window.__aramActivateServerLinks = autoStart;
+    window.__aramGetDiagnostics = () => {
+      try {
+        const nodes = Array.from(document.querySelectorAll('[data-server]'));
+        let decodedCount = 0;
+        let decodeFailedCount = 0;
+        let directCount = 0;
+        let externalCount = 0;
+        const targetHosts = [];
+        for (const node of nodes) {
+          const info = parseServerPayload(node.getAttribute('data-server'));
+          if (!info) {
+            decodeFailedCount++;
+            continue;
+          }
+          decodedCount++;
+          const type = String(info.type || '').toLowerCase();
+          let target = String(info.link || info.url || info.src || '').trim();
+          if (/<iframe\b/i.test(target)) {
+            const parsed = new DOMParser().parseFromString(target, 'text/html');
+            target = parsed.querySelector('iframe[src]')?.getAttribute('src') || '';
+          }
+          if (!target) continue;
+          let parsedUrl;
+          try { parsedUrl = new URL(target, location.href); } catch (_) { continue; }
+          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') continue;
+          const hasMediaExtension = /\.(m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)(?:$|\?)/i.test(parsedUrl.href);
+          if (type === 'direct' || hasMediaExtension) directCount++;
+          else externalCount++;
+          targetHosts.push(parsedUrl.host);
+        }
+        return JSON.stringify({
+          scriptInstalled: true,
+          page: location.host + location.pathname,
+          dataServerCount: nodes.length,
+          serverAnchorCount: document.querySelectorAll('a.server-link').length,
+          decodedCount,
+          decodeFailedCount,
+          directCount,
+          externalCount,
+          targetHosts: Array.from(new Set(targetHosts)).slice(0, 8),
+          videoElements: document.querySelectorAll('video, audio, source').length,
+          iframeElements: document.querySelectorAll('iframe').length,
+          resourceCount: performance.getEntriesByType('resource').length
+        });
+      } catch (_) {
+        return JSON.stringify({scriptInstalled: true, diagnosticError: true});
+      }
+    };
 
     const scan = () => {
       try {
@@ -336,13 +384,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     _deadlineTimer?.cancel();
     _deadlineAt = DateTime.now().add(const Duration(seconds: 40));
     _deadlineTimer = Timer(const Duration(seconds: 40), () {
-      if (!mounted || _resolved) return;
-      setState(() {
-        _loading = false;
-        _pageError = _media.isEmpty
-            ? 'لم يكشف المصدر رابط وسائط خلال المهلة.'
-            : 'لم يجتز أي رابط فحص الوسائط؛ تم رفض صفحات HTML وروابط المشغّلات غير المباشرة.';
-      });
+      unawaited(_finishDeadlineWithDiagnostics());
     });
   }
 
@@ -556,6 +598,74 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     });
     _armDeadline();
     _controller?.reload();
+  }
+
+
+  Future<void> _finishDeadlineWithDiagnostics() async {
+    if (!mounted || _resolved) return;
+    final diagnostics = await _collectPhoenixDiagnostics();
+    if (!mounted || _resolved) return;
+    final baseMessage = _media.isEmpty
+        ? 'لم يكشف المصدر رابط وسائط خلال المهلة.'
+        : 'لم يجتز أي رابط فحص الوسائط؛ تم رفض صفحات HTML وروابط المشغّلات غير المباشرة.';
+    setState(() {
+      _loading = false;
+      _pageError = diagnostics == null || diagnostics.isEmpty
+          ? baseMessage
+          : '$baseMessage\n\nتشخيص Anime-Phoenix: $diagnostics';
+    });
+  }
+
+  Future<String?> _collectPhoenixDiagnostics() async {
+    try {
+      final raw = await _controller?.evaluateJavascript(
+        source: r'''(() => {
+          if (typeof window.__aramGetDiagnostics === 'function') {
+            return window.__aramGetDiagnostics();
+          }
+          return JSON.stringify({
+            scriptInstalled: false,
+            page: location.host + location.pathname,
+            dataServerCount: document.querySelectorAll('[data-server]').length,
+            serverAnchorCount: document.querySelectorAll('a.server-link').length,
+            videoElements: document.querySelectorAll('video, audio, source').length,
+            iframeElements: document.querySelectorAll('iframe').length,
+            resourceCount: performance.getEntriesByType('resource').length
+          });
+        })()''',
+      ).timeout(const Duration(seconds: 3));
+      dynamic decoded = raw;
+      if (decoded is String) decoded = jsonDecode(decoded);
+      if (decoded is! Map) return null;
+      String value(String key) => (decoded[key] ?? '-').toString();
+      final page = value('page');
+      final hosts = decoded['targetHosts'] is List
+          ? (decoded['targetHosts'] as List)
+              .map((item) => item.toString())
+              .where((item) => item.isNotEmpty)
+              .take(8)
+              .map((item) => '\u2066$item\u2069')
+              .join(', ')
+          : '';
+      final pageIsolated = '\u2066$page\u2069';
+      final parts = <String>[
+        'script=${value('scriptInstalled')}',
+        'page=$pageIsolated',
+        'data-server=${value('dataServerCount')}',
+        'server-links=${value('serverAnchorCount')}',
+        'decoded=${value('decodedCount')}',
+        'decode-failed=${value('decodeFailedCount')}',
+        'direct=${value('directCount')}',
+        'external=${value('externalCount')}',
+        'video-tags=${value('videoElements')}',
+        'iframes=${value('iframeElements')}',
+        'resources=${value('resourceCount')}',
+      ];
+      if (hosts.isNotEmpty) parts.add('hosts=$hosts');
+      return parts.join(' | ');
+    } catch (error) {
+      return 'تعذر قراءة سجل DOM: ${error.runtimeType}';
+    }
   }
 
   Future<void> _inspectPage(InAppWebViewController controller) async {

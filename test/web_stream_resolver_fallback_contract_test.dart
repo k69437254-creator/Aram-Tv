@@ -115,6 +115,24 @@ void main() {
     },
   );
 
+  test(
+    'Anime-Phoenix extraction timeout exposes server DOM and payload diagnostics',
+    () {
+      final source = File(
+        'lib/presentation/widgets/web_stream_resolver_screen.dart',
+      ).readAsStringSync();
+      expect(source, contains('window.__aramGetDiagnostics'));
+      expect(source, contains('decodedCount'));
+      expect(source, contains('decodeFailedCount'));
+      expect(source, contains('directCount'));
+      expect(source, contains('externalCount'));
+      expect(source, contains('_collectPhoenixDiagnostics'));
+      expect(source, contains('_finishDeadlineWithDiagnostics'));
+      expect(source, contains('targetHosts'));
+      expect(source, contains('scriptInstalled'));
+    },
+  );
+
   test('Flash empty/error results expose the same interactive fallback', () {
     final source = File('lib/presentation/broadcast/syria_live_screen.dart')
         .readAsStringSync();
