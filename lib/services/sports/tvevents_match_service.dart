@@ -48,10 +48,10 @@ class TvEventsMatch {
     final rawChannels = json['tv_channels'];
     final channels = rawChannels is List
         ? rawChannels
-              .map((value) => value.toString().trim())
-              .where((value) => value.isNotEmpty)
-              .toSet()
-              .toList()
+            .map((value) => value.toString().trim())
+            .where((value) => value.isNotEmpty)
+            .toSet()
+            .toList()
         : <String>[];
 
     return TvEventsMatch(
@@ -97,8 +97,7 @@ String _normalizeStatus(String raw) {
     '1h',
     '2h',
     'ht',
-  }.contains(value))
-    return 'live';
+  }.contains(value)) return 'live';
   if (const {
     'finished',
     'ft',
@@ -106,8 +105,7 @@ String _normalizeStatus(String raw) {
     'pen',
     'full_time',
     'ended',
-  }.contains(value))
-    return 'finished';
+  }.contains(value)) return 'finished';
   if (const {'postponed', 'pst', 'delayed'}.contains(value)) return 'postponed';
   if (const {'cancelled', 'canceled', 'canc'}.contains(value))
     return 'cancelled';
@@ -130,12 +128,12 @@ class TvEventsFeed {
   final String? warning;
 
   TvEventsFeed asCached() => TvEventsFeed(
-    matches: matches,
-    generatedAtUtc: generatedAtUtc,
-    savedAt: savedAt,
-    isFromCache: true,
-    warning: null,
-  );
+        matches: matches,
+        generatedAtUtc: generatedAtUtc,
+        savedAt: savedAt,
+        isFromCache: true,
+        warning: null,
+      );
 }
 
 class TvEventsTeamLogos {
@@ -230,17 +228,16 @@ class TvEventsMatchService {
     TvEventsMatch match,
   ) async {
     try {
-      final request = await _logoClient
-          .getUrl(pageUri)
-          .timeout(const Duration(seconds: 8));
+      final request =
+          await _logoClient.getUrl(pageUri).timeout(const Duration(seconds: 8));
       request.followRedirects = true;
       request.maxRedirects = 3;
       request.headers
         ..set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml')
         ..set(HttpHeaders.userAgentHeader, 'AramTV-TeamBadge/1.0');
       final response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
+            const Duration(seconds: 8),
+          );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>();
         return const {};
@@ -345,9 +342,8 @@ class TvEventsMatchService {
       }
 
       final meta = decoded['meta'];
-      final generatedText = meta is Map
-          ? meta['generated_utc']?.toString()
-          : null;
+      final generatedText =
+          meta is Map ? meta['generated_utc']?.toString() : null;
       final generatedAt = generatedText == null
           ? null
           : DateTime.tryParse(generatedText)?.toUtc();
@@ -400,9 +396,8 @@ class TvEventsMatchService {
         return null;
       }
       final meta = decoded['meta'];
-      final generatedText = meta is Map
-          ? meta['generated_utc']?.toString()
-          : null;
+      final generatedText =
+          meta is Map ? meta['generated_utc']?.toString() : null;
       final generatedAt = generatedText == null
           ? null
           : DateTime.tryParse(generatedText)?.toUtc();
@@ -447,9 +442,8 @@ class TvEventsMatchService {
         'date': date,
         'limit': '250',
       });
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 15));
+      final request =
+          await client.getUrl(uri).timeout(const Duration(seconds: 15));
       request.headers
         ..set(HttpHeaders.acceptHeader, 'application/json')
         ..set(
@@ -457,8 +451,8 @@ class TvEventsMatchService {
           'AramTV-MatchSchedule/1.0 (TVEvents.org attribution)',
         );
       final response = await request.close().timeout(
-        const Duration(seconds: 15),
-      );
+            const Duration(seconds: 15),
+          );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
           'تعذّر جلب جدول المباريات (HTTP ${response.statusCode}).',
@@ -530,7 +524,7 @@ class TvEventsMatchService {
   }
 }
 
-/// Arabic labels and allow-list for the seven selected domestic leagues.
+/// Arabic labels and allow-list for the nine selected domestic leagues.
 class TvEventsCompetitionFilter {
   TvEventsCompetitionFilter._();
 
@@ -574,6 +568,11 @@ class TvEventsCompetitionFilter {
     'saudiproleague': 'دوري روشن السعودي',
     'saudipremierleague': 'دوري روشن السعودي',
     'roshnleague': 'دوري روشن السعودي',
+    'roshnsaudileague': 'دوري روشن السعودي',
+    'iraqstarsleague': 'الدوري العراقي',
+    'iraqipremierleague': 'الدوري العراقي',
+    'iraqpremierleague': 'الدوري العراقي',
+    'iraqileague': 'الدوري العراقي',
     'scottishpremiership': 'الدوري الاسكتلندي الممتاز',
     'turkishsuperlig': 'الدوري التركي الممتاز',
     'superlig': 'الدوري التركي الممتاز',
@@ -603,13 +602,15 @@ class TvEventsCompetitionFilter {
   };
 
   static const List<String> majorLeagueOrder = [
-    'laliga',
     'premierleague',
-    'seriea',
+    'laliga',
     'bundesliga',
-    'ligue1',
+    'seriea',
     'primeiraliga',
+    'ligue1',
     'eredivisie',
+    'roshnleague',
+    'iraqleague',
   ];
 
   static const Map<String, String> majorLeagueLabels = {
@@ -620,6 +621,8 @@ class TvEventsCompetitionFilter {
     'ligue1': 'الدوري الفرنسي',
     'primeiraliga': 'الدوري البرتغالي',
     'eredivisie': 'الدوري الهولندي',
+    'roshnleague': 'دوري روشن السعودي',
+    'iraqleague': 'الدوري العراقي',
   };
 
   static const Map<String, List<String>> _majorAliases = {
@@ -629,7 +632,24 @@ class TvEventsCompetitionFilter {
     'bundesliga': ['germanbundesliga', 'bundesliga'],
     'ligue1': ['frenchligue1', 'ligue1'],
     'primeiraliga': ['portugueseprimeiraliga', 'primeiraliga', 'ligaportugal'],
-    'eredivisie': ['dutcheredivisie', 'eredivisie', 'vriendenloterijeredivisie'],
+    'eredivisie': [
+      'dutcheredivisie',
+      'eredivisie',
+      'vriendenloterijeredivisie'
+    ],
+    'roshnleague': [
+      'saudiproleague',
+      'saudipremierleague',
+      'roshnsaudileague',
+      'roshnleague',
+    ],
+    // Iraq aliases always contain "iraq" so Qatar Stars League never matches.
+    'iraqleague': [
+      'iraqstarsleague',
+      'iraqipremierleague',
+      'iraqpremierleague',
+      'iraqileague',
+    ],
   };
 
   static String? majorLeagueKey(String rawLeague) {
@@ -696,7 +716,8 @@ class TvEventsCompetitionFilter {
     for (final sponsor in approvedSponsors[leagueKey] ?? const <String>[]) {
       if (!suffix.startsWith(sponsor)) continue;
       var season = suffix.substring(sponsor.length);
-      if (season.startsWith('season')) season = season.substring('season'.length);
+      if (season.startsWith('season'))
+        season = season.substring('season'.length);
       return season.isEmpty || _isSeasonSuffix(season);
     }
     return false;
@@ -1226,9 +1247,8 @@ class TvEventsChannelMatcher {
       ..maxConnectionsPerHost = 2
       ..userAgent = 'AramTV-MatchGuide/1.0';
     try {
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 4));
+      final request =
+          await client.getUrl(uri).timeout(const Duration(seconds: 4));
       request.followRedirects = true;
       request.maxRedirects = 4;
       request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
@@ -1237,21 +1257,21 @@ class TvEventsChannelMatcher {
         request.headers.set(HttpHeaders.userAgentHeader, channelAgent);
       }
       final response = await request.close().timeout(
-        const Duration(seconds: 4),
-      );
+            const Duration(seconds: 4),
+          );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>().timeout(
-          const Duration(milliseconds: 500),
-          onTimeout: () {},
-        );
+              const Duration(milliseconds: 500),
+              onTimeout: () {},
+            );
         return false;
       }
       final mime = response.headers.contentType?.mimeType.toLowerCase() ?? '';
       if (mime == 'text/html' || mime.endsWith('/html')) {
         await response.drain<void>().timeout(
-          const Duration(milliseconds: 250),
-          onTimeout: () {},
-        );
+              const Duration(milliseconds: 250),
+              onTimeout: () {},
+            );
         return false;
       }
       final firstChunk = await response.first.timeout(

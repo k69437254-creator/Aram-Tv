@@ -28,7 +28,11 @@ class _PhoneShellState extends State<PhoneShell> {
   ];
 
   void _selectTab(int index) {
-    if (index < 0 || index >= _items.length || index == _index) return;
+    if (index < 0 || index >= _items.length) return;
+    // Tapping the cinema icon always returns its list to the start,
+    // whether switching to it or already on it.
+    if (index == 1) CinemaScreen.scrollToTopRequests.value++;
+    if (index == _index) return;
     // Hidden TextFields in IndexedStack children must not retain the Android keyboard.
     FocusManager.instance.primaryFocus?.unfocus();
     HapticFeedback.selectionClick();

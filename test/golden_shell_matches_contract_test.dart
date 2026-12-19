@@ -61,11 +61,12 @@ void main() {
     expect(announcements, isNot(contains('AppBar(')));
   });
 
-  test('match schedule is golden with league picker and table rows', () {
+  test('match schedule is white on translucent black with league table', () {
     final screen = _read('lib/presentation/matches/match_guide_screen.dart');
-    expect(screen, contains('GoldenBackground'));
-    expect(screen, contains('GoldenHeader'));
-    expect(screen, contains('اختر الدوري'));
+    expect(screen, contains('Colors.black.withOpacity(0.55)'));
+    expect(screen, isNot(contains('GoldenBackground')));
+    expect(screen, contains('اختيار الدوري'));
+    expect(screen, contains('_standingsTable()'));
     expect(screen, contains('_leagueTile('));
     expect(screen, contains('_matchTable('));
     expect(screen, contains('_matchRow('));
@@ -78,9 +79,9 @@ void main() {
     }
   });
 
-  test('match search and date are golden icon buttons, not large bars', () {
+  test('match search and date are icon buttons, not large bars', () {
     final screen = _read('lib/presentation/matches/match_guide_screen.dart');
-    expect(screen, contains('GoldenIconButton('));
+    expect(screen, contains('_iconButton('));
     expect(screen, contains('Icons.search_rounded'));
     expect(screen, contains('Icons.calendar_month_rounded'));
     expect(

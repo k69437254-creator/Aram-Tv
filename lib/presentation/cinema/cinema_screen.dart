@@ -12,6 +12,10 @@ import 'cinema_search_screen.dart';
 
 class CinemaScreen extends StatelessWidget {
   const CinemaScreen({super.key, required this.isTv});
+
+  /// Incremented by the phone shell whenever the cinema tab icon is
+  /// tapped, so the catalog returns to the start of the list.
+  static final ValueNotifier<int> scrollToTopRequests = ValueNotifier<int>(0);
   final bool isTv;
 
   @override
@@ -41,14 +45,27 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    CinemaScreen.scrollToTopRequests.addListener(_scrollToTop);
     unawaited(_load(reset: true));
   }
 
   @override
   void dispose() {
+    CinemaScreen.scrollToTopRequests.removeListener(_scrollToTop);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    unawaited(
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   void _onScroll() {

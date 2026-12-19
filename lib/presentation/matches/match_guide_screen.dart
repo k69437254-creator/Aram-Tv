@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme/golden_design.dart';
+import '../../services/sports/league_standings_service.dart';
 import '../../services/sports/tvevents_match_service.dart';
 
+/// Match schedule: white lists on translucent black, calm for the eyes.
+/// A default league table (standings + today's matches) shows automatically,
+/// with a «اختيار الدوري» selector above it.
 class MatchGuideScreen extends StatefulWidget {
   const MatchGuideScreen({super.key, this.isTv = false, this.isActive = true});
 
@@ -17,7 +20,17 @@ class MatchGuideScreen extends StatefulWidget {
 
 class _MatchGuideScreenState extends State<MatchGuideScreen>
     with WidgetsBindingObserver {
+  // White on translucent black palette.
+  static const Color _bg = Color(0xFF060606);
+  static const Color _text = Colors.white;
+  static const Color _muted = Color(0xB3FFFFFF);
+  static const Color _faint = Color(0x80FFFFFF);
+  static Color get _card => Colors.black.withOpacity(0.55);
+  static Color get _cardSoft => Colors.black.withOpacity(0.38);
+  static Color get _border => Colors.white.withOpacity(0.16);
+
   final TvEventsMatchService _service = TvEventsMatchService();
+  final LeagueStandingsService _standingsService = LeagueStandingsService();
   final TextEditingController _searchController = TextEditingController();
 
   TvEventsFeed? _feed;
@@ -27,8 +40,14 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   bool _pendingReload = false;
   String? _error;
   String _statusFilter = 'all';
-  String? _selectedLeagueKey;
+  String _selectedLeagueKey = 'premierleague';
+  bool _userPickedLeague = false;
   Timer? _refreshTimer;
+
+  List<LeagueStandingEntry>? _standings;
+  bool _standingsLoading = false;
+  String? _standingsError;
+  String? _standingsLeagueKey;
 
   @override
   void initState() {
@@ -49,6 +68,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
 
   void _activate() {
     _startAutoRefresh();
+    unawaited(_loadStandings());
     if (_feed == null) {
       unawaited(_loadMatches());
     } else {
@@ -112,9 +132,14 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       setState(() {
         _feed = loaded;
         _loading = false;
-        // Provider cache/rate-limit notes are intentionally not shown in the UI.
         _error = null;
+        // Show a league table automatically: first league with matches
+        // today, otherwise the Premier League, until the user picks one.
+        if (!_userPickedLeague) {
+          _selectedLeagueKey = _defaultLeagueKey(loaded);
+        }
       });
+      unawaited(_loadStandings());
     } catch (_) {
       if (!mounted || !_sameCalendarDay(requestedDay, _selectedDay)) return;
       setState(() {
@@ -128,6 +153,55 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         unawaited(_loadMatches(refresh: true, silent: true));
       }
     }
+  }
+
+  String _defaultLeagueKey(TvEventsFeed feed) {
+    for (final key in TvEventsCompetitionFilter.majorLeagueOrder) {
+      final hasMatches = feed.matches.any(
+        (match) =>
+            TvEventsCompetitionFilter.majorLeagueKey(match.league) == key,
+      );
+      if (hasMatches) return key;
+    }
+    return 'premierleague';
+  }
+
+  Future<void> _loadStandings({bool refresh = false}) async {
+    final leagueKey = _selectedLeagueKey;
+    if (_standingsLeagueKey == leagueKey && _standings != null && !refresh) {
+      return;
+    }
+    setState(() {
+      _standingsLoading = true;
+      _standingsError = null;
+      if (_standingsLeagueKey != leagueKey) _standings = null;
+      _standingsLeagueKey = leagueKey;
+    });
+    try {
+      final entries = await _standingsService.standingsFor(
+        leagueKey,
+        refresh: refresh,
+      );
+      if (!mounted || _selectedLeagueKey != leagueKey) return;
+      setState(() {
+        _standings = entries;
+        _standingsLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || _selectedLeagueKey != leagueKey) return;
+      setState(() {
+        _standingsLoading = false;
+        _standingsError = 'تعذّر تحميل ترتيب الدوري حالياً.';
+      });
+    }
+  }
+
+  void _pickLeague(String key) {
+    setState(() {
+      _selectedLeagueKey = key;
+      _userPickedLeague = true;
+    });
+    unawaited(_loadStandings());
   }
 
   Future<void> _chooseDate() async {
@@ -167,9 +241,8 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
     return feed.matches.where((match) {
       final leagueKey = TvEventsCompetitionFilter.majorLeagueKey(match.league);
       if (leagueKey == null) return false;
-      if (_selectedLeagueKey != null && leagueKey != _selectedLeagueKey) {
-        return false;
-      }
+      // Searching spans all leagues; browsing shows the selected league.
+      if (query.isEmpty && leagueKey != _selectedLeagueKey) return false;
       if (_statusFilter != 'all' && match.status != _statusFilter) return false;
       if (query.isEmpty) return true;
       final searchable = <String>[
@@ -184,7 +257,8 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
     }).toList();
   }
 
-  int _leagueCount(TvEventsFeed feed, String leagueKey) {
+  int _leagueCount(TvEventsFeed? feed, String leagueKey) {
+    if (feed == null) return 0;
     return feed.matches.where((match) {
       return TvEventsCompetitionFilter.majorLeagueKey(match.league) ==
               leagueKey &&
@@ -197,12 +271,15 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          backgroundColor: Golden.panel,
+          backgroundColor: const Color(0xFF111111),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: Golden.goldDeep.withOpacity(0.6)),
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: _border),
           ),
-          title: GoldenText('بحث المباريات', style: Golden.title(17)),
+          title: const Text(
+            'بحث المباريات',
+            style: TextStyle(color: _text, fontWeight: FontWeight.w800),
+          ),
           content: TextField(
             controller: _searchController,
             autofocus: true,
@@ -210,28 +287,20 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
             textDirection: TextDirection.rtl,
             textInputAction: TextInputAction.search,
             onSubmitted: (_) => Navigator.of(dialogContext).pop(),
-            style: const TextStyle(
-              color: Golden.text,
-              fontWeight: FontWeight.w600,
-            ),
+            style: const TextStyle(color: _text, fontWeight: FontWeight.w600),
             decoration: InputDecoration(
               hintText: 'ابحث عن فريق أو نادٍ...',
-              hintStyle: const TextStyle(color: Golden.faint),
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                color: Golden.gold,
-              ),
+              hintStyle: const TextStyle(color: _faint),
+              prefixIcon: const Icon(Icons.search_rounded, color: _text),
               filled: true,
-              fillColor: Golden.bg,
+              fillColor: _cardSoft,
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide: BorderSide(
-                  color: Golden.goldDeep.withOpacity(0.55),
-                ),
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: _border),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide: const BorderSide(color: Golden.gold, width: 1.4),
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Colors.white, width: 1.3),
               ),
             ),
           ),
@@ -242,19 +311,13 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 setState(() {});
                 Navigator.of(dialogContext).pop();
               },
-              child: const Text(
-                'مسح',
-                style: TextStyle(color: Golden.muted),
-              ),
+              child: const Text('مسح', style: TextStyle(color: _muted)),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text(
                 'عرض النتائج',
-                style: TextStyle(
-                  color: Golden.goldLight,
-                  fontWeight: FontWeight.w900,
-                ),
+                style: TextStyle(color: _text, fontWeight: FontWeight.w900),
               ),
             ),
           ],
@@ -282,8 +345,15 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
     final isSearching = _searchController.text.trim().isNotEmpty;
 
     return Scaffold(
-      backgroundColor: Golden.bg,
-      body: GoldenBackground(
+      backgroundColor: _bg,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[Color(0xFF141414), _bg, Color(0xFF000000)],
+          ),
+        ),
         child: SafeArea(
           bottom: false,
           child: Column(
@@ -313,12 +383,44 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         _horizontal,
         10,
       ),
-      child: GoldenHeader(
-        icon: Icons.sports_soccer_rounded,
-        title: 'جدول المباريات',
-        subtitle: 'أبرز 7 دوريات • مواعيد ونتائج',
-        actions: [
-          GoldenIconButton(
+      child: Row(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: _card,
+              shape: BoxShape.circle,
+              border: Border.all(color: _border),
+            ),
+            child: const Icon(
+              Icons.sports_soccer_rounded,
+              color: _text,
+              size: 27,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'جدول المباريات',
+                  style: TextStyle(
+                    color: _text,
+                    fontSize: 23,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  '9 دوريات • ترتيب ومواعيد ونتائج',
+                  style: TextStyle(color: _muted, fontSize: 11.5),
+                ),
+              ],
+            ),
+          ),
+          _iconButton(
             icon: Icons.refresh_rounded,
             tooltip: 'تحديث المباريات',
             onTap:
@@ -329,7 +431,51 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
     );
   }
 
-  /// Search and date as professional golden icon buttons, not large bars.
+  Widget _iconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onTap,
+    bool showDot = false,
+    double size = 44,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(size / 2),
+        onTap: onTap,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: _card,
+            shape: BoxShape.circle,
+            border: Border.all(color: _border),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Icon(icon, color: _text, size: size * 0.48),
+              if (showDot)
+                Positioned(
+                  top: size * 0.2,
+                  right: size * 0.22,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Search and date as professional icon buttons, not large bars.
   Widget _toolbar() {
     final query = _searchController.text.trim();
     return Padding(
@@ -348,23 +494,26 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 Text(
                   _dateLabel(_selectedDay),
                   style: const TextStyle(
-                    color: Golden.goldLight,
+                    color: _text,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w900,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
                 Text(
-                  query.isEmpty ? 'اختر دورياً أو ابحث عن فريق' : 'بحث: $query',
+                  query.isEmpty
+                      ? TvEventsCompetitionFilter
+                          .majorLeagueLabels[_selectedLeagueKey]!
+                      : 'بحث: $query',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Golden.subtitle(10.5),
+                  style: const TextStyle(color: _muted, fontSize: 10.5),
                 ),
               ],
             ),
           ),
-          if (query.isNotEmpty)
-            GoldenIconButton(
+          if (query.isNotEmpty) ...[
+            _iconButton(
               icon: Icons.close_rounded,
               tooltip: 'مسح البحث',
               size: 38,
@@ -373,21 +522,22 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 setState(() {});
               },
             ),
-          const SizedBox(width: 9),
+            const SizedBox(width: 9),
+          ],
           InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: _goToday,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
               decoration: BoxDecoration(
-                gradient: Golden.panelGradient,
+                color: _card,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Golden.goldDeep.withOpacity(0.55)),
+                border: Border.all(color: _border),
               ),
               child: const Text(
                 'اليوم',
                 style: TextStyle(
-                  color: Golden.goldLight,
+                  color: _text,
                   fontSize: 12,
                   fontWeight: FontWeight.w900,
                 ),
@@ -400,7 +550,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   }
 
   Widget _searchBar() {
-    return GoldenIconButton(
+    return _iconButton(
       icon: Icons.search_rounded,
       tooltip: 'بحث عن فريق أو نادٍ',
       showDot: _searchController.text.trim().isNotEmpty,
@@ -409,7 +559,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   }
 
   Widget _dateSelector() {
-    return GoldenIconButton(
+    return _iconButton(
       icon: Icons.calendar_month_rounded,
       tooltip: 'التاريخ: ${_dateLabel(_selectedDay)}',
       onTap: () => unawaited(_chooseDate()),
@@ -442,26 +592,13 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       borderRadius: BorderRadius.circular(15),
       onTap: () => setState(() => _statusFilter = value),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
+        duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
         padding: EdgeInsets.symmetric(vertical: widget.isTv ? 12 : 10),
         decoration: BoxDecoration(
-          gradient: selected ? Golden.goldGradient : Golden.panelGradient,
+          color: selected ? Colors.white : _card,
           borderRadius: BorderRadius.circular(15),
-          border: Border.all(
-            color: selected
-                ? const Color(0xFFFFE3A1)
-                : Golden.goldDeep.withOpacity(0.5),
-          ),
-          boxShadow: selected
-              ? <BoxShadow>[
-                  BoxShadow(
-                    color: Golden.gold.withOpacity(0.34),
-                    blurRadius: 16,
-                    offset: const Offset(0, 5),
-                  ),
-                ]
-              : const <BoxShadow>[],
+          border: Border.all(color: selected ? Colors.white : _border),
         ),
         child: Center(
           child: Row(
@@ -471,11 +608,9 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 Container(
                   width: 7,
                   height: 7,
-                  decoration: BoxDecoration(
+                  decoration: const BoxDecoration(
                     shape: BoxShape.circle,
-                    color: selected
-                        ? const Color(0xFF1E7A4C)
-                        : const Color(0xFF45D6A5),
+                    color: Color(0xFF45D6A5),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -483,9 +618,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
               Text(
                 label,
                 style: TextStyle(
-                  color: selected
-                      ? const Color(0xFF2A1C05)
-                      : const Color(0xFFFFF1D6),
+                  color: selected ? Colors.black : _text,
                   fontSize: widget.isTv ? 14 : 12,
                   fontWeight: FontWeight.w900,
                 ),
@@ -508,29 +641,26 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
             decoration: const BoxDecoration(
               color: Color(0xFF45D6A5),
               shape: BoxShape.circle,
-              boxShadow: <BoxShadow>[
-                BoxShadow(color: Color(0xFF45D6A5), blurRadius: 7),
-              ],
             ),
           ),
           const SizedBox(width: 7),
-          Expanded(
+          const Expanded(
             child: Text(
               'تحديث تلقائي للمباريات',
-              style: Golden.subtitle(10.5),
+              style: TextStyle(color: _muted, fontSize: 10.5),
             ),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: Golden.gold.withOpacity(0.12),
+              color: _card,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Golden.goldDeep.withOpacity(0.5)),
+              border: Border.all(color: _border),
             ),
             child: Text(
               '${visibleCount} مباراة',
               style: const TextStyle(
-                color: Golden.goldLight,
+                color: _text,
                 fontSize: 11,
                 fontWeight: FontWeight.w900,
               ),
@@ -548,7 +678,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   }) {
     if (feed == null && _loading) {
       return const Center(
-        child: CircularProgressIndicator(color: Golden.gold),
+        child: CircularProgressIndicator(color: Colors.white),
       );
     }
     if (feed == null) {
@@ -559,175 +689,13 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         onAction: () => unawaited(_loadMatches(refresh: true)),
       );
     }
-
-    if (_selectedLeagueKey == null && !isSearching) {
-      return _leaguePicker(feed);
-    }
-
-    if (matches.isEmpty) {
-      return _emptyState(
-        icon: Icons.sports_soccer_rounded,
-        title: 'لا توجد مباريات تطابق اختياراتك في هذا التاريخ.',
-        actionLabel: _selectedLeagueKey == null
-            ? 'تحديث القائمة'
-            : 'العودة إلى الدوريات',
-        onAction: _selectedLeagueKey == null
-            ? () => unawaited(_loadMatches(refresh: true))
-            : () => setState(() => _selectedLeagueKey = null),
-      );
-    }
-    return _matchTable(matches, showLeagueName: _selectedLeagueKey == null);
-  }
-
-  Widget _leaguePicker(TvEventsFeed feed) {
-    final order = TvEventsCompetitionFilter.majorLeagueOrder;
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        _horizontal,
-        6,
-        _horizontal,
-        widget.isTv ? 28 : 118,
-      ),
-      children: [
-        GoldenSectionTitle(
-          'اختر الدوري',
-          trailing: Text(
-            '${order.length} دوريات',
-            style: Golden.subtitle(11),
-          ),
-        ),
-        const SizedBox(height: 13),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: order.length,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: widget.isTv ? 3 : 2,
-            childAspectRatio: widget.isTv ? 2.5 : 1.42,
-            crossAxisSpacing: 11,
-            mainAxisSpacing: 11,
-          ),
-          itemBuilder: (context, index) {
-            final key = order[index];
-            return _leagueTile(
-              key,
-              TvEventsCompetitionFilter.majorLeagueLabels[key]!,
-              _leagueCount(feed, key),
-              index,
-            );
-          },
-        ),
-        const SizedBox(height: 15),
-        Text(
-          'اختر بطولة لعرض فرقها ومبارياتها ونتائجها فقط.',
-          textAlign: TextAlign.center,
-          style: Golden.subtitle(11),
-        ),
-      ],
-    );
-  }
-
-  Widget _leagueTile(String key, String title, int count, int index) {
-    const symbols = <String, String>{
-      'premierleague': 'ENG',
-      'laliga': 'ESP',
-      'seriea': 'ITA',
-      'bundesliga': 'GER',
-      'ligue1': 'FRA',
-      'primeiraliga': 'POR',
-      'eredivisie': 'NED',
-    };
-    return InkWell(
-      borderRadius: BorderRadius.circular(19),
-      onTap: () => setState(() => _selectedLeagueKey = key),
-      child: Ink(
-        decoration: Golden.card(radius: 19),
-        child: Padding(
-          padding: EdgeInsets.all(widget.isTv ? 15 : 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: Golden.goldGradient,
-                      borderRadius: BorderRadius.circular(9),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: Golden.gold.withOpacity(0.3),
-                          blurRadius: 12,
-                        ),
-                      ],
-                    ),
-                    child: Text(
-                      symbols[key] ?? 'LEAGUE',
-                      style: const TextStyle(
-                        color: Color(0xFF2A1C05),
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(
-                    Icons.emoji_events_rounded,
-                    color: Golden.gold,
-                    size: 19,
-                  ),
-                ],
-              ),
-              GoldenText(
-                title,
-                style: Golden.title(widget.isTv ? 17 : 13.5),
-                maxLines: 2,
-              ),
-              Row(
-                children: [
-                  const Icon(
-                    Icons.sports_soccer_rounded,
-                    color: Golden.gold,
-                    size: 14,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '$count مباراة',
-                    style: const TextStyle(
-                      color: Golden.muted,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(
-                    Icons.chevron_left_rounded,
-                    color: Golden.gold,
-                    size: 18,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// League matches as a clear table: time | teams | score/status.
-  Widget _matchTable(
-    List<TvEventsMatch> matches, {
-    required bool showLeagueName,
-  }) {
     return RefreshIndicator(
-      color: Golden.gold,
-      backgroundColor: Golden.panel,
-      onRefresh: () => _loadMatches(refresh: true),
+      color: Colors.white,
+      backgroundColor: const Color(0xFF161616),
+      onRefresh: () async {
+        await _loadMatches(refresh: true);
+        await _loadStandings(refresh: true);
+      },
       child: ListView(
         padding: EdgeInsets.fromLTRB(
           _horizontal,
@@ -737,107 +705,533 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         ),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          _selectedLeagueHeader(matches.length),
-          const SizedBox(height: 11),
-          Container(
-            decoration: Golden.card(radius: 20),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: <Color>[
-                        Golden.gold.withOpacity(0.22),
-                        Golden.gold.withOpacity(0.06),
-                      ],
-                    ),
-                    border: Border(
-                      bottom: BorderSide(
-                        color: Golden.goldDeep.withOpacity(0.55),
-                      ),
-                    ),
-                  ),
-                  child: const Row(
-                    children: [
-                      SizedBox(
-                        width: 58,
-                        child: Text(
-                          'الوقت',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Golden.goldLight,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          'المباراة',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Golden.goldLight,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 74,
-                        child: Text(
-                          'النتيجة / الحالة',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Golden.goldLight,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                for (var i = 0; i < matches.length; i++) ...[
-                  _matchRow(matches[i], showLeagueName: showLeagueName),
-                  if (i != matches.length - 1)
-                    Divider(
-                      height: 1,
-                      indent: 14,
-                      endIndent: 14,
-                      color: Golden.goldDeep.withOpacity(0.22),
-                    ),
-                ],
-              ],
+          _leagueSelectorButton(),
+          const SizedBox(height: 14),
+          if (isSearching) ...[
+            _sectionTitle('نتائج البحث', '${matches.length} مباراة'),
+            const SizedBox(height: 10),
+            if (matches.isEmpty)
+              _inlineEmpty('لا توجد مباريات تطابق بحثك في هذا التاريخ.')
+            else
+              _matchTable(matches, showLeagueName: true),
+          ] else ...[
+            _sectionTitle(
+              'ترتيب ${TvEventsCompetitionFilter.majorLeagueLabels[_selectedLeagueKey]}',
+              _standings == null ? '' : '${_standings!.length} فريقاً',
             ),
-          ),
+            const SizedBox(height: 10),
+            _standingsTable(),
+            const SizedBox(height: 18),
+            _sectionTitle('مباريات ونتائج اليوم', '${matches.length} مباراة'),
+            const SizedBox(height: 10),
+            if (matches.isEmpty)
+              _inlineEmpty('لا توجد مباريات لهذا الدوري في هذا التاريخ.')
+            else
+              _matchTable(matches, showLeagueName: false),
+          ],
         ],
       ),
     );
   }
 
-  Widget _selectedLeagueHeader(int count) {
-    final label = _selectedLeagueKey == null
-        ? 'نتائج البحث'
-        : TvEventsCompetitionFilter.majorLeagueLabels[_selectedLeagueKey!]!;
+  Widget _sectionTitle(String title, String trailing) {
     return Row(
       children: [
-        GoldenIconButton(
-          icon: Icons.arrow_back_rounded,
-          tooltip: 'العودة إلى الدوريات',
-          size: 40,
-          onTap: () => setState(() => _selectedLeagueKey = null),
-        ),
-        const SizedBox(width: 11),
         Expanded(
-          child: GoldenText(label, style: Golden.title(17), maxLines: 1),
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: _text,
+              fontSize: widget.isTv ? 19 : 16.5,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
         ),
-        Text('$count مباراة', style: Golden.subtitle(11)),
+        if (trailing.isNotEmpty)
+          Text(trailing, style: const TextStyle(color: _muted, fontSize: 11)),
       ],
+    );
+  }
+
+  /// «اختيار الدوري» selector above the table; tapping opens the leagues.
+  Widget _leagueSelectorButton() {
+    final label =
+        TvEventsCompetitionFilter.majorLeagueLabels[_selectedLeagueKey]!;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => unawaited(_openLeaguePicker()),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: _card,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withOpacity(0.28)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.emoji_events_rounded, color: _text, size: 21),
+            const SizedBox(width: 10),
+            const Text(
+              'اختيار الدوري',
+              style: TextStyle(
+                color: _muted,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _text,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: _text,
+              size: 24,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openLeaguePicker() async {
+    const order = TvEventsCompetitionFilter.majorLeagueOrder;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0D0D0D),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        side: BorderSide(color: _border),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'اختيار الدوري',
+                  style: TextStyle(
+                    color: _text,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: order.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final key = order[index];
+                      return _leagueTile(
+                        key,
+                        TvEventsCompetitionFilter.majorLeagueLabels[key]!,
+                        _leagueCount(_feed, key),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          _pickLeague(key);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _leagueTile(
+    String key,
+    String title,
+    int count, {
+    required VoidCallback onTap,
+  }) {
+    const symbols = <String, String>{
+      'premierleague': 'ENG',
+      'laliga': 'ESP',
+      'bundesliga': 'GER',
+      'seriea': 'ITA',
+      'primeiraliga': 'POR',
+      'ligue1': 'FRA',
+      'eredivisie': 'NED',
+      'roshnleague': 'KSA',
+      'iraqleague': 'IRQ',
+    };
+    final selected = key == _selectedLeagueKey;
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: selected ? Colors.white : _card,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: selected ? Colors.white : _border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: selected
+                    ? Colors.black.withOpacity(0.08)
+                    : Colors.white.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: selected ? Colors.black.withOpacity(0.18) : _border,
+                ),
+              ),
+              child: Text(
+                symbols[key] ?? 'LEAGUE',
+                style: TextStyle(
+                  color: selected ? Colors.black : _text,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? Colors.black : _text,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            Text(
+              '$count مباراة',
+              style: TextStyle(
+                color: selected ? Colors.black54 : _muted,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            if (selected) ...[
+              const SizedBox(width: 8),
+              const Icon(Icons.check_rounded, color: Colors.black, size: 19),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _standingsTable() {
+    if (_standingsLoading && _standings == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 34),
+        decoration: _tableDecoration(),
+        child: const Center(
+          child: CircularProgressIndicator(color: Colors.white),
+        ),
+      );
+    }
+    if (_standingsError != null && _standings == null) {
+      return Container(
+        padding: const EdgeInsets.all(18),
+        decoration: _tableDecoration(),
+        child: Column(
+          children: [
+            Text(
+              _standingsError!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: _muted, fontSize: 12.5),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              borderRadius: BorderRadius.circular(13),
+              onTap: () => unawaited(_loadStandings(refresh: true)),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Text(
+                  'إعادة المحاولة',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final entries = _standings ?? const <LeagueStandingEntry>[];
+    if (entries.isEmpty) {
+      return _inlineEmpty('لا يتوفر ترتيب لهذا الدوري حالياً.');
+    }
+    return Container(
+      decoration: _tableDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          _standingsHeaderRow(),
+          for (var i = 0; i < entries.length; i++) ...[
+            _standingRow(entries[i], alternate: i.isOdd),
+            if (i != entries.length - 1) _rowDivider(),
+          ],
+        ],
+      ),
+    );
+  }
+
+  BoxDecoration _tableDecoration() => BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _border),
+      );
+
+  Widget _rowDivider() => Divider(
+        height: 1,
+        indent: 12,
+        endIndent: 12,
+        color: Colors.white.withOpacity(0.08),
+      );
+
+  Widget _standingsHeaderRow() {
+    const style = TextStyle(
+      color: _muted,
+      fontSize: 10.5,
+      fontWeight: FontWeight.w900,
+    );
+    Widget cell(String label, double width) => SizedBox(
+          width: width,
+          child: Text(label, textAlign: TextAlign.center, style: style),
+        );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.06),
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withOpacity(0.14)),
+        ),
+      ),
+      child: Row(
+        children: [
+          cell('#', 26),
+          const Expanded(
+            child: Text('الفريق', style: style),
+          ),
+          cell('لعب', 32),
+          cell('فاز', 32),
+          cell('تعادل', 38),
+          cell('خسر', 32),
+          cell('+/-', 36),
+          cell('نقاط', 38),
+        ],
+      ),
+    );
+  }
+
+  Widget _standingRow(LeagueStandingEntry entry, {required bool alternate}) {
+    Widget number(int value, {bool bold = false}) => SizedBox(
+          width: 32,
+          child: Text(
+            '$value',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _text,
+              fontSize: 12,
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        );
+    final diff = entry.goalDifference;
+    return Container(
+      color: alternate ? Colors.white.withOpacity(0.03) : Colors.transparent,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 26,
+            child: Text(
+              '${entry.rank}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: _text,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          Expanded(
+            child: Row(
+              children: [
+                Container(
+                  width: 27,
+                  height: 27,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.08),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: _border),
+                  ),
+                  child: entry.logoUrl == null
+                      ? const Icon(
+                          Icons.shield_rounded,
+                          color: _faint,
+                          size: 15,
+                        )
+                      : Image.network(
+                          entry.logoUrl!,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.shield_rounded,
+                            color: _faint,
+                            size: 15,
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    TvEventsTeamNames.arabicName(entry.teamName),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          number(entry.played),
+          number(entry.wins),
+          SizedBox(width: 38, child: number(entry.draws)),
+          number(entry.losses),
+          SizedBox(
+            width: 36,
+            child: Text(
+              diff > 0 ? '+$diff' : '$diff',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: _muted,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          SizedBox(width: 38, child: number(entry.points, bold: true)),
+        ],
+      ),
+    );
+  }
+
+  Widget _inlineEmpty(String message) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
+      decoration: _tableDecoration(),
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: _muted, fontSize: 12.5),
+      ),
+    );
+  }
+
+  /// League matches as a clear white-on-translucent-black table.
+  Widget _matchTable(
+    List<TvEventsMatch> matches, {
+    required bool showLeagueName,
+  }) {
+    return Container(
+      decoration: _tableDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.06),
+              border: Border(
+                bottom: BorderSide(color: Colors.white.withOpacity(0.14)),
+              ),
+            ),
+            child: const Row(
+              children: [
+                SizedBox(
+                  width: 58,
+                  child: Text(
+                    'الوقت',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _muted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'المباراة',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _muted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 74,
+                  child: Text(
+                    'النتيجة / الحالة',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _muted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          for (var i = 0; i < matches.length; i++) ...[
+            _matchRow(matches[i], showLeagueName: showLeagueName),
+            if (i != matches.length - 1) _rowDivider(),
+          ],
+        ],
+      ),
     );
   }
 
@@ -845,10 +1239,10 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
     final kickoff = match.kickoffUtc.toLocal();
     final statusColor = switch (match.status) {
       'live' => const Color(0xFF45D6A5),
-      'finished' => Golden.faint,
+      'finished' => _faint,
       'postponed' => const Color(0xFFF2BD62),
       'cancelled' => const Color(0xFFF16D78),
-      _ => Golden.gold,
+      _ => _text,
     };
     return Padding(
       padding: EdgeInsets.symmetric(
@@ -866,7 +1260,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 Text(
                   '${_twoDigits(kickoff.hour)}:${_twoDigits(kickoff.minute)}',
                   style: const TextStyle(
-                    color: Golden.goldLight,
+                    color: _text,
                     fontSize: 13,
                     fontWeight: FontWeight.w900,
                     fontFeatures: [FontFeature.tabularFigures()],
@@ -876,7 +1270,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 Text(
                   '${_twoDigits(kickoff.day)}/${_twoDigits(kickoff.month)}',
                   style: const TextStyle(
-                    color: Golden.faint,
+                    color: _faint,
                     fontSize: 10,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
@@ -904,7 +1298,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Golden.gold,
+                          color: _muted,
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
                         ),
@@ -929,9 +1323,9 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: statusColor.withOpacity(0.12),
+                    color: Colors.black.withOpacity(0.45),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: statusColor.withOpacity(0.4)),
+                    border: Border.all(color: statusColor.withOpacity(0.45)),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -943,9 +1337,6 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: statusColor,
-                            boxShadow: <BoxShadow>[
-                              BoxShadow(color: statusColor, blurRadius: 6),
-                            ],
                           ),
                         ),
                         const SizedBox(width: 5),
@@ -978,25 +1369,18 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
           height: size,
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: Golden.bg,
+            color: Colors.white.withOpacity(0.08),
             shape: BoxShape.circle,
-            border: Border.all(color: Golden.goldDeep.withOpacity(0.55)),
-            boxShadow: <BoxShadow>[
-              BoxShadow(color: Golden.gold.withOpacity(0.12), blurRadius: 10),
-            ],
+            border: Border.all(color: _border),
           ),
           child: logoUrl == null
-              ? const Icon(
-                  Icons.shield_rounded,
-                  color: Golden.faint,
-                  size: 17,
-                )
+              ? const Icon(Icons.shield_rounded, color: _faint, size: 17)
               : Image.network(
                   logoUrl,
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(
                     Icons.shield_rounded,
-                    color: Golden.faint,
+                    color: _faint,
                     size: 17,
                   ),
                 ),
@@ -1008,7 +1392,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: Golden.text,
+              color: _text,
               fontSize: widget.isTv ? 15 : 13,
               fontWeight: FontWeight.w800,
             ),
@@ -1024,7 +1408,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       return Text(
         'VS',
         style: TextStyle(
-          color: Golden.faint,
+          color: _faint,
           fontSize: widget.isTv ? 15 : 12.5,
           fontWeight: FontWeight.w900,
           letterSpacing: 1.1,
@@ -1037,17 +1421,14 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         vertical: 6,
       ),
       decoration: BoxDecoration(
-        gradient: Golden.goldGradient,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(11),
-        boxShadow: <BoxShadow>[
-          BoxShadow(color: Golden.gold.withOpacity(0.3), blurRadius: 13),
-        ],
       ),
       child: Text(
         score,
         textDirection: TextDirection.ltr,
         style: TextStyle(
-          color: const Color(0xFF2A1C05),
+          color: Colors.black,
           fontSize: widget.isTv ? 19 : 16,
           fontWeight: FontWeight.w900,
           fontFeatures: const [FontFeature.tabularFigures()],
@@ -1072,23 +1453,17 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
               width: 70,
               height: 70,
               decoration: BoxDecoration(
+                color: _card,
                 shape: BoxShape.circle,
-                gradient: const RadialGradient(
-                  colors: <Color>[Color(0xFF4A3512), Color(0xFF171006)],
-                ),
-                border: Border.all(color: Golden.gold.withOpacity(0.75)),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                      color: Golden.gold.withOpacity(0.24), blurRadius: 20),
-                ],
+                border: Border.all(color: _border),
               ),
-              child: Icon(icon, color: const Color(0xFFFFD98A), size: 32),
+              child: Icon(icon, color: _text, size: 32),
             ),
             const SizedBox(height: 15),
             Text(
               title,
               textAlign: TextAlign.center,
-              style: Golden.subtitle(13),
+              style: const TextStyle(color: _muted, fontSize: 13),
             ),
             const SizedBox(height: 15),
             InkWell(
@@ -1100,20 +1475,13 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                   vertical: 12,
                 ),
                 decoration: BoxDecoration(
-                  gradient: Golden.goldGradient,
+                  color: Colors.white,
                   borderRadius: BorderRadius.circular(15),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Golden.gold.withOpacity(0.32),
-                      blurRadius: 16,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
                 ),
                 child: Text(
                   actionLabel,
                   style: const TextStyle(
-                    color: Color(0xFF2A1C05),
+                    color: Colors.black,
                     fontWeight: FontWeight.w900,
                     fontSize: 13,
                   ),
@@ -1133,10 +1501,10 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         width: double.infinity,
         padding: const EdgeInsets.all(11),
         decoration: BoxDecoration(
-          color: const Color(0xFFF16D78).withOpacity(0.09),
+          color: Colors.black.withOpacity(0.55),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: const Color(0xFFF16D78).withOpacity(0.35),
+            color: const Color(0xFFF16D78).withOpacity(0.45),
           ),
         ),
         child: Text(

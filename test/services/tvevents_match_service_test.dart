@@ -106,7 +106,7 @@ void main() {
     for (final league in [
       'UEFA Champions League',
       'UEFA Europa League',
-      'Saudi Pro League',
+      'Qatar Stars League',
       'EFL Championship',
       'Ligue 2',
       'Serie B',

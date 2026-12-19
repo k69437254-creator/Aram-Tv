@@ -47,7 +47,7 @@ void main() {
     },
   );
 
-  test('only the seven major domestic leagues are selectable', () {
+  test('only the nine major domestic leagues are selectable', () {
     final screen = _read('lib/presentation/matches/match_guide_screen.dart');
     final service = _read('lib/services/sports/tvevents_match_service.dart');
     expect(screen, contains('TvEventsCompetitionFilter.majorLeagueOrder'));
