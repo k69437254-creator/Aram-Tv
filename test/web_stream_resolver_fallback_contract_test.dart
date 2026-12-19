@@ -105,7 +105,7 @@ void main() {
       ).readAsStringSync();
       expect(source, contains('parseServerPayload'));
       expect(source, contains("document.querySelectorAll('[data-server]')"));
-      expect(source, contains('a.server-link[data-server]'));
+      expect(source, contains("'a.server-link, button.server-link, [role=\"button\"].server-link'"));
       expect(source, contains('decodeURIComponent(escaped)'));
       expect(source, contains("candidate(target, isDirect ? 'server-direct' : 'iframe', '')"));
       expect(source, contains("'data-server']"));
