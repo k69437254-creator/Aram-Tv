@@ -108,7 +108,7 @@ void main() {
       expect(source, contains("'a.server-link, button.server-link, [role=\"button\"].server-link'"));
       expect(source, contains('decodeURIComponent(escaped)'));
       expect(source, contains("candidate(target, isDirect ? 'server-direct' : 'iframe', '')"));
-      expect(source, contains("'data-server']"));
+      expect(source, contains("element.getAttribute('data-server')"));
       expect(source, contains("initiator == 'server-direct'"));
       expect(source, contains('window.__aramActivateServerLinks'));
       expect(source, contains('inspectServerLink(server)'));
