@@ -24,31 +24,40 @@ void main() {
     },
   );
 
-  test('cinema never exposes a source-page or browser fallback', () {
-    final details = File('lib/presentation/cinema/cinema_details_screen.dart')
-        .readAsStringSync();
-    expect(details, isNot(contains('WebStreamResolverScreen(')));
-    expect(details, isNot(contains('_resolveInsideAram')));
-    expect(details, contains('CloudStreamCinemaBridge.loadDetails'));
-    expect(details, contains('episodeData:'));
-    expect(details, contains('work: widget.work'));
-    expect(details, contains('episode?.cloudStreamData'));
-    expect(details, contains('details.cloudStreamData'));
-    expect(details, contains('finally'));
-    expect(details, contains('_loadGeneration'));
-    expect(details, isNot(contains('_openBrowserResolver')));
-    expect(details, isNot(contains('onOpenSource:')));
-    expect(details, isNot(contains('فتح المصدر دون انتظار التفاصيل')));
-    expect(details, isNot(contains('retryWithInternalResolver')));
+  test(
+    'cinema uses concealed extraction but keeps playback in the native player',
+    () {
+      final details = File('lib/presentation/cinema/cinema_details_screen.dart')
+          .readAsStringSync();
+      expect(details, contains('WebStreamResolverScreen('));
+      expect(details, contains('_resolveInsideAram(connectorPageUrl, title)'));
+      expect(details, contains('format: _webResolvedFormat(webResolved)'));
+      final concealedResolver = File(
+        'lib/presentation/widgets/web_stream_resolver_screen.dart',
+      ).readAsStringSync();
+      expect(concealedResolver, contains('opacity: 0.01'));
+      expect(concealedResolver, contains('لن تظهر صفحة المصدر'));
+      expect(details, contains('CloudStreamCinemaBridge.loadDetails'));
+      expect(details, contains('episodeData:'));
+      expect(details, contains('work: widget.work'));
+      expect(details, contains('episode?.cloudStreamData'));
+      expect(details, contains('details.cloudStreamData'));
+      expect(details, contains('finally'));
+      expect(details, contains('_loadGeneration'));
+      expect(details, isNot(contains('_openBrowserResolver')));
+      expect(details, isNot(contains('onOpenSource:')));
+      expect(details, isNot(contains('فتح المصدر دون انتظار التفاصيل')));
+      expect(details, isNot(contains('retryWithInternalResolver')));
 
-    final player = File('lib/presentation/cinema/cinema_player_screen.dart')
-        .readAsStringSync();
-    expect(player, contains('VideoPlayerController.networkUrl'));
-    expect(player, isNot(contains('onOpenSource:')));
-    expect(player, isNot(contains('pop(openSource)')));
-    expect(player, isNot(contains('retryInternalExtraction')));
-    expect(player, isNot(contains('إعادة استخراج رابط بديل داخل أرام')));
-  });
+      final player = File('lib/presentation/cinema/cinema_player_screen.dart')
+          .readAsStringSync();
+      expect(player, contains('VideoPlayerController.networkUrl'));
+      expect(player, isNot(contains('onOpenSource:')));
+      expect(player, isNot(contains('pop(openSource)')));
+      expect(player, isNot(contains('retryInternalExtraction')));
+      expect(player, isNot(contains('إعادة استخراج رابط بديل داخل أرام')));
+    },
+  );
 
   test(
     'CloudStream keeps the exact selected anime episode payload end-to-end',
@@ -75,7 +84,10 @@ void main() {
       expect(playback, contains('\'lastEpisodeUrl\': connectorPageUrl'));
       expect(playback, contains('resumeKey: connectorPageUrl'));
       expect(playback, contains('uri.host.isNotEmpty'));
-      expect(playback, contains('final pageUrl = _fallbackSourcePageUrl('));
+      expect(
+        playback,
+        contains('final connectorPageUrl = _fallbackSourcePageUrl('),
+      );
       expect(runtime, contains('normalizeMediaUrl(link.url, pageUrl)'));
       expect(runtime, contains('\"url\" to streamUrl'));
       expect(runtime, contains('linkToMap(link, api.name, streamUrl)'));

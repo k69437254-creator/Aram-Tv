@@ -7,6 +7,7 @@ import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cloudstream_cinema_bridge.dart';
 import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_library_service.dart';
+import '../widgets/web_stream_resolver_screen.dart';
 import 'cinema_player_screen.dart';
 
 class CinemaDetailsScreen extends StatefulWidget {
@@ -136,6 +137,38 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     return pageUrl;
   }
 
+  /// Runs the source page in the concealed in-app WebView resolver.
+  /// The provider page is covered by Aram's own opaque loading layer; only a
+  /// validated media URL is returned to the native Cinema player.
+  Future<WebResolvedMedia?> _resolveInsideAram(String pageUrl, String title) {
+    final uri = Uri.tryParse(pageUrl);
+    if (uri == null ||
+        !uri.hasAuthority ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return Future<WebResolvedMedia?>.value(null);
+    }
+    return Navigator.of(context).push<WebResolvedMedia>(
+      MaterialPageRoute<WebResolvedMedia>(
+        builder: (_) =>
+            WebStreamResolverScreen(title: title, initialUrl: pageUrl),
+      ),
+    );
+  }
+
+  CinemaStreamFormat _webResolvedFormat(WebResolvedMedia media) {
+    final name = media.name.toLowerCase();
+    final path = Uri.tryParse(media.url)?.path.toLowerCase() ?? '';
+    if (name.contains('hls') ||
+        path.endsWith('.m3u8') ||
+        path.endsWith('.m3u')) {
+      return CinemaStreamFormat.hls;
+    }
+    if (name.contains('dash') || path.endsWith('.mpd')) {
+      return CinemaStreamFormat.dash;
+    }
+    return CinemaStreamFormat.progressive;
+  }
+
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
@@ -190,6 +223,34 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         }
       }
 
+      // The CloudStream Dima Toon provider uses a single static HTML selector.
+      // Some episodes initialise their player through JavaScript/iframes, so
+      // both CloudStream and the static connector can legitimately return no
+      // links. Use Aram's concealed WebView observer as an independent final
+      // extraction path, then pass only the validated media URL to CinemaPlayer.
+      WebResolvedMedia? webResolved;
+      if (sources.isEmpty) {
+        try {
+          webResolved = await _resolveInsideAram(connectorPageUrl, title);
+        } catch (hiddenResolverError) {
+          debugPrint(
+            'Cinema concealed WebView resolver failed: $hiddenResolverError',
+          );
+        }
+      }
+      if (sources.isEmpty && webResolved != null) {
+        sources = <CinemaStreamSource>[
+          CinemaStreamSource(
+            name: webResolved.name,
+            url: webResolved.url,
+            format: _webResolvedFormat(webResolved),
+            headers: webResolved.headers,
+            verified: false,
+            verificationNote: 'تم استخراج الرابط عبر مراقبة مشغّل المصدر داخليًا؛ تُختبر قابلية تشغيله داخل مشغّل أرام.',
+          ),
+        ];
+      }
+
       debugPrint(
         'Cinema resolver final result: provider=${details.work.providerId}, '
         'streams=${sources.length}, connectorUsesEpisodeUrl=${connectorPageUrl != pageUrl}',
@@ -197,7 +258,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       if (!mounted) return;
       if (sources.isEmpty) {
         _message(
-          'لم تُرجع إضافة CloudStream أو موصل المصدر رابط تشغيل صالحًا. لم نفتح صفحة ويب؛ أعد المحاولة أو اختر مصدرًا آخر.',
+          'لم يعثر محرك الإضافة أو موصل المصدر أو محلّل صفحات التشغيل الداخلي على وسيط صالح لهذه الحلقة. قد لا يكون بثها متاحًا من المصدر حاليًا.',
         );
         return;
       }
