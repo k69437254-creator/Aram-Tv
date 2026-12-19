@@ -310,10 +310,19 @@ class CinemaLibraryService {
     return value is num ? value.toInt().clamp(0, 1 << 62).toInt() : 0;
   }
 
+  static int watchDurationMilliseconds(String mediaPageUrl) {
+    final value = _settings.get(
+      'cinema.watchDuration.' + mediaPageUrl,
+      defaultValue: 0,
+    );
+    return value is num ? value.toInt().clamp(0, 1 << 62).toInt() : 0;
+  }
+
   static Future<void> saveWatchPosition(
     String mediaPageUrl,
-    Duration position,
-  ) async {
+    Duration position, {
+    Duration? duration,
+  }) async {
     await initialize();
     final key = 'cinema.watchPosition.' + mediaPageUrl;
     final milliseconds = position.inMilliseconds;
@@ -321,6 +330,12 @@ class CinemaLibraryService {
       await _settings.delete(key);
     } else {
       await _settings.put(key, milliseconds);
+    }
+    if (duration != null && duration.inMilliseconds > 0) {
+      await _settings.put(
+        'cinema.watchDuration.' + mediaPageUrl,
+        duration.inMilliseconds,
+      );
     }
   }
 

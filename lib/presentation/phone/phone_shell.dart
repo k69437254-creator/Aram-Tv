@@ -21,8 +21,8 @@ class _PhoneShellState extends State<PhoneShell> {
   double _horizontalDragDistance = 0;
 
   static const _items = [
-    (icon: Icons.live_tv_rounded, labelKey: 'live_broadcasts'),
-    (icon: Icons.movie_filter_rounded, labelKey: 'cinema'),
+    (icon: Icons.sensors_rounded, labelKey: 'live_broadcasts'),
+    (icon: Icons.weekend_rounded, labelKey: 'cinema'),
     (icon: Icons.sports_soccer_rounded, labelKey: 'match_schedule'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
@@ -87,10 +87,12 @@ class _PhoneShellState extends State<PhoneShell> {
                 bottom: false,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: AppColors.backgroundPanel.withOpacity(0.96),
+                    gradient: const RadialGradient(
+                      colors: <Color>[Color(0xFF241B0E), Color(0xFF100C07)],
+                    ),
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: AppColors.goldHairline.withOpacity(0.40),
+                      color: const Color(0xFFC99635).withOpacity(0.65),
                     ),
                     boxShadow: [
                       BoxShadow(
@@ -103,7 +105,14 @@ class _PhoneShellState extends State<PhoneShell> {
                   child: IconButton(
                     tooltip: 'الرجوع إلى قنوات آرام',
                     onPressed: () => _selectTab(0),
-                    icon: const Icon(Icons.arrow_back_rounded, size: 21),
+                    icon: const Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Icon(
+                        Icons.chevron_left_rounded,
+                        size: 24,
+                        color: Color(0xFFF0D397),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -117,10 +126,14 @@ class _PhoneShellState extends State<PhoneShell> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
             decoration: BoxDecoration(
-              color: AppColors.backgroundPanel.withOpacity(0.97),
-              borderRadius: BorderRadius.circular(25),
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
+              ),
+              borderRadius: BorderRadius.circular(28),
               border: Border.all(
-                color: AppColors.goldHairline.withOpacity(0.30),
+                color: const Color(0xFFC99635).withOpacity(0.55),
               ),
               boxShadow: [
                 BoxShadow(
@@ -129,7 +142,7 @@ class _PhoneShellState extends State<PhoneShell> {
                   offset: const Offset(0, 8),
                 ),
                 BoxShadow(
-                  color: AppColors.accentPrimary.withOpacity(0.035),
+                  color: const Color(0xFFF0C96A).withOpacity(0.10),
                   blurRadius: 18,
                   spreadRadius: 1,
                 ),
@@ -159,15 +172,32 @@ class _PhoneShellState extends State<PhoneShell> {
                               horizontal: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: active
-                                  ? AppColors.accentPrimary.withOpacity(0.13)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(18),
+                              gradient: active
+                                  ? const LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: <Color>[
+                                        Color(0xFF4A3512),
+                                        Color(0xFF241806),
+                                      ],
+                                    )
+                                  : null,
+                              color: active ? null : Colors.transparent,
+                              borderRadius: BorderRadius.circular(19),
                               border: Border.all(
                                 color: active
-                                    ? AppColors.accentPrimary.withOpacity(0.48)
+                                    ? const Color(0xFFF0C96A).withOpacity(0.85)
                                     : Colors.transparent,
                               ),
+                              boxShadow: active
+                                  ? <BoxShadow>[
+                                      BoxShadow(
+                                        color: const Color(0xFFF0C96A)
+                                            .withOpacity(0.22),
+                                        blurRadius: 16,
+                                      ),
+                                    ]
+                                  : const <BoxShadow>[],
                             ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -178,9 +208,9 @@ class _PhoneShellState extends State<PhoneShell> {
                                   child: Icon(
                                     item.icon,
                                     color: active
-                                        ? AppColors.accentPrimary
-                                        : AppColors.textMuted,
-                                    size: 22,
+                                        ? const Color(0xFFFFD98A)
+                                        : const Color(0xFFC9B99A),
+                                    size: 23,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -194,8 +224,8 @@ class _PhoneShellState extends State<PhoneShell> {
                                         ? FontWeight.w700
                                         : FontWeight.w500,
                                     color: active
-                                        ? AppColors.accentGold
-                                        : AppColors.textMuted,
+                                        ? const Color(0xFFFFD98A)
+                                        : const Color(0xFFC9B99A),
                                   ),
                                 ),
                               ],

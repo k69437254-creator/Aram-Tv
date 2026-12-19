@@ -454,6 +454,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     await CinemaLibraryService.saveWatchPosition(
       key,
       controller.value.position,
+      duration: controller.value.duration,
     );
   }
 
