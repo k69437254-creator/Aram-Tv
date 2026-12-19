@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:html/dom.dart' as dom;
+import 'package:hive/hive.dart';
 import 'package:html/parser.dart' as html_parser;
+import 'package:path_provider/path_provider.dart';
 
 import 'cinema_models.dart';
 import 'cinema_provider_profiles.dart';
@@ -33,6 +35,28 @@ class CinemaWork {
   final double? rating;
   final String description;
   final List<String> genres;
+
+  /// Work name only, without category/translation/season decorations.
+  String get displayTitle => cleanCinemaTitle(title);
+
+  CinemaWork copyWith({
+    String? title,
+    String? posterUrl,
+    int? year,
+    double? rating,
+    String? description,
+    List<String>? genres,
+  }) => CinemaWork(
+    title: title ?? this.title,
+    url: url,
+    category: category,
+    providerId: providerId,
+    posterUrl: posterUrl ?? this.posterUrl,
+    year: year ?? this.year,
+    rating: rating ?? this.rating,
+    description: description ?? this.description,
+    genres: genres ?? this.genres,
+  );
 
   Map<String, dynamic> toMap() => <String, dynamic>{
     'title': title,
@@ -67,7 +91,7 @@ class CinemaWork {
           ? null
           : value['posterUrl'].toString(),
       year: (value['year'] as num?)?.toInt(),
-      rating: (value['rating'] as num?)?.toDouble(),
+      rating: sanitizeCinemaRating((value['rating'] as num?)?.toDouble()),
       description: (value['description'] ?? '').toString(),
       genres: rawGenres is List
           ? rawGenres.map((item) => item.toString()).toList()
@@ -75,6 +99,353 @@ class CinemaWork {
     );
   }
 }
+
+bool _isEpisodeUrl(String url) {
+  final path = (Uri.tryParse(url)?.path ?? '').toLowerCase();
+  return RegExp(
+    r'/(episode|episodes|watch|مشاهده|مشاهدة)(/|-|_|$)',
+  ).hasMatch(path);
+}
+
+int _workOpenScore(CinemaWork work) {
+  var score = 0;
+  if ((work.posterUrl ?? '').trim().startsWith('http')) score += 4;
+  if (!_isEpisodeUrl(work.url)) score += 3;
+  if (work.year != null) score += 1;
+  if (sanitizeCinemaRating(work.rating) != null) score += 1;
+  if (work.description.trim().isNotEmpty) score += 1;
+  // Prefer the entry whose raw title needed the least cleaning.
+  if (work.title.trim() == work.displayTitle) score += 1;
+  return score;
+}
+
+/// Removes blocked warning cards, merges episode/season duplicates of the
+/// same work (cleaned title + provider + category) into a single entry that
+/// is the best one to open, and sanitises ratings. Order is preserved.
+List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
+  final groups = <String, List<CinemaWork>>{};
+  final order = <String>[];
+  final seenUrls = <String>{};
+  for (final work in works) {
+    if (isBlockedCinemaTitle(work.title)) continue;
+    if (!seenUrls.add(work.url)) continue;
+    final key =
+        '${work.providerId}|${work.category.name}|'
+        '${cinemaTitleGroupKey(work.title)}';
+    if (!groups.containsKey(key)) order.add(key);
+    groups.putIfAbsent(key, () => <CinemaWork>[]).add(work);
+  }
+  final output = <CinemaWork>[];
+  for (final key in order) {
+    final group = groups[key]!;
+    final sorted = <CinemaWork>[...group]
+      ..sort((a, b) => _workOpenScore(b).compareTo(_workOpenScore(a)));
+    final best = sorted.first;
+    String? poster = (best.posterUrl ?? '').trim().isEmpty
+        ? null
+        : best.posterUrl;
+    int? year = best.year;
+    double? rating = sanitizeCinemaRating(best.rating);
+    var description = best.description;
+    var genres = best.genres;
+    for (final other in sorted.skip(1)) {
+      poster ??= (other.posterUrl ?? '').trim().isEmpty
+          ? null
+          : other.posterUrl;
+      year ??= other.year;
+      rating ??= sanitizeCinemaRating(other.rating);
+      if (description.trim().isEmpty) description = other.description;
+      if (genres.isEmpty) genres = other.genres;
+    }
+    output.add(
+      CinemaWork(
+        title: best.displayTitle,
+        url: best.url,
+        category: best.category,
+        providerId: best.providerId,
+        posterUrl: poster,
+        year: year,
+        rating: rating,
+        description: description,
+        genres: genres,
+      ),
+    );
+  }
+  return output;
+}
+
+bool _looksLikePlaceholderImage(String raw) {
+  final value = raw.trim().toLowerCase();
+  if (value.isEmpty || value.startsWith('data:image')) return true;
+  return value.contains('placeholder') ||
+      value.contains('blank.') ||
+      value.contains('no-image') ||
+      value.contains('noimage') ||
+      value.contains('default-thumb') ||
+      value.endsWith('logo.png') ||
+      value.contains('spinner') ||
+      value.contains('loading.gif');
+}
+
+String _bestFromSrcset(String srcset) {
+  var best = '';
+  var bestWidth = -1;
+  for (final part in srcset.split(',')) {
+    final bits = part.trim().split(RegExp(r'\s+'));
+    if (bits.isEmpty || bits.first.isEmpty) continue;
+    var width = 0;
+    if (bits.length > 1) {
+      width = int.tryParse(bits[1].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    }
+    if (width >= bestWidth) {
+      bestWidth = width;
+      best = bits.first;
+    }
+  }
+  return best;
+}
+
+String _backgroundImageUrl(String style) {
+  final match = RegExp(
+    r'''background(?:-image)?\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)''',
+    caseSensitive: false,
+  ).firstMatch(style);
+  return (match?.group(1) ?? '').trim();
+}
+
+/// Extracts a poster from a card/page element, covering lazy-load
+/// attributes, srcset and CSS background images (MyCima-style cards keep
+/// the poster in a `span` background, with no `img` at all).
+String extractCinemaPosterUrl(dom.Element element, Uri base) {
+  final candidates = <String>[];
+  void add(String? raw) {
+    final value = (raw ?? '').trim();
+    if (value.isNotEmpty && !_looksLikePlaceholderImage(value)) {
+      candidates.add(value);
+    }
+  }
+
+  for (final meta in element.querySelectorAll(
+    'meta[property="og:image"], meta[name="twitter:image"]',
+  )) {
+    add(meta.attributes['content']);
+  }
+  final images = <dom.Element>[
+    if ((element.localName ?? '').toLowerCase() == 'img') element,
+    ...element.querySelectorAll('img'),
+  ];
+  for (final image in images) {
+    for (final attr in const <String>[
+      'data-src',
+      'data-lazy-src',
+      'data-original',
+      'data-image',
+      'data-poster',
+      'data-bg',
+      'data-background',
+    ]) {
+      add(image.attributes[attr]);
+    }
+    add(_bestFromSrcset(image.attributes['data-srcset'] ?? ''));
+    add(_bestFromSrcset(image.attributes['srcset'] ?? ''));
+    add(image.attributes['src']);
+  }
+  // CSS background posters on the card or any descendant.
+  final styled = <dom.Element>[element, ...element.querySelectorAll('*')];
+  for (final node in styled) {
+    add(_backgroundImageUrl(node.attributes['style'] ?? ''));
+    add(node.attributes['data-bg']);
+    add(node.attributes['data-background']);
+    add(node.attributes['data-poster']);
+  }
+  if (candidates.isEmpty) return '';
+  final raw = candidates.first;
+  final parsed = Uri.tryParse(raw);
+  if (parsed == null) return '';
+  final absolute = parsed.hasScheme ? parsed : base.resolveUri(parsed);
+  if (absolute.scheme != 'http' && absolute.scheme != 'https') return '';
+  return absolute.toString();
+}
+
+/// Runtime poster fallback for works whose source exposes no cover:
+/// first the work page itself (og:image / page poster), then a general
+/// web image search by title. Results (including failures) are cached
+/// persistently and in-flight requests are de-duplicated, so the UI
+/// never hammers the network and never breaks on failure.
+class CinemaPosterResolver {
+  CinemaPosterResolver._();
+
+  static const String _boxName = 'cinema_poster_cache';
+  static final Map<String, Future<String?>> _inFlight =
+      <String, Future<String?>>{};
+  static final Map<String, String?> _memory = <String, String?>{};
+  static int _active = 0;
+  static final List<Completer<void>> _waiters = <Completer<void>>[];
+
+  static String _key(CinemaWork work) =>
+      '${work.providerId}|${work.category.name}|'
+      '${cinemaTitleGroupKey(work.title)}';
+
+  static Future<String?> resolve(CinemaWork work) {
+    final key = _key(work);
+    if (_memory.containsKey(key)) return Future<String?>.value(_memory[key]);
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+    final future = _resolve(key, work);
+    _inFlight[key] = future;
+    return future.whenComplete(() => _inFlight.remove(key));
+  }
+
+  static Future<void> _acquire() async {
+    if (_active < 3) {
+      _active++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _waiters.add(waiter);
+    await waiter.future;
+    _active++;
+  }
+
+  static void _release() {
+    _active--;
+    if (_waiters.isNotEmpty && _active < 3) {
+      _waiters.removeAt(0).complete();
+    }
+  }
+
+  static Future<Box<dynamic>?> _box() async {
+    try {
+      if (!Hive.isBoxOpen(_boxName)) {
+        final dir = await getApplicationDocumentsDirectory();
+        Hive.init(dir.path);
+        await Hive.openBox<dynamic>(_boxName);
+      }
+      return Hive.box<dynamic>(_boxName);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> _resolve(String key, CinemaWork work) async {
+    final box = await _box();
+    try {
+      final cached = box?.get(key);
+      if (cached is Map) {
+        final url = (cached['url'] ?? '').toString();
+        final at = (cached['at'] as num?)?.toInt() ?? 0;
+        final fresh =
+            DateTime.now().millisecondsSinceEpoch - at <
+            const Duration(days: 30).inMilliseconds;
+        if (url.startsWith('http') && fresh) {
+          _memory[key] = url;
+          return url;
+        }
+        final negativeFresh =
+            DateTime.now().millisecondsSinceEpoch - at <
+            const Duration(days: 7).inMilliseconds;
+        if (url.isEmpty && negativeFresh) {
+          _memory[key] = null;
+          return null;
+        }
+      }
+    } catch (_) {}
+    await _acquire();
+    try {
+      final found = await _fetchPoster(work);
+      _memory[key] = found;
+      try {
+        await box?.put(key, <String, dynamic>{
+          'url': found ?? '',
+          'at': DateTime.now().millisecondsSinceEpoch,
+        });
+      } catch (_) {}
+      return found;
+    } catch (_) {
+      _memory[key] = null;
+      return null;
+    } finally {
+      _release();
+    }
+  }
+
+  static Future<String?> _fetchPoster(CinemaWork work) async {
+    const headers = <String, String>{
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml',
+    };
+    // 1) The work page itself.
+    try {
+      final uri = Uri.tryParse(work.url);
+      if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+        final body = await _get(uri, headers);
+        if (body != null) {
+          final document = html_parser.parse(body);
+          final root = document.body ?? document.documentElement;
+          if (root != null) {
+            final poster = extractCinemaPosterUrl(root, uri);
+            if (poster.startsWith('http')) return poster;
+          }
+        }
+      }
+    } catch (_) {}
+    // 2) General web image search by clean title (no API key).
+    try {
+      final query = Uri.encodeQueryComponent(
+        '${work.displayTitle} poster',
+      );
+      final uri = Uri.parse(
+        'https://www.bing.com/images/search?q=$query&form=HDRSC2',
+      );
+      final body = await _get(uri, headers);
+      if (body != null) {
+        for (final match in RegExp(
+          r'"murl"\s*:\s*"(https?://[^"]+)"',
+        ).allMatches(body)) {
+          final candidate = (match.group(1) ?? '')
+              .replaceAll(r'\/', '/')
+              .trim();
+          if (candidate.startsWith('http') &&
+              !_looksLikePlaceholderImage(candidate)) {
+            return candidate;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<String?> _get(Uri uri, Map<String, String> headers) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final request = await client.getUrl(uri).timeout(
+        const Duration(seconds: 10),
+      );
+      headers.forEach(request.headers.set);
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 400) {
+        await response.drain<void>();
+        return null;
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(
+        const Duration(seconds: 12),
+      )) {
+        bytes.addAll(chunk);
+        if (bytes.length > 1500000) break;
+      }
+      return utf8.decode(bytes, allowMalformed: true);
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
+
 
 class CinemaEpisode {
   const CinemaEpisode({
@@ -735,31 +1106,40 @@ class _CinemaConnectorBase {
     return parsed.hasScheme ? parsed : base.resolveUri(parsed);
   }
 
-  String poster(dom.Element element, Uri base) {
-    final image = element.querySelector('img');
-    final raw =
-        image?.attributes['data-src'] ??
-        image?.attributes['data-image'] ??
-        image?.attributes['data-lazy-src'] ??
-        image?.attributes['data-original'] ??
-        image?.attributes['src'] ??
-        '';
-    return raw.trim().isEmpty ? '' : absolute(raw, base).toString();
-  }
+  String poster(dom.Element element, Uri base) =>
+      extractCinemaPosterUrl(element, base);
 
   int? yearFrom(String text) {
     final match = RegExp(r'\b(?:19|20)\d{2}\b').firstMatch(text);
     return int.tryParse(match?.group(0) ?? '');
   }
 
-  double? ratingFrom(String text) {
-    final values = RegExp(r'\d+(?:\.\d+)?')
-        .allMatches(text)
-        .map((match) => double.tryParse(match.group(0) ?? ''))
-        .whereType<double>()
-        .toList();
-    if (values.isEmpty) return null;
-    return values.first;
+  /// Extracts a rating only when it is plausible (0..10). In generic card
+  /// text a plain integer is usually an episode number or a year, so a
+  /// decimal value or an explicit rating/star context is required there.
+  double? ratingFrom(String text, {bool explicit = false}) {
+    if (explicit) {
+      final value = double.tryParse(
+        RegExp(r'\d+(?:\.\d+)?').firstMatch(text)?.group(0) ?? '',
+      );
+      return sanitizeCinemaRating(value);
+    }
+    final starred = RegExp(
+      r'(\d+(?:\.\d+)?)\s*(?:★|/\s*10)|(?:تقييم|rating|score)\D{0,8}(\d+(?:\.\d+)?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final starredValue = double.tryParse(
+      starred?.group(1) ?? starred?.group(2) ?? '',
+    );
+    final sanitizedStar = sanitizeCinemaRating(starredValue);
+    if (sanitizedStar != null) return sanitizedStar;
+    for (final match in RegExp(r'\d+\.\d+').allMatches(text)) {
+      final value = sanitizeCinemaRating(
+        double.tryParse(match.group(0) ?? ''),
+      );
+      if (value != null) return value;
+    }
+    return null;
   }
 
   String plotFrom(dom.Document document) {
@@ -1104,6 +1484,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
               year: yearFrom(card.text),
               rating: ratingFrom(
                 card.querySelector('span.mx-2, .rating, .score')?.text ?? '',
+                explicit: true,
               ),
             ),
           );
@@ -1240,7 +1621,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         '';
     final description = plotFrom(document);
     final rating =
-        ratingFrom(document.querySelector('span.mx-2')?.text ?? '') ??
+        ratingFrom(document.querySelector('span.mx-2')?.text ?? '', explicit: true) ??
         work.rating;
     final yearLink = document.querySelector(
       'div.font-size-16.text-white a[href*="/year/"]',
@@ -2361,8 +2742,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final year = int.tryParse(
       _firstText(item, <String>['year', 'release_year']),
     );
-    final rating = double.tryParse(
-      _firstText(item, <String>['stars', 'rating', 'rate']),
+    final rating = sanitizeCinemaRating(
+      double.tryParse(_firstText(item, <String>['stars', 'rating', 'rate'])),
     );
     return CinemaWork(
       title: title,
@@ -2974,7 +3355,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       providerId: provider.id,
       posterUrl: posterUrl,
       year: year,
-      rating: ratingFrom(documentText) ?? work.rating,
+      rating: ratingFrom(documentText) ?? sanitizeCinemaRating(work.rating),
       description: description,
       genres: genres,
     );
@@ -2984,7 +3365,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       description: description,
       backgroundUrl: posterUrl,
       year: year,
-      rating: ratingFrom(documentText) ?? work.rating,
+      rating: ratingFrom(documentText) ?? sanitizeCinemaRating(work.rating),
       genres: genres,
       seasons: seasons,
     );
@@ -3966,10 +4347,12 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           int.tryParse(_firstText(nested, <String>['year', 'release_year'])) ??
           work.year,
       rating:
-          double.tryParse(
-            _firstText(nested, <String>['stars', 'rating', 'rate']),
+          sanitizeCinemaRating(
+            double.tryParse(
+              _firstText(nested, <String>['stars', 'rating', 'rate']),
+            ),
           ) ??
-          work.rating,
+          sanitizeCinemaRating(work.rating),
       description: description,
     );
     return CinemaDetails(

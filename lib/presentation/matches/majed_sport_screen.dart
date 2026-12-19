@@ -145,6 +145,7 @@ class _MajedSportScreenState extends State<MajedSportScreen>
           : AppBar(
               backgroundColor: const Color(0xEE0B111C),
               elevation: 0,
+              automaticallyImplyLeading: false,
               centerTitle: true,
               title: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -163,11 +164,6 @@ class _MajedSportScreenState extends State<MajedSportScreen>
                     ),
                   ),
                 ],
-              ),
-              leading: IconButton(
-                tooltip: 'اختيار المصدر',
-                onPressed: () => unawaited(Navigator.of(context).maybePop()),
-                icon: const Icon(Icons.arrow_back_rounded),
               ),
               actions: [
                 IconButton(
@@ -305,11 +301,6 @@ class _MajedSportScreenState extends State<MajedSportScreen>
       padding: const EdgeInsets.fromLTRB(30, 22, 30, 8),
       child: Row(
         children: [
-          IconButton(
-            tooltip: 'اختيار المصدر',
-            onPressed: () => unawaited(Navigator.of(context).maybePop()),
-            icon: const Icon(Icons.arrow_back_rounded, size: 28),
-          ),
           const Spacer(),
           const Icon(
             Icons.shield_moon_rounded,

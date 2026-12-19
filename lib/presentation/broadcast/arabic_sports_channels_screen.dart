@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/golden_design.dart';
 import '../../services/live/live_source_player.dart';
 import '../../services/live/arabic_sports_channels_service.dart';
 
@@ -113,129 +113,131 @@ class _ArabicSportsChannelsScreenState
   @override
   Widget build(BuildContext context) {
     final channels = _filteredChannels;
+    final horizontal = widget.isTv ? 28.0 : 16.0;
     return Scaffold(
-      backgroundColor: AppColors.backgroundDeep,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                widget.isTv ? 28 : 16,
-                16,
-                widget.isTv ? 28 : 16,
-                8,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.sports_rounded,
-                    color: AppColors.accentGold,
-                    size: widget.isTv ? 32 : 27,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _sectionTitle,
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: widget.isTv ? 25 : 21,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'قنوات ذات روابط بث مباشرة قابلة للتجربة',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: widget.isTv ? 14 : 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'تحديث القائمة',
-                    onPressed: _loading ? null : _loadChannels,
-                    icon: Icon(
-                      Icons.refresh_rounded,
-                      color: AppColors.accentGold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-              child: TextField(
-                controller: _searchController,
-                onChanged: (value) => setState(() => _query = value),
-                style: const TextStyle(color: AppColors.textPrimary),
-                decoration: InputDecoration(
-                  hintText: 'ابحث عن قناة أو بلد',
-                  hintStyle: const TextStyle(color: AppColors.textSecondary),
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _query = '');
-                          },
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                  filled: true,
-                  fillColor: AppColors.backgroundPanel,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ),
-            if (_loading)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
-            else if (_error != null && _channels.isEmpty)
-              Expanded(child: _messageState(_error!, retry: _loadChannels))
-            else if (channels.isEmpty)
-              Expanded(
-                child: _messageState(
-                  _query.isEmpty
-                      ? 'لا توجد قنوات رياضية قابلة للتشغيل في هذا التصنيف.'
-                      : 'لا توجد نتائج تطابق البحث.',
-                  retry: _loadChannels,
-                ),
-              )
-            else
-              Expanded(
-                child: ListView.separated(
-                  padding: EdgeInsets.fromLTRB(
-                    widget.isTv ? 24 : 12,
-                    2,
-                    widget.isTv ? 24 : 12,
-                    24,
-                  ),
-                  itemCount: channels.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) =>
-                      _channelCard(channels[index]),
-                ),
-              ),
-            if (_error != null && _channels.isNotEmpty)
+      backgroundColor: Golden.bg,
+      body: GoldenBackground(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                child: Text(
-                  _error!,
-                  style: const TextStyle(
-                    color: Color(0xFFFFA7A7),
-                    fontSize: 12,
+                padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 12),
+                child: GoldenHeader(
+                  title: _sectionTitle,
+                  subtitle: 'قنوات ذات روابط بث مباشرة قابلة للتجربة',
+                  icon: Icons.sports_rounded,
+                  actions: [
+                    GoldenIconButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: 'تحديث القائمة',
+                      onTap: _loading ? null : _loadChannels,
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 2, horizontal, 12),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (value) => setState(() => _query = value),
+                  style: const TextStyle(color: Golden.text),
+                  cursorColor: Golden.gold,
+                  decoration: InputDecoration(
+                    hintText: 'ابحث عن قناة أو بلد',
+                    hintStyle: const TextStyle(color: Golden.muted),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      color: Golden.gold,
+                    ),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: Golden.gold,
+                            ),
+                          ),
+                    filled: true,
+                    fillColor: Golden.panel.withOpacity(0.85),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(
+                        color: Golden.goldDeep.withOpacity(0.5),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: Golden.gold),
+                    ),
                   ),
                 ),
               ),
-          ],
+              if (!_loading && channels.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      horizontal + 2, 0, horizontal + 2, 10),
+                  child: GoldenSectionTitle(
+                    'القنوات',
+                    trailing: Text(
+                      '${channels.length} قناة',
+                      style: const TextStyle(
+                        color: Golden.muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              if (_loading)
+                const Expanded(
+                  child: Center(
+                    child: CircularProgressIndicator(color: Golden.gold),
+                  ),
+                )
+              else if (_error != null && _channels.isEmpty)
+                Expanded(child: _messageState(_error!, retry: _loadChannels))
+              else if (channels.isEmpty)
+                Expanded(
+                  child: _messageState(
+                    _query.isEmpty
+                        ? 'لا توجد قنوات رياضية قابلة للتشغيل في هذا التصنيف.'
+                        : 'لا توجد نتائج تطابق البحث.',
+                    retry: _loadChannels,
+                  ),
+                )
+              else
+                Expanded(
+                  child: ListView.separated(
+                    padding: EdgeInsets.fromLTRB(
+                      widget.isTv ? 24 : 12,
+                      2,
+                      widget.isTv ? 24 : 12,
+                      24,
+                    ),
+                    itemCount: channels.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) =>
+                        _channelCard(channels[index]),
+                  ),
+                ),
+              if (_error != null && _channels.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(
+                      color: Color(0xFFFFA7A7),
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -244,67 +246,122 @@ class _ArabicSportsChannelsScreenState
   Widget _channelCard(ArabicSportsChannel channel) {
     final selected = _selectedChannel?.id == channel.id;
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.backgroundPanel,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(
-          color: selected
-              ? AppColors.accentGold.withOpacity(0.65)
-              : Colors.white10,
-        ),
-      ),
+      decoration:
+          Golden.card(radius: 20, borderOpacity: selected ? 0.95 : 0.55),
       child: Column(
         children: [
-          ListTile(
-            contentPadding: EdgeInsets.symmetric(
-              horizontal: widget.isTv ? 18 : 12,
-              vertical: 4,
-            ),
-            leading: Container(
-              width: widget.isTv ? 56 : 46,
-              height: widget.isTv ? 56 : 46,
-              decoration: BoxDecoration(
-                color: AppColors.backgroundDeep,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                Icons.live_tv_rounded,
-                color: AppColors.accentGold,
-                size: widget.isTv ? 30 : 24,
-              ),
-            ),
-            title: Text(
-              channel.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w800,
-                fontSize: widget.isTv ? 18 : 14,
-              ),
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${channel.countryName} • ${channel.streams.length} سيرفر',
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () =>
+                  setState(() => _selectedChannel = selected ? null : channel),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.isTv ? 18 : 14,
+                  vertical: widget.isTv ? 16 : 12,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: widget.isTv ? 58 : 50,
+                      height: widget.isTv ? 58 : 50,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const RadialGradient(
+                          colors: [Color(0xFF4A3512), Golden.panel],
+                        ),
+                        border: Border.all(
+                          color: Golden.gold.withOpacity(0.75),
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Golden.gold.withOpacity(0.18),
+                            blurRadius: 14,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.live_tv_rounded,
+                        color: Golden.gold,
+                        size: widget.isTv ? 30 : 25,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            channel.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Golden.text,
+                              fontWeight: FontWeight.w900,
+                              fontSize: widget.isTv ? 18 : 15,
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.public_rounded,
+                                size: 14,
+                                color: Golden.muted,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  '${channel.countryName} • ${channel.streams.length} سيرفر',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Golden.muted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    _goldPlayButton(selected: selected),
+                  ],
                 ),
               ),
             ),
-            trailing: Icon(
-              selected
-                  ? Icons.expand_less_rounded
-                  : Icons.play_circle_outline_rounded,
-              color: AppColors.accentGold,
-              size: widget.isTv ? 30 : 25,
-            ),
-            onTap: () =>
-                setState(() => _selectedChannel = selected ? null : channel),
           ),
           if (selected) _streamChoices(channel),
         ],
+      ),
+    );
+  }
+
+  Widget _goldPlayButton({required bool selected}) {
+    final size = widget.isTv ? 47.0 : 40.0;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: [Color(0xFFFFE5A0), Golden.gold, Golden.goldDeep],
+        ),
+        border: Border.all(color: Golden.goldLight, width: 1.3),
+        boxShadow: [
+          BoxShadow(color: Golden.gold.withOpacity(0.42), blurRadius: 15),
+        ],
+      ),
+      child: Icon(
+        selected ? Icons.expand_less_rounded : Icons.play_arrow_rounded,
+        color: const Color(0xFF2A1C05),
+        size: widget.isTv ? 30 : 26,
       ),
     );
   }
@@ -315,13 +372,13 @@ class _ArabicSportsChannelsScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Divider(color: Colors.white12),
+          Divider(color: Golden.goldDeep.withOpacity(0.35)),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 5),
             child: Text(
               'اختر سيرفر البث',
               style: TextStyle(
-                color: AppColors.accentGold,
+                color: Golden.gold,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -329,24 +386,61 @@ class _ArabicSportsChannelsScreenState
           for (final stream in channel.streams)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: OutlinedButton.icon(
-                onPressed: _playingUrl == null
-                    ? () => _playStream(channel, stream)
-                    : null,
-                icon: _playingUrl == stream.url
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.play_arrow_rounded),
-                label: Text(stream.name),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.textPrimary,
-                  side: BorderSide(
-                    color: AppColors.accentGold.withOpacity(0.3),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _playingUrl == null
+                      ? () => _playStream(channel, stream)
+                      : null,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: Golden.card(radius: 14, borderOpacity: 0.4),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: Golden.goldGradient,
+                          ),
+                          child: _playingUrl == stream.url
+                              ? const Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Color(0xFF2A1C05),
+                                    ),
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: Color(0xFF2A1C05),
+                                  size: 20,
+                                ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            stream.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: _playingUrl == null
+                                  ? Golden.text
+                                  : Golden.muted,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  alignment: Alignment.centerLeft,
                 ),
               ),
             ),
@@ -365,22 +459,25 @@ class _ArabicSportsChannelsScreenState
             Icon(
               Icons.sports_rounded,
               size: 42,
-              color: AppColors.accentGold.withOpacity(0.7),
+              color: Golden.gold.withOpacity(0.7),
             ),
             const SizedBox(height: 12),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                height: 1.5,
-              ),
+              style: Golden.subtitle(13),
             ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: retry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('إعادة المحاولة'),
+              icon: const Icon(Icons.refresh_rounded, color: Golden.gold),
+              label: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(color: Golden.gold),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: Golden.goldDeep.withOpacity(0.6)),
+              ),
             ),
           ],
         ),

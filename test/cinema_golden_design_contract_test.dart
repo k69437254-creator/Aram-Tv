@@ -35,7 +35,7 @@ void main() {
     ).readAsStringSync();
     expect(shell, contains('Icons.weekend_rounded'));
     expect(shell, contains('Icons.sensors_rounded'));
-    expect(shell, contains('Icons.chevron_left_rounded'));
+    expect(shell, isNot(contains('Icons.chevron_left_rounded')));
     expect(shell, contains("labelKey: 'cinema'"));
   });
 

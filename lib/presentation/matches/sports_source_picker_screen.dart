@@ -232,7 +232,7 @@ class _SourceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gold = AppColors.accentGold;
+    const gold = AppColors.accentGold;
     const border = Color(0xFFD1AE67);
     return Stack(
       clipBehavior: Clip.none,

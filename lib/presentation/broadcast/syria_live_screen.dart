@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/golden_design.dart';
 import '../../services/live/live_source_player.dart';
 import '../../services/live/syria_live_service.dart';
 import '../widgets/web_stream_resolver_screen.dart';
@@ -73,9 +73,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
       _streamError = null;
     });
     try {
-      final streams = await _service
-          .fetchStreams(match)
-          .timeout(
+      final streams = await _service.fetchStreams(match).timeout(
             const Duration(seconds: 45),
             onTimeout: () => throw const SyriaLiveException(
               'انتهت مهلة تحليل صفحات البث بعد 45 ثانية؛ أعد المحاولة.',
@@ -144,8 +142,9 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
         forceHls: stream.forceHls,
       );
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() => _streamError = 'تعذّر فتح السيرفر المحدد: $error');
+      }
     } finally {
       if (mounted) setState(() => _playingId = null);
     }
@@ -153,193 +152,334 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final headingSize = widget.isTv ? 25.0 : 21.0;
+    final horizontal = widget.isTv ? 28.0 : 16.0;
     return Scaffold(
-      backgroundColor: AppColors.backgroundDeep,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                widget.isTv ? 28 : 16,
-                16,
-                widget.isTv ? 28 : 16,
-                10,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.sports_soccer_rounded,
-                    color: AppColors.accentGold,
-                    size: widget.isTv ? 32 : 27,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Flash',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: headingSize,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'اختر مباراة ثم اختر أحد سيرفرات البث',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: widget.isTv ? 14 : 12,
-                          ),
-                        ),
-                      ],
+      backgroundColor: Golden.bg,
+      body: GoldenBackground(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 12),
+                child: GoldenHeader(
+                  title: 'Flash',
+                  subtitle: 'اختر مباراة ثم اختر أحد سيرفرات البث',
+                  icon: Icons.sports_soccer_rounded,
+                  actions: [
+                    GoldenIconButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: 'تحديث المباريات',
+                      onTap: _loading ? null : _loadMatches,
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'تحديث المباريات',
-                    onPressed: _loading ? null : _loadMatches,
-                    icon: Icon(
-                      Icons.refresh_rounded,
-                      color: AppColors.accentGold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: Row(
-                children: [
-                  _dayChip('today', 'مباريات اليوم'),
-                  const SizedBox(width: 8),
-                  _dayChip('tomorrow', 'مباريات الغد'),
-                  const SizedBox(width: 8),
-                  _dayChip('yesterday', 'مباريات الأمس'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            if (_loading)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
-            else if (_error != null)
-              Expanded(child: _messageState(_error!, retry: _loadMatches))
-            else if (_matches.isEmpty)
-              Expanded(
-                child: _messageState(
-                  'لا توجد مباريات في هذه القائمة حالياً.',
-                  retry: _loadMatches,
-                ),
-              )
-            else
-              Expanded(
-                child: ListView.separated(
-                  padding: EdgeInsets.fromLTRB(
-                    widget.isTv ? 24 : 12,
-                    4,
-                    widget.isTv ? 24 : 12,
-                    24,
-                  ),
-                  itemCount: _matches.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 9),
-                  itemBuilder: (context, index) => _matchCard(_matches[index]),
+                  ],
                 ),
               ),
-          ],
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontal),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _dayPill('yesterday', 'الأمس'),
+                    const SizedBox(width: 8),
+                    _dayPill('today', 'اليوم'),
+                    const SizedBox(width: 8),
+                    _dayPill('tomorrow', 'الغد'),
+                  ],
+                ),
+              ),
+              Padding(
+                padding:
+                    EdgeInsets.fromLTRB(horizontal + 4, 14, horizontal + 4, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'مباريات ${_dayLabel(_day)}',
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(
+                          color: Golden.gold,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${_matches.length} مباراة',
+                      style: const TextStyle(
+                        color: Golden.text,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.sports_soccer_rounded,
+                      color: Golden.gold,
+                      size: 16,
+                    ),
+                  ],
+                ),
+              ),
+              if (_loading)
+                const Expanded(
+                  child: Center(
+                    child: CircularProgressIndicator(color: Golden.gold),
+                  ),
+                )
+              else if (_error != null)
+                Expanded(child: _messageState(_error!, retry: _loadMatches))
+              else if (_matches.isEmpty)
+                Expanded(
+                  child: _messageState(
+                    'لا توجد مباريات في هذه القائمة حالياً.',
+                    retry: _loadMatches,
+                  ),
+                )
+              else
+                Expanded(
+                  child: ListView.separated(
+                    padding: EdgeInsets.fromLTRB(
+                      widget.isTv ? 28 : 13,
+                      4,
+                      widget.isTv ? 28 : 13,
+                      28,
+                    ),
+                    itemCount: _matches.length,
+                    separatorBuilder: (_, __) => SizedBox(
+                      height: widget.isTv ? 14 : 10,
+                    ),
+                    itemBuilder: (context, index) =>
+                        _matchCard(_matches[index]),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _dayChip(String value, String label) {
-    final selected = _day == value;
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: _loading
-          ? null
-          : (_) {
-              if (_day == value) return;
-              setState(() => _day = value);
-              _loadMatches();
-            },
-      selectedColor: AppColors.accentGold.withOpacity(0.2),
-      backgroundColor: AppColors.backgroundPanel,
-      labelStyle: TextStyle(
-        color: selected ? AppColors.accentGold : AppColors.textPrimary,
-        fontWeight: FontWeight.w700,
-      ),
-      side: BorderSide(
-        color: selected
-            ? AppColors.accentGold.withOpacity(0.7)
-            : Colors.white12,
-      ),
+  String _dayLabel(String day) => switch (day) {
+        'yesterday' => 'الأمس',
+        'tomorrow' => 'الغد',
+        _ => 'اليوم',
+      };
+
+  Widget _dayPill(String value, String label) {
+    return GoldenPill(
+      label: label,
+      selected: _day == value,
+      onTap: () {
+        if (_loading || _day == value) return;
+        setState(() => _day = value);
+        _loadMatches();
+      },
     );
   }
 
   Widget _matchCard(SyriaLiveMatch match) {
     final selected = _selectedMatch?.id == match.id;
-    final status = switch (match.status) {
-      'live' => 'مباشر 🔴',
-      'finished' => 'انتهت',
-      _ => 'قادمة',
+    final (statusLabel, statusColor) = switch (match.status) {
+      'live' => ('مباشرة', const Color(0xFF7DE8B0)),
+      'finished' => ('انتهت', Golden.muted),
+      _ => ('قادمة', Golden.gold),
     };
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.backgroundPanel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: selected
-              ? AppColors.accentGold.withOpacity(0.7)
-              : Colors.white10,
-        ),
-      ),
-      child: Column(
-        children: [
-          ListTile(
-            contentPadding: EdgeInsets.symmetric(
-              horizontal: widget.isTv ? 18 : 12,
-              vertical: 5,
-            ),
-            leading: _poster(match.posterUrl),
-            title: Text(
-              match.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w800,
-                fontSize: widget.isTv ? 18 : 14,
-              ),
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: Text(
-                match.timeText.isEmpty ? status : '$status • ${match.timeText}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: match.status == 'live'
-                      ? const Color(0xFFFF7777)
-                      : AppColors.textSecondary,
-                  fontSize: 12,
+      decoration:
+          Golden.card(radius: 23, borderOpacity: selected ? 0.95 : 0.65),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(19),
+            border: Border.all(color: Colors.white.withOpacity(0.10)),
+          ),
+          child: Column(
+            children: [
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => _selectMatch(match),
+                  child: Padding(
+                    padding: EdgeInsets.all(widget.isTv ? 17 : 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            _teamLogo(match.posterUrl),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                match.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textDirection: TextDirection.rtl,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Golden.text,
+                                  fontSize: widget.isTv ? 20 : 16,
+                                  height: 1.25,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _teamLogo(null),
+                            const SizedBox(width: 9),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: statusColor.withOpacity(0.13),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: statusColor.withOpacity(0.72),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (match.status == 'live') ...[
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: statusColor,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: statusColor,
+                                            blurRadius: 6,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                  ],
+                                  Text(
+                                    statusLabel,
+                                    style: TextStyle(
+                                      color: statusColor,
+                                      fontSize: widget.isTv ? 12 : 10,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: widget.isTv ? 17 : 12),
+                        Row(
+                          children: [
+                            const Spacer(),
+                            if (match.timeText.isNotEmpty) ...[
+                              const Icon(
+                                Icons.schedule_rounded,
+                                size: 15,
+                                color: Golden.muted,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  match.timeText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Golden.text,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                            ],
+                            _goldPlayButton(selected: selected),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            ),
-            trailing: Icon(
-              selected
-                  ? Icons.expand_less_rounded
-                  : Icons.play_circle_outline_rounded,
-              color: AppColors.accentGold,
-              size: widget.isTv ? 30 : 25,
-            ),
-            onTap: () => _selectMatch(match),
+              if (selected) _serverPanel(match),
+            ],
           ),
-          if (selected) _serverPanel(match),
+        ),
+      ),
+    );
+  }
+
+  Widget _goldPlayButton({required bool selected}) {
+    final size = widget.isTv ? 47.0 : 40.0;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: [Color(0xFFFFE5A0), Golden.gold, Golden.goldDeep],
+        ),
+        border: Border.all(color: Golden.goldLight, width: 1.3),
+        boxShadow: [
+          BoxShadow(color: Golden.gold.withOpacity(0.42), blurRadius: 15),
         ],
+      ),
+      child: selected && _loadingStreams
+          ? const Padding(
+              padding: EdgeInsets.all(11),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF2A1C05)),
+              ),
+            )
+          : Icon(
+              selected ? Icons.expand_less_rounded : Icons.play_arrow_rounded,
+              color: const Color(0xFF2A1C05),
+              size: widget.isTv ? 30 : 26,
+            ),
+    );
+  }
+
+  Widget _teamLogo(String? imageUrl) {
+    final size = widget.isTv ? 46.0 : 38.0;
+    return Container(
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: [Color(0xFF4A3512), Golden.panel],
+        ),
+        border: Border.all(color: Golden.gold.withOpacity(0.68), width: 1.1),
+        boxShadow: [
+          BoxShadow(color: Golden.gold.withOpacity(0.12), blurRadius: 9),
+        ],
+      ),
+      child: ClipOval(
+        child: imageUrl == null || imageUrl.isEmpty
+            ? const Icon(
+                Icons.shield_rounded,
+                color: Golden.gold,
+                size: 23,
+              )
+            : Image.network(
+                imageUrl,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.shield_rounded,
+                  color: Golden.gold,
+                  size: 23,
+                ),
+              ),
       ),
     );
   }
@@ -348,7 +488,9 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
     if (_loadingStreams) {
       return const Padding(
         padding: EdgeInsets.all(18),
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(
+          child: CircularProgressIndicator(color: Golden.gold),
+        ),
       );
     }
     if (_streamError != null) {
@@ -367,13 +509,22 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
               children: <Widget>[
                 TextButton.icon(
                   onPressed: () => _selectMatch(match, forceReload: true),
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('إعادة المحاولة'),
+                  icon: const Icon(Icons.refresh_rounded, color: Golden.gold),
+                  label: const Text(
+                    'إعادة المحاولة',
+                    style: TextStyle(color: Golden.gold),
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: () => _openBrowserResolver(match),
-                  icon: const Icon(Icons.open_in_browser_rounded),
-                  label: const Text('فتح صفحة البث داخل أرام'),
+                  icon: const Icon(
+                    Icons.open_in_browser_rounded,
+                    color: Golden.gold,
+                  ),
+                  label: const Text(
+                    'فتح صفحة البث داخل أرام',
+                    style: TextStyle(color: Golden.gold),
+                  ),
                 ),
               ],
             ),
@@ -386,13 +537,13 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Divider(color: Colors.white12),
+          Divider(color: Golden.goldDeep.withOpacity(0.35)),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 5),
             child: Text(
               'سيرفرات البث',
               style: TextStyle(
-                color: AppColors.accentGold,
+                color: Golden.gold,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -400,25 +551,12 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
           for (final stream in _streams)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: OutlinedButton.icon(
-                onPressed: _playingId == null
+              child: _serverButton(
+                label: stream.name,
+                busy: _playingId == stream.url,
+                onTap: _playingId == null
                     ? () => _playStream(match, stream)
                     : null,
-                icon: _playingId == stream.url
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.play_arrow_rounded),
-                label: Text(stream.name),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.textPrimary,
-                  side: BorderSide(
-                    color: AppColors.accentGold.withOpacity(0.3),
-                  ),
-                  alignment: Alignment.centerLeft,
-                ),
               ),
             ),
         ],
@@ -426,32 +564,59 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
     );
   }
 
-  Widget _poster(String? url) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(
-        width: widget.isTv ? 62 : 48,
-        height: widget.isTv ? 62 : 48,
-        child: url == null || url.isEmpty
-            ? Container(
-                color: AppColors.backgroundDeep,
-                child: Icon(
-                  Icons.sports_soccer_rounded,
-                  color: AppColors.accentGold,
-                  size: widget.isTv ? 30 : 24,
+  Widget _serverButton({
+    required String label,
+    required bool busy,
+    required VoidCallback? onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: Golden.card(radius: 14, borderOpacity: 0.4),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: Golden.goldGradient,
                 ),
-              )
-            : Image.network(
-                url,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => Container(
-                  color: AppColors.backgroundDeep,
-                  child: Icon(
-                    Icons.sports_soccer_rounded,
-                    color: AppColors.accentGold,
+                child: busy
+                    ? const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Color(0xFF2A1C05),
+                          ),
+                        ),
+                      )
+                    : const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Color(0xFF2A1C05),
+                        size: 20,
+                      ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: onTap == null ? Golden.muted : Golden.text,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -466,22 +631,25 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
             Icon(
               Icons.sports_soccer_rounded,
               size: 42,
-              color: AppColors.accentGold.withOpacity(0.7),
+              color: Golden.gold.withOpacity(0.7),
             ),
             const SizedBox(height: 12),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                height: 1.5,
-              ),
+              style: Golden.subtitle(13),
             ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: retry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('إعادة المحاولة'),
+              icon: const Icon(Icons.refresh_rounded, color: Golden.gold),
+              label: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(color: Golden.gold),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: Golden.goldDeep.withOpacity(0.6)),
+              ),
             ),
           ],
         ),

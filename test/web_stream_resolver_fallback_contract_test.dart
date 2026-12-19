@@ -78,7 +78,7 @@ void main() {
       expect(playback, contains('String _fallbackSourcePageUrl({'));
       expect(
         playback,
-        contains('final connectorPageUrl = _fallbackSourcePageUrl('),
+        contains('final connectorPageUrl = _connectorPageUrl(details, episode)'),
       );
       expect(playback, contains('.resolve(connectorPageUrl)'));
       expect(playback, contains('\'lastEpisodeUrl\': connectorPageUrl'));
@@ -86,7 +86,7 @@ void main() {
       expect(playback, contains('uri.host.isNotEmpty'));
       expect(
         playback,
-        contains('final connectorPageUrl = _fallbackSourcePageUrl('),
+        contains('final connectorPageUrl = _connectorPageUrl(details, episode)'),
       );
       expect(runtime, contains('val mediaBaseUrl = if (isHttpUrl(directData)) directData else pageUrl'));
       expect(runtime, contains('normalizeMediaUrl(link.url, mediaBaseUrl)'));

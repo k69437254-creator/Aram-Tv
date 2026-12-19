@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/golden_design.dart';
 import '../../../core/utils/constants.dart';
 import 'developer_screen.dart';
 import 'phone_pairing_screen.dart';
@@ -11,55 +11,99 @@ class PhoneSettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-        children: [
-          const Text(
-            'الإعدادات',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: AppColors.textPrimary,
+    return GoldenBackground(
+      child: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 110),
+          children: [
+            const GoldenHeader(
+              icon: Icons.settings_rounded,
+              title: 'الإعدادات',
+              subtitle: 'استوديو آرام والربط والدعم في مكان واحد',
             ),
-          ),
-          const SizedBox(height: 16),
-          _studioAction(context),
-          const SizedBox(height: 14),
-          GlassPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _row(
-                  Icons.info_outline,
-                  'حول ${AppConstants.appNameAr}',
-                  AppConstants.appNameEn,
-                ),
-                const Divider(color: Colors.white12),
-                const DeveloperSettingsTile(),
-                const Divider(color: Colors.white12),
-                _row(
-                  Icons.lock_outline,
-                  'الرقابة الأبوية',
-                  'تُدار لكل قناة من استوديو القنوات',
-                ),
-                const Divider(color: Colors.white12),
-                _pairingAction(context),
-                const Divider(color: Colors.white12),
-                _row(
-                  Icons.wifi_tethering,
-                  'منفذ الربط المحلي',
-                  AppConstants.pairingServicePort,
-                ),
-              ],
+            const SizedBox(height: 18),
+            _studioAction(context),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: Golden.card(radius: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _row(
+                    Icons.info_outline_rounded,
+                    'حول ${AppConstants.appNameAr}',
+                    AppConstants.appNameEn,
+                  ),
+                  _divider(),
+                  const DeveloperSettingsTile(),
+                  _divider(),
+                  _row(
+                    Icons.lock_outline_rounded,
+                    'الرقابة الأبوية',
+                    'تُدار لكل قناة من استوديو القنوات',
+                  ),
+                  _divider(),
+                  _pairingAction(context),
+                  _divider(),
+                  _row(
+                    Icons.wifi_tethering_rounded,
+                    'منفذ الربط المحلي',
+                    AppConstants.pairingServicePort,
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Golden.gold.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Golden.goldDeep.withOpacity(0.45),
+                        ),
+                      ),
+                      child: Text(
+                        AppConstants.pairingServicePort,
+                        style: const TextStyle(
+                          color: Golden.goldLight,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
+  Widget _divider() => Divider(
+        height: 1,
+        color: Golden.goldDeep.withOpacity(0.22),
+      );
+
+  Widget _glowIcon(IconData icon, {double size = 46}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: <Color>[Color(0xFF4A3512), Color(0xFF171006)],
+        ),
+        border: Border.all(color: Golden.gold.withOpacity(0.75), width: 1.2),
+        boxShadow: <BoxShadow>[
+          BoxShadow(color: Golden.gold.withOpacity(0.24), blurRadius: 16),
+        ],
+      ),
+      child: Icon(icon, color: const Color(0xFFFFD98A), size: size * 0.5),
+    );
+  }
 
   Widget _studioAction(BuildContext context) {
     return Material(
@@ -68,26 +112,22 @@ class PhoneSettingsScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         onTap: () {
           Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => const StudioHubScreen(),
-            ),
+            MaterialPageRoute<void>(builder: (_) => const StudioHubScreen()),
           );
         },
         child: Ink(
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              begin: AlignmentDirectional.topStart,
-              end: AlignmentDirectional.bottomEnd,
-              colors: [Color(0xFF17384A), Color(0xFF111D2C)],
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: <Color>[Color(0xFF3A2A10), Color(0xFF171006)],
             ),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: AppColors.accentPrimary.withOpacity(0.42),
-            ),
-            boxShadow: [
+            border: Border.all(color: Golden.gold.withOpacity(0.65)),
+            boxShadow: <BoxShadow>[
               BoxShadow(
-                color: AppColors.accentPrimary.withOpacity(0.08),
-                blurRadius: 20,
+                color: Golden.gold.withOpacity(0.16),
+                blurRadius: 22,
                 offset: const Offset(0, 7),
               ),
             ],
@@ -96,47 +136,24 @@ class PhoneSettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: AppColors.accentPrimary.withOpacity(0.16),
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: const Icon(
-                    Icons.tune_rounded,
-                    color: AppColors.accentPrimary,
-                    size: 25,
-                  ),
-                ),
+                _glowIcon(Icons.tune_rounded, size: 52),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'استوديو آرام',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      SizedBox(height: 4),
+                      GoldenText('استوديو آرام', style: Golden.title(16)),
+                      const SizedBox(height: 4),
                       Text(
                         'إدارة الأقمار والترددات والقنوات وإعدادات المكتبة',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 11,
-                          height: 1.4,
-                        ),
+                        style: Golden.subtitle(11),
                       ),
                     ],
                   ),
                 ),
                 const Icon(
                   Icons.chevron_left_rounded,
-                  color: AppColors.accentPrimary,
+                  color: Golden.gold,
                 ),
               ],
             ),
@@ -150,43 +167,37 @@ class PhoneSettingsScreen extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         onTap: () {
           Navigator.of(context).push<void>(
             MaterialPageRoute<void>(builder: (_) => const PhonePairingScreen()),
           );
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
           child: Row(
             children: [
-              const Icon(
-                Icons.cast_connected_rounded,
-                color: AppColors.accentPrimary,
-                size: 20,
-              ),
+              _glowIcon(Icons.cast_connected_rounded, size: 42),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'الربط بالتلفاز',
-                      style: TextStyle(color: AppColors.textPrimary),
+                      style: Golden.title(14),
                     ),
+                    const SizedBox(height: 3),
                     Text(
                       'اقتران الهاتف بالتلفاز ومزامنة مكتبة القنوات',
-                      style: TextStyle(
-                        color: AppColors.textMuted,
-                        fontSize: 12,
-                      ),
+                      style: Golden.subtitle(11.5),
                     ),
                   ],
                 ),
               ),
               const Icon(
                 Icons.chevron_left_rounded,
-                color: AppColors.textMuted,
+                color: Golden.gold,
               ),
             ],
           ),
@@ -195,31 +206,29 @@ class PhoneSettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _row(IconData icon, String title, String subtitle) {
+  Widget _row(
+    IconData icon,
+    String title,
+    String subtitle, {
+    Widget? trailing,
+  }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
       child: Row(
         children: [
-          Icon(icon, color: AppColors.accentPrimary, size: 20),
+          _glowIcon(icon, size: 42),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(color: AppColors.textPrimary),
-                ),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
-                    fontSize: 12,
-                  ),
-                ),
+                Text(title, style: Golden.title(14)),
+                const SizedBox(height: 3),
+                Text(subtitle, style: Golden.subtitle(11.5)),
               ],
             ),
           ),
+          if (trailing != null) trailing,
         ],
       ),
     );

@@ -65,7 +65,7 @@ void main() {
     expect(screen, contains('Image.network('));
     expect(screen, contains('Icons.shield_moon_rounded'));
     expect(screen, contains('Icons.home_rounded'));
-    expect(screen, contains('Icons.arrow_back_rounded'));
+    expect(screen, isNot(contains('Icons.arrow_back_rounded')));
     expect(service, contains("card.querySelectorAll('img')"));
     expect(service, contains('_teamLogoUrlsFromCard(card, base)'));
 

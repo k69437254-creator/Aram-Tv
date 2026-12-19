@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/golden_design.dart';
 import '../bein_sports_screen.dart';
 import '../matches/sports_source_picker_screen.dart';
 import 'syria_live_screen.dart';
@@ -26,16 +26,12 @@ class _BroadcastSectionInfo {
     required this.title,
     required this.subtitle,
     required this.icon,
-    required this.accent,
-    required this.gradient,
   });
 
   final _BroadcastDestination destination;
   final String title;
   final String subtitle;
   final IconData icon;
-  final Color accent;
-  final List<Color> gradient;
 }
 
 /// One clean entry point for all live-TV sources on phone and Android TV.
@@ -58,56 +54,42 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       title: 'قنوات آرام',
       subtitle: 'المباريات ومصادر البث الخاصة بآرام',
       icon: Icons.live_tv_rounded,
-      accent: Color(0xFFF0D397),
-      gradient: [Color(0xFF2B261C), Color(0xFF101722)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.openChannels,
       title: 'القنوات المفتوحة',
       subtitle: 'تصفّح مكتبة القنوات المتاحة',
       icon: Icons.tv_rounded,
-      accent: Color(0xFF67D6C4),
-      gradient: [Color(0xFF153331), Color(0xFF101722)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.beinSports,
       title: 'beIN SPORTS',
       subtitle: 'قوائم القنوات الرياضية',
       icon: Icons.sports_soccer_rounded,
-      accent: Color(0xFFE6C77D),
-      gradient: [Color(0xFF302416), Color(0xFF101722)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.vip,
       title: 'VIP2',
       subtitle: 'قنوات مباشرة وسيرفراتها',
       icon: Icons.workspace_premium_rounded,
-      accent: Color(0xFFF0D397),
-      gradient: [Color(0xFF302416), Color(0xFF171827)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.syriaLive,
       title: 'Flash',
       subtitle: 'المباريات المباشرة والقادمة',
       icon: Icons.sports_soccer_rounded,
-      accent: Color(0xFFFF8A80),
-      gradient: [Color(0xFF311F27), Color(0xFF101722)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.arabSports,
       title: 'قنوات رياضية عربية',
       subtitle: 'قنوات رياضية عربية مباشرة',
       icon: Icons.sports_rounded,
-      accent: Color(0xFF67D6C4),
-      gradient: [Color(0xFF153331), Color(0xFF101722)],
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.oscarTv,
       title: 'VIP3',
       subtitle: 'قنوات مباشرة وسيرفراتها',
       icon: Icons.live_tv_rounded,
-      accent: Color(0xFF80CBC4),
-      gradient: [Color(0xFF173331), Color(0xFF101722)],
     ),
   ];
 
@@ -143,136 +125,79 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       return VipScreen(isTv: widget.isTv, onExit: _returnToHub);
     }
     if (selected != null) {
-      return Scaffold(
-        backgroundColor: AppColors.backgroundDeep,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(child: _buildDestination(selected)),
-            PositionedDirectional(
-              top: 6,
-              end: 8,
-              child: SafeArea(
-                bottom: false,
-                child: Material(
-                  color: AppColors.backgroundPanel.withOpacity(0.97),
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    tooltip: 'العودة إلى بث مباشر',
-                    onPressed: _returnToHub,
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                ),
-              ),
-            ),
-          ],
+      // No visible back arrow over any broadcast section; the phone's
+      // system back button steps back to this hub instead of exiting.
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) _returnToHub();
+        },
+        child: Scaffold(
+          backgroundColor: Golden.bg,
+          body: _buildDestination(selected),
         ),
       );
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundDeep,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 1000;
-            return SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                widget.isTv ? 32 : 16,
-                widget.isTv ? 28 : 16,
-                widget.isTv ? 32 : 16,
-                28,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: widget.isTv ? 64 : 52,
-                        height: widget.isTv ? 64 : 52,
-                        decoration: BoxDecoration(
-                          color: AppColors.accentGold.withOpacity(0.12),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: AppColors.accentGold.withOpacity(0.4),
-                          ),
-                        ),
-                        child: Icon(
-                          Icons.live_tv_rounded,
-                          color: AppColors.accentGold,
-                          size: widget.isTv ? 34 : 28,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'بث مباشر',
-                              style: TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: widget.isTv ? 30 : 24,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'اختر القسم الذي تريد مشاهدته',
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: widget.isTv ? 16 : 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: widget.isTv ? 30 : 22),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _sections.length,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: isWide ? 4 : 2,
-                      crossAxisSpacing: widget.isTv ? 18 : 12,
-                      mainAxisSpacing: widget.isTv ? 18 : 12,
-                      childAspectRatio: isWide ? 1.32 : 0.98,
+      backgroundColor: Golden.bg,
+      body: GoldenBackground(
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 1000;
+              return SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  widget.isTv ? 32 : 16,
+                  widget.isTv ? 28 : 16,
+                  widget.isTv ? 32 : 16,
+                  28,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const GoldenHeader(
+                      title: 'بث مباشر',
+                      subtitle: 'اختر القسم الذي تريد مشاهدته',
+                      icon: Icons.live_tv_rounded,
                     ),
-                    itemBuilder: (context, index) {
-                      final section = _sections[index];
-                      return _sectionCard(section);
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
+                    SizedBox(height: widget.isTv ? 30 : 22),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _sections.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: isWide ? 4 : 2,
+                        crossAxisSpacing: widget.isTv ? 18 : 12,
+                        mainAxisSpacing: widget.isTv ? 18 : 12,
+                        childAspectRatio: isWide ? 1.32 : 0.98,
+                      ),
+                      itemBuilder: (context, index) {
+                        final section = _sections[index];
+                        return _sectionCard(section);
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
   }
 
   Widget _sectionCard(_BroadcastSectionInfo section) {
+    final radius = widget.isTv ? 22.0 : 18.0;
     return Material(
       color: Colors.transparent,
-      borderRadius: BorderRadius.circular(widget.isTv ? 22 : 18),
+      borderRadius: BorderRadius.circular(radius),
       child: InkWell(
-        borderRadius: BorderRadius.circular(widget.isTv ? 22 : 18),
+        borderRadius: BorderRadius.circular(radius),
         onTap: () => setState(() => _selectedDestination = section.destination),
         child: Ink(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: AlignmentDirectional.topStart,
-              end: AlignmentDirectional.bottomEnd,
-              colors: section.gradient,
-            ),
-            borderRadius: BorderRadius.circular(widget.isTv ? 22 : 18),
-            border: Border.all(color: section.accent.withOpacity(0.38)),
-          ),
+          decoration: Golden.card(radius: radius),
           child: Padding(
             padding: EdgeInsets.all(widget.isTv ? 20 : 14),
             child: Column(
@@ -282,36 +207,39 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
                   width: widget.isTv ? 58 : 46,
                   height: widget.isTv ? 58 : 46,
                   decoration: BoxDecoration(
-                    color: section.accent.withOpacity(0.12),
                     shape: BoxShape.circle,
+                    gradient: const RadialGradient(
+                      colors: <Color>[Color(0xFF4A3512), Color(0xFF171006)],
+                    ),
+                    border: Border.all(
+                      color: Golden.gold.withOpacity(0.8),
+                      width: 1.3,
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Golden.gold.withOpacity(0.28),
+                        blurRadius: 18,
+                      ),
+                    ],
                   ),
                   child: Icon(
                     section.icon,
-                    color: section.accent,
+                    color: Golden.goldLight,
                     size: widget.isTv ? 32 : 25,
                   ),
                 ),
                 const Spacer(),
-                Text(
+                GoldenText(
                   section.title,
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: widget.isTv ? 21 : 16,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Golden.title(widget.isTv ? 21 : 16),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   section.subtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    height: 1.25,
-                    fontSize: widget.isTv ? 14 : 11,
-                  ),
+                  style: Golden.subtitle(widget.isTv ? 14 : 11),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -319,15 +247,15 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
                     Text(
                       'فتح القسم',
                       style: TextStyle(
-                        color: section.accent,
+                        color: Golden.gold,
                         fontSize: widget.isTv ? 14 : 12,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                     const Spacer(),
                     Icon(
                       Icons.arrow_forward_rounded,
-                      color: section.accent,
+                      color: Golden.gold,
                       size: widget.isTv ? 22 : 19,
                     ),
                   ],

@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/golden_design.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cinema_models.dart';
 import 'cinema_details_screen.dart';
 
 class CinemaSearchScreen extends StatefulWidget {
-  const CinemaSearchScreen({super.key, required this.initialCategory, this.isTv = false});
+  const CinemaSearchScreen({
+    super.key,
+    required this.initialCategory,
+    this.isTv = false,
+  });
   final CinemaCategory initialCategory;
   final bool isTv;
 
@@ -17,19 +21,22 @@ class CinemaSearchScreen extends StatefulWidget {
 }
 
 class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
-  late CinemaCategory _category = widget.initialCategory;
+  /// Null means "search every section".
+  CinemaCategory? _category;
   final TextEditingController _query = TextEditingController();
   final ScrollController _scroll = ScrollController();
   List<CinemaWork> _results = const <CinemaWork>[];
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = false;
+  bool _searched = false;
   String? _error;
   int _page = 1;
 
   @override
   void initState() {
     super.initState();
+    _category = widget.initialCategory;
     _scroll.addListener(_onScroll);
   }
 
@@ -45,6 +52,30 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     if (_scroll.position.extentAfter < 500) unawaited(_loadMore());
   }
 
+  List<CinemaCategory> get _scopeCategories =>
+      _category == null ? CinemaCategory.values : <CinemaCategory>[_category!];
+
+  Future<List<CinemaWork>> _fetchPage(String term, int page) async {
+    final jobs = <Future<List<CinemaWork>>>[];
+    for (final category in _scopeCategories) {
+      for (final connector in CinemaCatalogConnectors.forCategory(category)) {
+        jobs.add(
+          connector.search(term, category, page: page).catchError(
+            (_) => const <CinemaWork>[],
+          ),
+        );
+      }
+    }
+    final responses = await Future.wait(jobs);
+    return responses.expand((value) => value).toList();
+  }
+
+  bool get _scopeHasPaging => _scopeCategories.any(
+        (category) => CinemaCatalogConnectors.forCategory(
+          category,
+        ).any((connector) => connector.id == 'akwam'),
+      );
+
   Future<void> _search({bool reset = true}) async {
     final term = _query.text.trim();
     if (term.isEmpty) {
@@ -52,6 +83,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         _results = const <CinemaWork>[];
         _error = null;
         _hasMore = false;
+        _searched = false;
       });
       return;
     }
@@ -62,22 +94,17 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         _page = 1;
         _results = const <CinemaWork>[];
         _hasMore = false;
+        _searched = true;
       });
     }
     try {
-      final connectors = CinemaCatalogConnectors.forCategory(_category);
-      final responses = await Future.wait(connectors.map(
-        (connector) => connector.search(term, _category, page: _page),
-      ));
-      final seen = <String>{};
-      final items = responses.expand((value) => value)
-          .where((work) => seen.add(work.url)).toList();
+      final items = cleanCinemaWorks(await _fetchPage(term, _page));
       if (!mounted) return;
       setState(() {
         _results = items;
         _loading = false;
         _loadingMore = false;
-        _hasMore = items.isNotEmpty && connectors.any((connector) => connector.id == 'akwam');
+        _hasMore = items.isNotEmpty && _scopeHasPaging;
         _error = null;
       });
     } catch (error) {
@@ -91,21 +118,18 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   }
 
   Future<void> _loadMore() async {
-    if (_loading || _loadingMore || !_hasMore || _query.text.trim().isEmpty) return;
+    if (_loading || _loadingMore || !_hasMore || _query.text.trim().isEmpty) {
+      return;
+    }
     setState(() => _loadingMore = true);
     final next = _page + 1;
     try {
-      final connectors = CinemaCatalogConnectors.forCategory(_category);
-      final responses = await Future.wait(connectors.map(
-        (connector) => connector.search(_query.text.trim(), _category, page: next),
-      ));
-      final seen = _results.map((work) => work.url).toSet();
-      final more = responses.expand((items) => items).where((work) => seen.add(work.url)).toList();
+      final more = await _fetchPage(_query.text.trim(), next);
       if (!mounted) return;
       setState(() {
         _page = next;
-        _results = <CinemaWork>[..._results, ...more];
-        _hasMore = more.isNotEmpty && connectors.any((connector) => connector.id == 'akwam');
+        _results = cleanCinemaWorks(<CinemaWork>[..._results, ...more]);
+        _hasMore = more.isNotEmpty && _scopeHasPaging;
         _loadingMore = false;
       });
     } catch (_) {
@@ -114,165 +138,513 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     }
   }
 
-  Future<void> _selectCategory(CinemaCategory category) async {
+  Future<void> _selectScope(CinemaCategory? category) async {
     if (_category == category) return;
     setState(() => _category = category);
     if (_query.text.trim().isNotEmpty) await _search();
   }
 
+  IconData _categoryIcon(CinemaCategory category) {
+    switch (category) {
+      case CinemaCategory.movie:
+        return Icons.videocam_outlined;
+      case CinemaCategory.series:
+        return Icons.tv_rounded;
+      case CinemaCategory.anime:
+        return Icons.auto_awesome_rounded;
+      case CinemaCategory.cartoon:
+        return Icons.theater_comedy_outlined;
+      case CinemaCategory.asianDrama:
+        return Icons.language_rounded;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: AppColors.backgroundDeep,
-    appBar: AppBar(title: const Text('البحث في السينما')),
-    body: Column(children: <Widget>[
-      Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-        child: TextField(
-          controller: _query,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _search(),
-          style: const TextStyle(color: AppColors.textPrimary),
-          decoration: InputDecoration(
-            hintText: 'ابحث عن فيلم أو مسلسل أو أنمي أو كرتون',
-            prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: IconButton(
-              onPressed: () {
-                _query.clear();
-                setState(() {
-                  _results = const <CinemaWork>[];
-                  _error = null;
-                  _hasMore = false;
-                });
-              },
-              icon: const Icon(Icons.close_rounded),
+  Widget build(BuildContext context) {
+    final horizontal = widget.isTv ? 30.0 : 16.0;
+    return Scaffold(
+      backgroundColor: Golden.bg,
+      body: GoldenBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: <Widget>[
+              Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 0),
+                child: GoldenHeader(
+                  title: 'البحث في السينما',
+                  subtitle: 'ابحث في كل الأقسام أو اختر قسماً محدداً',
+                  icon: Icons.manage_search_rounded,
+                  actions: <Widget>[
+                    GoldenIconButton(
+                      icon: Icons.arrow_forward_rounded,
+                      tooltip: 'رجوع',
+                      onTap: () => Navigator.of(context).maybePop(),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 18, horizontal, 0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: Golden.panelGradient,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Golden.goldDeep.withOpacity(0.65),
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Golden.gold.withOpacity(0.12),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: TextField(
+                    controller: _query,
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _search(),
+                    style: const TextStyle(color: Golden.text, fontSize: 15),
+                    decoration: InputDecoration(
+                      hintText: 'ابحث عن فيلم أو مسلسل أو أنمي أو كرتون',
+                      hintStyle: const TextStyle(color: Golden.faint),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: Golden.gold,
+                      ),
+                      suffixIcon: IconButton(
+                        onPressed: () {
+                          _query.clear();
+                          setState(() {
+                            _results = const <CinemaWork>[];
+                            _error = null;
+                            _hasMore = false;
+                            _searched = false;
+                          });
+                        },
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: Golden.muted,
+                        ),
+                      ),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 16,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 66,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 4),
+                  children: <Widget>[
+                    GoldenPill(
+                      label: 'كل الأقسام',
+                      icon: Icons.apps_rounded,
+                      selected: _category == null,
+                      onTap: () => _selectScope(null),
+                    ),
+                    const SizedBox(width: 9),
+                    for (final category in CinemaCategory.values) ...<Widget>[
+                      GoldenPill(
+                        label: category.labelAr,
+                        icon: _categoryIcon(category),
+                        selected: _category == category,
+                        onTap: () => _selectScope(category),
+                      ),
+                      const SizedBox(width: 9),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 6, horizontal, 10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: _loading ? null : _search,
+                  child: Container(
+                    height: 52,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      gradient: Golden.goldGradient,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: Golden.gold.withOpacity(0.35),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (_loading)
+                          const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: Color(0xFF2A1C05),
+                            ),
+                          )
+                        else
+                          const Icon(
+                            Icons.search_rounded,
+                            color: Color(0xFF2A1C05),
+                          ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _category == null
+                              ? 'ابحث في كل الأقسام'
+                              : 'ابحث في ${_category!.labelAr}',
+                          style: const TextStyle(
+                            color: Color(0xFF2A1C05),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(child: _buildResults(horizontal)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildResults(double horizontal) {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: Golden.gold),
+      );
+    }
+    if (_error != null && _results.isEmpty) {
+      return _SearchMessage(
+        title: 'تعذر إكمال البحث',
+        message: _error!,
+        action: _search,
+      );
+    }
+    if (_results.isEmpty) {
+      return _SearchMessage(
+        title: _searched ? 'لا توجد نتائج' : 'ابحث عن عمل',
+        message: _searched
+            ? 'لم تُرجع المصادر نتائج مطابقة لهذا العنوان في النطاق المختار.'
+            : 'اختر كل الأقسام أو قسماً محدداً ثم اكتب اسم العمل.',
+      );
+    }
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.fromLTRB(horizontal, 4, horizontal, 8),
+          child: GoldenSectionTitle(
+            'نتائج البحث',
+            trailing: Text(
+              '${_results.length} عمل',
+              style: const TextStyle(
+                color: Golden.gold,
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+              ),
             ),
           ),
         ),
-      ),
-      SizedBox(
-        height: 50,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          children: <Widget>[
-            for (final category in CinemaCategory.values) ...<Widget>[
-              ChoiceChip(
-                label: Text(category.labelAr),
-                selected: _category == category,
-                onSelected: (_) => _selectCategory(category),
-              ),
-              const SizedBox(width: 7),
-            ],
-          ],
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-        child: SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: _loading ? null : _search,
-            icon: const Icon(Icons.search_rounded),
-            label: const Text('ابحث في المصادر المتصلة'),
+        Expanded(
+          child: GridView.builder(
+            controller: _scroll,
+            padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 28),
+            itemCount: _results.length + (_loadingMore ? 1 : 0),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: widget.isTv ? 5 : 3,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 16,
+              childAspectRatio: widget.isTv ? 0.56 : 0.50,
+            ),
+            itemBuilder: (context, index) {
+              if (index >= _results.length) {
+                return const Center(
+                  child: CircularProgressIndicator(color: Golden.gold),
+                );
+              }
+              final work = _results[index];
+              return _SearchWorkCard(
+                work: work,
+                showCategory: _category == null,
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => CinemaDetailsScreen(work: work),
+                  ),
+                ),
+              );
+            },
           ),
         ),
-      ),
-      Expanded(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator(color: AppColors.accentPrimary))
-            : _error != null && _results.isEmpty
-                ? _SearchMessage(title: 'تعذر إكمال البحث', message: _error!, action: _search)
-                : _results.isEmpty
-                    ? _SearchMessage(
-                        title: _query.text.trim().isEmpty ? 'ابحث عن عمل' : 'لا توجد نتائج',
-                        message: _query.text.trim().isEmpty
-                            ? 'تُرسل عبارة البحث إلى موصل المصدر وتُعرض النتائج التي يرجعها فعليًا.'
-                            : 'لم يُرجع المصدر نتائج مطابقة لهذا العنوان والتصنيف.',
-                      )
-                    : GridView.builder(
-                        controller: _scroll,
-                        padding: const EdgeInsets.all(14),
-                        itemCount: _results.length + (_loadingMore ? 1 : 0),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: widget.isTv ? 5 : 3,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 12,
-                          childAspectRatio: 0.58,
-                        ),
-                        itemBuilder: (context, index) {
-                          if (index >= _results.length) {
-                            return const Center(child: CircularProgressIndicator());
-                          }
-                          final work = _results[index];
-                          return _SearchWorkCard(
-                            work: work,
-                            onTap: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
-                              builder: (_) => CinemaDetailsScreen(work: work),
-                            )),
-                          );
-                        },
-                      ),
-      ),
-    ]),
-  );
+      ],
+    );
+  }
 }
 
 class _SearchWorkCard extends StatelessWidget {
-  const _SearchWorkCard({required this.work, required this.onTap});
+  const _SearchWorkCard({
+    required this.work,
+    required this.onTap,
+    required this.showCategory,
+  });
   final CinemaWork work;
   final VoidCallback onTap;
+  final bool showCategory;
+
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(13),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
-      Expanded(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: work.posterUrl != null && work.posterUrl!.startsWith('http')
-              ? Image.network(work.posterUrl!, fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const _SearchPosterFallback())
-              : const _SearchPosterFallback(),
-        ),
+  Widget build(BuildContext context) {
+    final rating = sanitizeCinemaRating(work.rating);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Golden.goldDeep.withOpacity(0.70),
+                  width: 1.2,
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Golden.goldDeep.withOpacity(0.18),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Stack(
+                children: <Widget>[
+                  Positioned.fill(
+                    child: _SearchPoster(work: work),
+                  ),
+                  PositionedDirectional(
+                    top: 7,
+                    start: 7,
+                    child: _Badge(text: work.providerId),
+                  ),
+                  if (rating != null)
+                    PositionedDirectional(
+                      bottom: 7,
+                      end: 7,
+                      child: _Badge(
+                        text: rating.toStringAsFixed(1),
+                        icon: Icons.star_rounded,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            work.displayTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Golden.text,
+              fontWeight: FontWeight.w800,
+              fontSize: 12.5,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            showCategory
+                ? work.category.labelAr
+                : (work.year?.toString() ?? work.category.labelAr),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Color(0xFFB8A888), fontSize: 10.5),
+          ),
+        ],
       ),
-      const SizedBox(height: 6),
-      Text(work.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-        style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800, fontSize: 11)),
-      Text(work.providerId, style: const TextStyle(color: AppColors.textMuted, fontSize: 9)),
-    ]),
-  );
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({required this.text, this.icon});
+  final String text;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.74),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Golden.goldDeep.withOpacity(0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (icon != null) ...<Widget>[
+              Icon(icon, color: const Color(0xFFF6C453), size: 13),
+              const SizedBox(width: 3),
+            ],
+            Text(
+              text,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _SearchPoster extends StatefulWidget {
+  const _SearchPoster({required this.work});
+  final CinemaWork work;
+
+  @override
+  State<_SearchPoster> createState() => _SearchPosterState();
+}
+
+class _SearchPosterState extends State<_SearchPoster> {
+  String? _resolvedUrl;
+  bool _resolveStarted = false;
+  bool _primaryFailed = false;
+
+  void _resolveFallback() {
+    if (_resolveStarted) return;
+    _resolveStarted = true;
+    CinemaPosterResolver.resolve(widget.work).then((url) {
+      if (mounted && url != null && url.startsWith('http')) {
+        setState(() => _resolvedUrl = url);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = widget.work.posterUrl?.trim() ?? '';
+    final value = _resolvedUrl ??
+        (!_primaryFailed && primary.startsWith('http') ? primary : '');
+    if (value.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _resolveFallback();
+      });
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(15),
+      child: value.startsWith('http')
+          ? Image.network(
+              value,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) {
+                if (_resolvedUrl == null && !_primaryFailed) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      setState(() => _primaryFailed = true);
+                      _resolveFallback();
+                    }
+                  });
+                }
+                return const _SearchPosterFallback();
+              },
+            )
+          : const _SearchPosterFallback(),
+    );
+  }
 }
 
 class _SearchPosterFallback extends StatelessWidget {
   const _SearchPosterFallback();
   @override
   Widget build(BuildContext context) => Container(
-    color: AppColors.backgroundElevated,
-    alignment: Alignment.center,
-    child: const Icon(Icons.movie_outlined, color: AppColors.accentGold, size: 28),
-  );
+        decoration: const BoxDecoration(gradient: Golden.panelGradient),
+        alignment: Alignment.center,
+        child: const Icon(
+          Icons.movie_outlined,
+          color: Golden.gold,
+          size: 30,
+        ),
+      );
 }
 
 class _SearchMessage extends StatelessWidget {
-  const _SearchMessage({required this.title, required this.message, this.action});
+  const _SearchMessage({
+    required this.title,
+    required this.message,
+    this.action,
+  });
   final String title;
   final String message;
   final VoidCallback? action;
+
   @override
-  Widget build(BuildContext context) => Center(child: Padding(
-    padding: const EdgeInsets.all(24),
-    child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-      const Icon(Icons.manage_search_rounded, color: AppColors.accentGold, size: 45),
-      const SizedBox(height: 10),
-      Text(title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 7),
-      Text(message, textAlign: TextAlign.center,
-        style: const TextStyle(color: AppColors.textMuted, fontSize: 11, height: 1.4)),
-      if (action != null) ...<Widget>[
-        const SizedBox(height: 12),
-        OutlinedButton(onPressed: action, child: const Text('إعادة المحاولة')),
-      ],
-    ]),
-  ));
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 84,
+                height: 84,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const RadialGradient(
+                    colors: <Color>[Color(0xFF4A3512), Color(0xFF171006)],
+                  ),
+                  border: Border.all(color: Golden.gold.withOpacity(0.7)),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                        color: Golden.gold.withOpacity(0.22), blurRadius: 22),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.manage_search_rounded,
+                  color: Color(0xFFFFD98A),
+                  size: 40,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(title, style: Golden.title(17)),
+              const SizedBox(height: 7),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: Golden.subtitle(12),
+              ),
+              if (action != null) ...<Widget>[
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  onPressed: action,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Golden.gold,
+                    side: BorderSide(color: Golden.goldDeep.withOpacity(0.7)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text('إعادة المحاولة'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
 }

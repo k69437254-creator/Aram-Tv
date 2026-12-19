@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/golden_design.dart';
 import '../../../data/models/models.dart';
 import '../../../services/vip/vip_stream_headers.dart';
 import '../../../services/vip/yacine_tv_service.dart';
@@ -141,9 +141,8 @@ class _VipScreenState extends ConsumerState<VipScreen> {
     setState(() {
       _error = null;
       _loading = false;
-      _page = _page == _VipPage.servers
-          ? _VipPage.channels
-          : _VipPage.categories;
+      _page =
+          _page == _VipPage.servers ? _VipPage.channels : _VipPage.categories;
     });
   }
 
@@ -180,17 +179,13 @@ class _VipScreenState extends ConsumerState<VipScreen> {
       _error = null;
     });
     try {
-      final satellite = await ref
-          .read(satelliteRepoProvider)
-          .upsert(
+      final satellite = await ref.read(satelliteRepoProvider).upsert(
             id: 'sat_yacine_vip',
             name: 'VIP2',
             orbitalPosition: 0,
             isEnabled: true,
           );
-      final transponder = await ref
-          .read(transponderRepoProvider)
-          .upsert(
+      final transponder = await ref.read(transponderRepoProvider).upsert(
             id: 'tp_yacine_vip',
             satelliteId: satellite.id,
             frequencyMhz: 0,
@@ -204,9 +199,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
       final channelId = YacineTvService.stableChannelId(
         '${selectedChannel.id}|${stream.url}',
       );
-      await ref
-          .read(channelRepoProvider)
-          .upsert(
+      await ref.read(channelRepoProvider).upsert(
             id: channelId,
             name: selectedChannel.name,
             transponderId: transponder.id,
@@ -242,6 +235,13 @@ class _VipScreenState extends ConsumerState<VipScreen> {
     return null;
   }
 
+  /// Display-only guard so a literal "null" from the source is never shown.
+  String _displayName(String? value, String fallback) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty || text.toLowerCase() == 'null') return fallback;
+    return text;
+  }
+
   String _messageFrom(Object error) {
     if (error is YacineTvException) return error.message;
     return 'تعذّر تحميل بيانات القنوات حالياً. تحقق من الاتصال ثم أعد المحاولة.';
@@ -251,50 +251,87 @@ class _VipScreenState extends ConsumerState<VipScreen> {
   Widget build(BuildContext context) {
     final title = switch (_page) {
       _VipPage.categories => 'VIP2',
-      _VipPage.channels => _selectedCategory?.name ?? 'قنوات VIP',
-      _VipPage.servers => _selectedChannel?.name ?? 'سيرفرات التشغيل',
+      _VipPage.channels => _displayName(_selectedCategory?.name, 'قنوات VIP'),
+      _VipPage.servers =>
+        _displayName(_selectedChannel?.name, 'سيرفرات التشغيل'),
+    };
+    final subtitle = switch (_page) {
+      _VipPage.categories => 'تصفّح الأقسام والقنوات المتاحة',
+      _VipPage.channels => 'اختر قناة لعرض سيرفرات التشغيل',
+      _VipPage.servers => 'اختر سيرفراً لبدء البث',
+    };
+    final headerIcon = switch (_page) {
+      _VipPage.categories => Icons.workspace_premium_rounded,
+      _VipPage.channels => Icons.live_tv_rounded,
+      _VipPage.servers => Icons.play_circle_fill_rounded,
     };
 
-    return Scaffold(
-      backgroundColor: AppColors.backgroundDeep,
-      appBar: AppBar(
-        backgroundColor: AppColors.backgroundDeep,
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        leading: IconButton(
-          tooltip: _page == _VipPage.categories ? 'رجوع' : 'القسم السابق',
-          onPressed: _goBackInsideVip,
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'تحديث مصدر القنوات',
-            onPressed: _loading ? null : _refreshApiSource,
-            icon: const Icon(Icons.sync_rounded),
-          ),
-          IconButton(
-            tooltip: 'تحديث',
-            onPressed: _loading ? null : _retryCurrentPage,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: AppColors.accentGold),
-                  SizedBox(height: 14),
-                  Text(
-                    'جارٍ جلب القنوات…',
-                    style: TextStyle(color: AppColors.textSecondary),
+    // No visible back button: the phone/system back still steps back inside
+    // VIP (servers -> channels -> categories) and only leaves the screen
+    // from the categories page, exactly as before.
+    return PopScope(
+      canPop: _page == _VipPage.categories && widget.onExit == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBackInsideVip();
+      },
+      child: Scaffold(
+        backgroundColor: Golden.bg,
+        body: GoldenBackground(
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    widget.isTv ? 36 : 16,
+                    16,
+                    widget.isTv ? 36 : 16,
+                    10,
                   ),
-                ],
-              ),
-            )
-          : _error != null
-          ? _buildError()
-          : _buildContent(),
+                  child: GoldenHeader(
+                    title: title,
+                    subtitle: subtitle,
+                    icon: headerIcon,
+                    actions: [
+                      GoldenIconButton(
+                        icon: Icons.sync_rounded,
+                        tooltip: 'تحديث مصدر القنوات',
+                        onTap: _loading ? null : _refreshApiSource,
+                      ),
+                      GoldenIconButton(
+                        icon: Icons.refresh_rounded,
+                        tooltip: 'تحديث',
+                        onTap: _loading ? null : _retryCurrentPage,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: _loading
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(
+                                color: Golden.gold,
+                              ),
+                              const SizedBox(height: 14),
+                              Text(
+                                'جارٍ جلب القنوات…',
+                                style: Golden.subtitle(13),
+                              ),
+                            ],
+                          ),
+                        )
+                      : _error != null
+                          ? _buildError()
+                          : _buildContent(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -304,36 +341,74 @@ class _VipScreenState extends ConsumerState<VipScreen> {
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.cloud_off_rounded,
-                color: AppColors.accentGold,
-                size: 54,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  height: 1.5,
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: Golden.card(radius: 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const RadialGradient(
+                      colors: <Color>[Color(0xFF4A3512), Golden.panel],
+                    ),
+                    border: Border.all(
+                      color: Golden.gold.withOpacity(0.8),
+                      width: 1.3,
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Golden.gold.withOpacity(0.25),
+                        blurRadius: 18,
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.cloud_off_rounded,
+                    color: Golden.goldLight,
+                    size: 36,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: _retryCurrentPage,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('إعادة المحاولة'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _refreshApiSource,
-                icon: const Icon(Icons.sync_rounded),
-                label: const Text('تحديث مصدر القنوات'),
-              ),
-            ],
+                const SizedBox(height: 16),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: Golden.subtitle(14),
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: _retryCurrentPage,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('إعادة المحاولة'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Golden.gold,
+                    foregroundColor: const Color(0xFF2A1C05),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _refreshApiSource,
+                  icon: const Icon(Icons.sync_rounded),
+                  label: const Text('تحديث مصدر القنوات'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Golden.goldLight,
+                    side: BorderSide(
+                      color: Golden.goldDeep.withOpacity(0.7),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -349,10 +424,11 @@ class _VipScreenState extends ConsumerState<VipScreen> {
           itemBuilder: (index) {
             final item = _categories[index];
             return _buildTile(
-              title: item.name,
+              title: _displayName(item.name, 'قسم VIP'),
               subtitle: 'تصفّح القنوات المتاحة',
               logoUrl: item.logoUrl,
               icon: Icons.folder_special_rounded,
+              autofocus: widget.isTv && index == 0,
               onTap: () => _openCategory(item),
             );
           },
@@ -364,7 +440,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
           itemBuilder: (index) {
             final item = _channels[index];
             return _buildTile(
-              title: item.name,
+              title: _displayName(item.name, 'قناة مباشرة'),
               subtitle: 'اضغط لعرض سيرفرات التشغيل',
               logoUrl: item.logoUrl,
               icon: Icons.live_tv_rounded,
@@ -379,7 +455,7 @@ class _VipScreenState extends ConsumerState<VipScreen> {
           itemBuilder: (index) {
             final item = _streams[index];
             return _buildTile(
-              title: item.name,
+              title: _displayName(item.name, 'سيرفر تشغيل'),
               subtitle: _launchingStream
                   ? 'جارٍ فتح المشغّل…'
                   : 'اختر هذا السيرفر لبدء البث',
@@ -389,9 +465,15 @@ class _VipScreenState extends ConsumerState<VipScreen> {
                   ? const SizedBox(
                       width: 22,
                       height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Golden.gold,
+                      ),
                     )
-                  : const Icon(Icons.chevron_right_rounded),
+                  : const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Golden.gold,
+                    ),
             );
           },
         );
@@ -407,10 +489,25 @@ class _VipScreenState extends ConsumerState<VipScreen> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(
-            emptyMessage,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textSecondary),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+            decoration: Golden.card(radius: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.live_tv_rounded,
+                  color: Golden.gold,
+                  size: 36,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  emptyMessage,
+                  textAlign: TextAlign.center,
+                  style: Golden.subtitle(13.5),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -433,43 +530,42 @@ class _VipScreenState extends ConsumerState<VipScreen> {
     required IconData icon,
     required VoidCallback? onTap,
     Widget? trailing,
+    bool autofocus = false,
   }) {
     final logo = logoUrl?.trim();
+    final hasLogo =
+        logo != null && logo.isNotEmpty && logo.toLowerCase() != 'null';
     final fallback = Container(
-      color: AppColors.backgroundPanel,
-      alignment: Alignment.center,
-      child: Icon(
-        icon,
-        color: AppColors.accentGold,
-        size: widget.isTv ? 32 : 26,
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          colors: <Color>[Color(0xFF4A3512), Golden.panel],
+        ),
       ),
+      alignment: Alignment.center,
+      child: Icon(icon, color: Golden.gold, size: widget.isTv ? 32 : 26),
     );
     return Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF202A3A), Color(0xFF101824)],
-        ),
-        borderRadius: BorderRadius.circular(widget.isTv ? 20 : 16),
-        border: Border.all(color: AppColors.goldHairline.withOpacity(0.38)),
-      ),
-      child: ListTile(
-        autofocus:
-            widget.isTv &&
-            _page == _VipPage.categories &&
-            _categories.isNotEmpty &&
-            title == _categories.first.name,
-        contentPadding: EdgeInsets.symmetric(
-          horizontal: widget.isTv ? 20 : 12,
-          vertical: widget.isTv ? 10 : 4,
-        ),
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
+      decoration: Golden.card(radius: widget.isTv ? 22 : 18),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(widget.isTv ? 22 : 18),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          autofocus: autofocus,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: widget.isTv ? 20 : 12,
+            vertical: widget.isTv ? 10 : 4,
+          ),
+          leading: Container(
             width: widget.isTv ? 64 : 50,
             height: widget.isTv ? 64 : 50,
-            child: logo == null || logo.isEmpty
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: Golden.panel,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Golden.goldDeep.withOpacity(0.55)),
+            ),
+            child: !hasLogo
                 ? fallback
                 : Image.network(
                     logo,
@@ -477,36 +573,25 @@ class _VipScreenState extends ConsumerState<VipScreen> {
                     errorBuilder: (_, __, ___) => fallback,
                   ),
           ),
-        ),
-        title: Text(
-          title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontWeight: FontWeight.w800,
-            fontSize: widget.isTv ? 19 : 15,
-          ),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            subtitle,
+          title: Text(
+            title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
+            style: Golden.title(widget.isTv ? 19 : 15),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              subtitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Golden.subtitle(12),
             ),
           ),
+          trailing: trailing ??
+              const Icon(Icons.chevron_right_rounded, color: Golden.gold),
+          onTap: onTap,
         ),
-        trailing:
-            trailing ??
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: AppColors.accentGold,
-            ),
-        onTap: onTap,
       ),
     );
   }

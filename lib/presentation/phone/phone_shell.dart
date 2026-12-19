@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/constants.dart';
 import '../broadcast/live_broadcast_screen.dart';
 import '../cinema/cinema_screen.dart';
@@ -66,177 +65,142 @@ class _PhoneShellState extends State<PhoneShell> {
       const AnnouncementsScreen(),
       const PhoneSettingsScreen(),
     ];
-    return Scaffold(
-      extendBody: true,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onHorizontalDragStart: _onHorizontalDragStart,
-              onHorizontalDragUpdate: _onHorizontalDragUpdate,
-              onHorizontalDragEnd: _onHorizontalDragEnd,
-              child: IndexedStack(index: _index, children: screens),
-            ),
-          ),
-          if (_index != 0)
-            PositionedDirectional(
-              top: 8,
-              end: 12,
-              child: SafeArea(
-                bottom: false,
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: const RadialGradient(
-                      colors: <Color>[Color(0xFF241B0E), Color(0xFF100C07)],
-                    ),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: const Color(0xFFC99635).withOpacity(0.65),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.24),
-                        blurRadius: 15,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
+    // System back: a pushed page above the shell pops normally; on a
+    // non-home tab it returns to the home tab; only the home tab exits.
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _index != 0) _selectTab(0);
+      },
+      child: Scaffold(
+        extendBody: true,
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: _onHorizontalDragStart,
+          onHorizontalDragUpdate: _onHorizontalDragUpdate,
+          onHorizontalDragEnd: _onHorizontalDragEnd,
+          child: IndexedStack(index: _index, children: screens),
+        ),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
+                ),
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(
+                  color: const Color(0xFFC99635).withOpacity(0.55),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.38),
+                    blurRadius: 25,
+                    offset: const Offset(0, 8),
                   ),
-                  child: IconButton(
-                    tooltip: 'الرجوع إلى قنوات آرام',
-                    onPressed: () => _selectTab(0),
-                    icon: const Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Icon(
-                        Icons.chevron_left_rounded,
-                        size: 24,
-                        color: Color(0xFFF0D397),
-                      ),
-                    ),
+                  BoxShadow(
+                    color: const Color(0xFFF0C96A).withOpacity(0.10),
+                    blurRadius: 18,
+                    spreadRadius: 1,
                   ),
-                ),
+                ],
               ),
-            ),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
-              ),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: const Color(0xFFC99635).withOpacity(0.55),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.38),
-                  blurRadius: 25,
-                  offset: const Offset(0, 8),
-                ),
-                BoxShadow(
-                  color: const Color(0xFFF0C96A).withOpacity(0.10),
-                  blurRadius: 18,
-                  spreadRadius: 1,
-                ),
-              ],
-            ),
-            child: Row(
-              children: List.generate(_items.length, (i) {
-                final item = _items[i];
-                final active = i == _index;
-                return Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: Semantics(
-                      button: true,
-                      selected: active,
-                      label: Strings.of(item.labelKey),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => _selectTab(i),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 8,
-                              horizontal: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: active
-                                  ? const LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: <Color>[
-                                        Color(0xFF4A3512),
-                                        Color(0xFF241806),
-                                      ],
-                                    )
-                                  : null,
-                              color: active ? null : Colors.transparent,
-                              borderRadius: BorderRadius.circular(19),
-                              border: Border.all(
-                                color: active
-                                    ? const Color(0xFFF0C96A).withOpacity(0.85)
-                                    : Colors.transparent,
+              child: Row(
+                children: List.generate(_items.length, (i) {
+                  final item = _items[i];
+                  final active = i == _index;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Semantics(
+                        button: true,
+                        selected: active,
+                        label: Strings.of(item.labelKey),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: () => _selectTab(i),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 8,
+                                horizontal: 2,
                               ),
-                              boxShadow: active
-                                  ? <BoxShadow>[
-                                      BoxShadow(
-                                        color: const Color(0xFFF0C96A)
-                                            .withOpacity(0.22),
-                                        blurRadius: 16,
-                                      ),
-                                    ]
-                                  : const <BoxShadow>[],
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AnimatedScale(
-                                  scale: active ? 1.05 : 1.0,
-                                  duration: const Duration(milliseconds: 180),
-                                  child: Icon(
-                                    item.icon,
-                                    color: active
-                                        ? const Color(0xFFFFD98A)
-                                        : const Color(0xFFC9B99A),
-                                    size: 23,
-                                  ),
+                              decoration: BoxDecoration(
+                                gradient: active
+                                    ? const LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: <Color>[
+                                          Color(0xFF4A3512),
+                                          Color(0xFF241806),
+                                        ],
+                                      )
+                                    : null,
+                                color: active ? null : Colors.transparent,
+                                borderRadius: BorderRadius.circular(19),
+                                border: Border.all(
+                                  color: active
+                                      ? const Color(0xFFF0C96A)
+                                          .withOpacity(0.85)
+                                      : Colors.transparent,
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  Strings.of(item.labelKey),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: active
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: active
-                                        ? const Color(0xFFFFD98A)
-                                        : const Color(0xFFC9B99A),
+                                boxShadow: active
+                                    ? <BoxShadow>[
+                                        BoxShadow(
+                                          color: const Color(0xFFF0C96A)
+                                              .withOpacity(0.22),
+                                          blurRadius: 16,
+                                        ),
+                                      ]
+                                    : const <BoxShadow>[],
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AnimatedScale(
+                                    scale: active ? 1.05 : 1.0,
+                                    duration: const Duration(milliseconds: 180),
+                                    child: Icon(
+                                      item.icon,
+                                      color: active
+                                          ? const Color(0xFFFFD98A)
+                                          : const Color(0xFFC9B99A),
+                                      size: 23,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    Strings.of(item.labelKey),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: active
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: active
+                                          ? const Color(0xFFFFD98A)
+                                          : const Color(0xFFC9B99A),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              }),
+                  );
+                }),
+              ),
             ),
           ),
         ),

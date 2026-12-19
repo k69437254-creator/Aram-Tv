@@ -3,12 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/golden_design.dart';
 import '../../../core/utils/constants.dart';
 import '../../../data/models/models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
-import '../../widgets/common_widgets.dart';
 import '../player/phone_player_screen.dart';
 import 'iptv_import_screen.dart';
 
@@ -103,21 +102,19 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
     final internetCount = allChannels
         .where((channel) => channel.transponderId == 'tp_iptv_internet')
         .length;
-    final internetChannels =
-        allChannels
-            .where((channel) => channel.transponderId == 'tp_iptv_internet')
-            .toList()
-          ..sort((a, b) {
-            final aBuiltIn = a.id.startsWith('ch_');
-            final bBuiltIn = b.id.startsWith('ch_');
-            if (aBuiltIn != bBuiltIn) return aBuiltIn ? -1 : 1;
-            return aBuiltIn
-                ? a.sortOrder.compareTo(b.sortOrder)
-                : b.sortOrder.compareTo(a.sortOrder);
-          });
-    final favoriteChannels = allChannels
-        .where((channel) => channel.isFavorite)
-        .toList();
+    final internetChannels = allChannels
+        .where((channel) => channel.transponderId == 'tp_iptv_internet')
+        .toList()
+      ..sort((a, b) {
+        final aBuiltIn = a.id.startsWith('ch_');
+        final bBuiltIn = b.id.startsWith('ch_');
+        if (aBuiltIn != bBuiltIn) return aBuiltIn ? -1 : 1;
+        return aBuiltIn
+            ? a.sortOrder.compareTo(b.sortOrder)
+            : b.sortOrder.compareTo(a.sortOrder);
+      });
+    final favoriteChannels =
+        allChannels.where((channel) => channel.isFavorite).toList();
 
     final List<Channel> channels;
     if (_favoritesOnly) {
@@ -131,278 +128,316 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
     final isPaired =
         ref.watch(pairingConnectionStateProvider).name == 'connected';
 
-    return SafeArea(
-      bottom: false,
-      child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 13, 16, 8),
-              child: Row(
-                children: [
-                  Image.asset(
-                    'assets/images/aram_tv_logo.jpg',
-                    width: 64,
-                    height: 64,
-                    fit: BoxFit.contain,
-                    semanticLabel: 'ARAM TV',
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          AppConstants.appNameAr,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.25,
-                            color: AppColors.textPrimary,
-                          ),
+    return GoldenBackground(
+      child: SafeArea(
+        bottom: false,
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 13, 16, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 58,
+                      height: 58,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const RadialGradient(
+                          colors: <Color>[
+                            Color(0xFF4A3512),
+                            Color(0xFF171006),
+                          ],
                         ),
-                        const SizedBox(height: 1),
-                        const Text(
-                          'مكتبة المشاهدة الذكية',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textMuted,
-                          ),
+                        border: Border.all(
+                          color: Golden.gold.withOpacity(0.8),
+                          width: 1.3,
                         ),
-                      ],
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: Golden.gold.withOpacity(0.28),
+                            blurRadius: 18,
+                          ),
+                        ],
+                      ),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'assets/images/aram_tv_logo.jpg',
+                          width: 58,
+                          height: 58,
+                          fit: BoxFit.cover,
+                          semanticLabel: 'ARAM TV',
+                        ),
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'البحث عن القنوات',
-                    onPressed: () => unawaited(_openChannelSearch(allChannels)),
-                    icon: const Icon(
-                      Icons.search_rounded,
-                      color: AppColors.accentPrimary,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GoldenText(
+                            AppConstants.appNameAr,
+                            maxLines: 1,
+                            style: Golden.title(21),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            'مكتبة المشاهدة الذكية',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Golden.subtitle(10),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'تحديث مكتبة القنوات',
-                    onPressed: _openIptvImport,
-                    icon: const Icon(
-                      Icons.cloud_download_rounded,
-                      color: AppColors.accentPrimary,
+                    GoldenIconButton(
+                      icon: Icons.search_rounded,
+                      tooltip: 'البحث عن القنوات',
+                      size: 40,
+                      onTap: () => unawaited(_openChannelSearch(allChannels)),
                     ),
-                  ),
-                  _CastButton(connected: isPaired),
-                ],
+                    const SizedBox(width: 9),
+                    GoldenIconButton(
+                      icon: Icons.cloud_download_rounded,
+                      tooltip: 'تحديث مكتبة القنوات',
+                      size: 40,
+                      onTap: _openIptvImport,
+                    ),
+                    const SizedBox(width: 9),
+                    _CastButton(connected: isPaired),
+                  ],
+                ),
               ),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 52,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                children: [
-                  ChoiceChip(
-                    label: Text('كل القنوات (${allChannels.length})'),
-                    selected: !_internetOnly && !_favoritesOnly,
-                    onSelected: (selected) {
-                      if (selected) {
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 58,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  children: [
+                    GoldenPill(
+                      label: 'كل القنوات (${allChannels.length})',
+                      icon: Icons.live_tv_rounded,
+                      selected: !_internetOnly && !_favoritesOnly,
+                      onTap: () {
                         setState(() {
                           _internetOnly = false;
                           _favoritesOnly = false;
                         });
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: Text('المفضلة (${favoriteChannels.length})'),
-                    selected: _favoritesOnly,
-                    onSelected: (selected) {
-                      if (selected) {
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    GoldenPill(
+                      label: 'المفضلة (${favoriteChannels.length})',
+                      icon: Icons.favorite_rounded,
+                      selected: _favoritesOnly,
+                      onTap: () {
                         setState(() {
                           _internetOnly = false;
                           _favoritesOnly = true;
                         });
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: Text('قنوات إضافية ($internetCount)'),
-                    selected: _internetOnly && !_favoritesOnly,
-                    onSelected: (selected) {
-                      setState(() {
-                        _internetOnly = selected;
-                        _favoritesOnly = false;
-                      });
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _favoritesOnly ? 'قنوات المفضلة' : 'القنوات المتاحة',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
+                      },
                     ),
-                  ),
-                  Text(
-                    '${channels.length} قناة',
-                    style: const TextStyle(
-                      color: AppColors.accentPrimary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (channels.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-                child: Column(
-                  children: [
-                    const Icon(
-                      Icons.live_tv_rounded,
-                      color: AppColors.textMuted,
-                      size: 42,
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      _favoritesOnly
-                          ? 'لم تضف أي قناة إلى المفضلة بعد.'
-                          : (_internetOnly
-                                ? 'لا توجد قنوات إضافية ضمن هذا الفلتر. حدّث مكتبة القنوات للمحاولة مجدداً.'
-                                : 'لا توجد قنوات ضمن الفلتر الحالي.'),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: _openIptvImport,
-                      icon: const Icon(Icons.cloud_download_rounded),
-                      label: const Text('تحديث مكتبة القنوات'),
+                    const SizedBox(width: 8),
+                    GoldenPill(
+                      label: 'قنوات إضافية ($internetCount)',
+                      icon: Icons.playlist_add_rounded,
+                      selected: _internetOnly && !_favoritesOnly,
+                      onTap: () {
+                        setState(() {
+                          _internetOnly = !_internetOnly;
+                          _favoritesOnly = false;
+                        });
+                      },
                     ),
                   ],
                 ),
               ),
-            )
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final channel = channels[index];
-                final logoUrl = channel.logoUrl?.trim();
-                final fallbackLogo = Container(
-                  color: AppColors.backgroundPanel,
-                  alignment: Alignment.center,
-                  child: const Icon(
-                    Icons.live_tv_rounded,
-                    color: AppColors.accentPrimary,
-                    size: 25,
-                  ),
-                );
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF172433), Color(0xFF0D1420)],
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: AppColors.goldHairline.withOpacity(0.28),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.20),
-                          blurRadius: 17,
-                          offset: const Offset(0, 7),
-                        ),
-                      ],
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                child: GoldenSectionTitle(
+                  _favoritesOnly ? 'قنوات المفضلة' : 'القنوات المتاحة',
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
                     ),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 3,
+                    decoration: BoxDecoration(
+                      gradient: Golden.panelGradient,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: Golden.goldDeep.withOpacity(0.55),
                       ),
-                      leading: ClipRRect(
-                        borderRadius: BorderRadius.circular(13),
-                        child: SizedBox(
+                    ),
+                    child: Text(
+                      '${channels.length} قناة',
+                      style: const TextStyle(
+                        color: Golden.gold,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (channels.isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const RadialGradient(
+                            colors: <Color>[
+                              Color(0xFF4A3512),
+                              Color(0xFF171006),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: Golden.gold.withOpacity(0.8),
+                            width: 1.3,
+                          ),
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: Golden.gold.withOpacity(0.28),
+                              blurRadius: 18,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.live_tv_rounded,
+                          color: Golden.goldLight,
+                          size: 34,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        _favoritesOnly
+                            ? 'لم تضف أي قناة إلى المفضلة بعد.'
+                            : (_internetOnly
+                                ? 'لا توجد قنوات إضافية ضمن هذا الفلتر. حدّث مكتبة القنوات للمحاولة مجدداً.'
+                                : 'لا توجد قنوات ضمن الفلتر الحالي.'),
+                        textAlign: TextAlign.center,
+                        style: Golden.subtitle(13),
+                      ),
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                        onPressed: _openIptvImport,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Golden.gold,
+                          side: BorderSide(
+                            color: Golden.goldDeep.withOpacity(0.7),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        icon: const Icon(Icons.cloud_download_rounded),
+                        label: const Text('تحديث مكتبة القنوات'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              SliverList(
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final channel = channels[index];
+                  final logoUrl = channel.logoUrl?.trim();
+                  final fallbackLogo = Container(
+                    color: Golden.panel,
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.live_tv_rounded,
+                      color: Golden.gold,
+                      size: 25,
+                    ),
+                  );
+
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: Container(
+                      decoration: Golden.card(radius: 20),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 3,
+                        ),
+                        leading: Container(
                           width: 54,
                           height: 54,
-                          child: (logoUrl == null || logoUrl.isEmpty)
-                              ? fallbackLogo
-                              : Image.network(
-                                  logoUrl,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (_, __, ___) => fallbackLogo,
-                                ),
+                          decoration: BoxDecoration(
+                            color: Golden.panel,
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(
+                              color: Golden.goldDeep.withOpacity(0.55),
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: (logoUrl == null || logoUrl.isEmpty)
+                                ? fallbackLogo
+                                : Image.network(
+                                    logoUrl,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => fallbackLogo,
+                                  ),
+                          ),
                         ),
-                      ),
-                      title: Text(
-                        channel.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontWeight: FontWeight.w700,
+                        title: Text(
+                          channel.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Golden.text,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
-                      subtitle: Text(
-                        channel.category.labelAr,
-                        style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 12,
+                        subtitle: Text(
+                          channel.category.labelAr,
+                          style: Golden.subtitle(12),
                         ),
-                      ),
-                      trailing: IconButton(
-                        tooltip: channel.isFavorite
-                            ? 'إزالة من المفضلة'
-                            : 'إضافة إلى المفضلة',
-                        onPressed: () => _toggleFavorite(channel),
-                        icon: Icon(
-                          channel.isFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: channel.isFavorite
-                              ? AppColors.accentGold
-                              : AppColors.textMuted,
-                          size: 23,
+                        trailing: IconButton(
+                          tooltip: channel.isFavorite
+                              ? 'إزالة من المفضلة'
+                              : 'إضافة إلى المفضلة',
+                          onPressed: () => _toggleFavorite(channel),
+                          icon: Icon(
+                            channel.isFavorite
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            color:
+                                channel.isFavorite ? Golden.gold : Golden.faint,
+                            size: 23,
+                          ),
                         ),
+                        onTap: () => _openChannelPlayer(channel.id),
                       ),
-                      onTap: () => _openChannelPlayer(channel.id),
                     ),
-                  ),
-                );
-              }, childCount: channels.length),
-            ),
-          const SliverToBoxAdapter(child: SizedBox(height: 110)),
-        ],
+                  );
+                }, childCount: channels.length),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 110)),
+          ],
+        ),
       ),
     );
   }
@@ -415,26 +450,40 @@ class _CastButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: connected
-            ? AppColors.accentPrimary.withOpacity(0.18)
-            : Colors.white10,
+        gradient: connected ? Golden.goldGradient : Golden.panelGradient,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: connected
+              ? const Color(0xFFFFE3A1)
+              : Golden.goldDeep.withOpacity(0.5),
+        ),
+        boxShadow: connected
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: Golden.gold.withOpacity(0.35),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : const <BoxShadow>[],
       ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
             Icons.cast_connected_rounded,
             size: 16,
-            color: connected ? AppColors.accentPrimary : AppColors.textMuted,
+            color: connected ? const Color(0xFF2A1C05) : Golden.muted,
           ),
           const SizedBox(width: 6),
           Text(
             connected ? 'متصل بالتلفاز' : 'غير مرتبط',
             style: TextStyle(
               fontSize: 11,
-              color: connected ? AppColors.accentPrimary : AppColors.textMuted,
+              fontWeight: FontWeight.w800,
+              color: connected ? const Color(0xFF2A1C05) : Golden.muted,
             ),
           ),
         ],
@@ -456,6 +505,27 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
 
   @override
   String get searchFieldLabel => 'ابحث عن قناة رياضية…';
+
+  @override
+  ThemeData appBarTheme(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.copyWith(
+      scaffoldBackgroundColor: Golden.bg,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Golden.panel,
+        foregroundColor: Golden.goldLight,
+        elevation: 0,
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        hintStyle: TextStyle(color: Golden.faint),
+        border: InputBorder.none,
+      ),
+      textTheme: theme.textTheme.apply(
+        bodyColor: Golden.text,
+        displayColor: Golden.text,
+      ),
+    );
+  }
 
   @override
   List<Widget> buildActions(BuildContext context) {
@@ -490,7 +560,7 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
       return const Center(
         child: Text(
           'اكتب اسم القناة للبحث',
-          style: TextStyle(color: AppColors.textSecondary),
+          style: TextStyle(color: Golden.muted),
         ),
       );
     }
@@ -502,7 +572,7 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
       return const Center(
         child: Text(
           'لم نعثر على قناة تطابق البحث.',
-          style: TextStyle(color: AppColors.textSecondary),
+          style: TextStyle(color: Golden.muted),
         ),
       );
     }
@@ -510,24 +580,25 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
     return ListView.separated(
       itemCount: matches.length,
       separatorBuilder: (_, __) =>
-          const Divider(height: 1, color: Colors.white12),
+          Divider(height: 1, color: Golden.goldDeep.withOpacity(0.25)),
       itemBuilder: (context, index) {
         final channel = matches[index];
         final isFavorite = _favoriteOverrides[channel.id] ?? channel.isFavorite;
         return ListTile(
           leading: const Icon(
             Icons.live_tv_rounded,
-            color: AppColors.accentPrimary,
+            color: Golden.gold,
           ),
           title: Text(
             channel.name,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: AppColors.textPrimary),
+            style: const TextStyle(
+                color: Golden.text, fontWeight: FontWeight.w700),
           ),
           subtitle: Text(
             channel.category.labelAr,
-            style: const TextStyle(color: AppColors.textSecondary),
+            style: const TextStyle(color: Golden.muted, fontSize: 12),
           ),
           trailing: IconButton(
             tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة',
@@ -541,7 +612,7 @@ class _ChannelSearchDelegate extends SearchDelegate<Channel?> {
               isFavorite
                   ? Icons.favorite_rounded
                   : Icons.favorite_border_rounded,
-              color: isFavorite ? AppColors.accentGold : AppColors.textMuted,
+              color: isFavorite ? Golden.gold : Golden.faint,
               size: 20,
             ),
           ),

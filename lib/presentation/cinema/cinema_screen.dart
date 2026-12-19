@@ -73,9 +73,9 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       final responses = await Future.wait(
         connectors.map((connector) => connector.browse(_category, page: _page)),
       );
-      final items = responses.expand((value) => value).toList();
-      final seen = <String>{};
-      final unique = items.where((work) => seen.add(work.url)).toList();
+      final unique = cleanCinemaWorks(
+        responses.expand((value) => value),
+      );
       final history = _parseHistory(
         CinemaLibraryService.getHistory(limit: 10),
       );
@@ -109,15 +109,11 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
           (connector) => connector.browse(_category, page: nextPage),
         ),
       );
-      final seen = _works.map((work) => work.url).toSet();
-      final additions = responses
-          .expand((items) => items)
-          .where((work) => seen.add(work.url))
-          .toList();
+      final additions = responses.expand((items) => items).toList();
       if (!mounted) return;
       setState(() {
         _page = nextPage;
-        _works = <CinemaWork>[..._works, ...additions];
+        _works = cleanCinemaWorks(<CinemaWork>[..._works, ...additions]);
         _hasMore = additions.isNotEmpty && connectors.isNotEmpty;
         _loadingMore = false;
       });
@@ -682,6 +678,7 @@ class _ContinueWatchingCard extends StatelessWidget {
                         ),
                       ),
                       child: _Poster(
+                        work: work,
                         url: work.posterUrl,
                         width: isTv ? 72 : 62,
                         height: isTv ? 98 : 86,
@@ -695,7 +692,7 @@ class _ContinueWatchingCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: <Widget>[
                           Text(
-                            work.title,
+                            work.displayTitle,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1247,10 +1244,11 @@ class _CinemaCatalogFavoritesScreenState
     await CinemaLibraryService.initialize();
     if (!mounted) return;
     setState(() {
-      _items = CinemaLibraryService.getBookmarks()
-          .map(CinemaWork.tryFromMap)
-          .whereType<CinemaWork>()
-          .toList();
+      _items = cleanCinemaWorks(
+        CinemaLibraryService.getBookmarks()
+            .map(CinemaWork.tryFromMap)
+            .whereType<CinemaWork>(),
+      );
       _ready = true;
     });
   }
@@ -1281,9 +1279,9 @@ class _CinemaCatalogFavoritesScreenState
                           borderRadius: BorderRadius.circular(14),
                         ),
                         leading:
-                            _Poster(url: work.posterUrl, width: 48, height: 67),
+                            _Poster(work: work, url: work.posterUrl, width: 48, height: 67),
                         title: Text(
-                          work.title,
+                          work.displayTitle,
                           style: const TextStyle(
                             color: AppColors.textPrimary,
                             fontWeight: FontWeight.w700,
@@ -1366,7 +1364,7 @@ class _WorkCard extends StatelessWidget {
                 child: Stack(
                   children: <Widget>[
                     Positioned.fill(
-                      child: _Poster(url: work.posterUrl, radius: 15),
+                      child: _Poster(work: work, url: work.posterUrl, radius: 15),
                     ),
                     PositionedDirectional(
                       top: 7,
@@ -1436,7 +1434,7 @@ class _WorkCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              work.title,
+              work.displayTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
@@ -1459,26 +1457,71 @@ class _WorkCard extends StatelessWidget {
       );
 }
 
-class _Poster extends StatelessWidget {
-  const _Poster({this.url, this.width, this.height, this.radius = 12});
+class _Poster extends StatefulWidget {
+  const _Poster({
+    this.work,
+    this.url,
+    this.width,
+    this.height,
+    this.radius = 12,
+  });
+  final CinemaWork? work;
   final String? url;
   final double? width;
   final double? height;
   final double radius;
 
   @override
+  State<_Poster> createState() => _PosterState();
+}
+
+class _PosterState extends State<_Poster> {
+  String? _resolvedUrl;
+  bool _resolveStarted = false;
+  bool _primaryFailed = false;
+
+  void _resolveFallback() {
+    final work = widget.work;
+    if (work == null || _resolveStarted) return;
+    _resolveStarted = true;
+    CinemaPosterResolver.resolve(work).then((url) {
+      if (mounted && url != null && url.startsWith('http')) {
+        setState(() => _resolvedUrl = url);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final value = url?.trim() ?? '';
+    final primary = widget.url?.trim() ?? '';
+    final value = _resolvedUrl ??
+        (!_primaryFailed && primary.startsWith('http') ? primary : '');
+    if (value.isEmpty) {
+      // No cover from the source: look one up in the background.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _resolveFallback();
+      });
+    }
     final child = value.startsWith('http')
         ? Image.network(
             value,
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => const _PosterFallback(),
+            errorBuilder: (_, __, ___) {
+              if (_resolvedUrl == null && !_primaryFailed) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) {
+                    setState(() => _primaryFailed = true);
+                    _resolveFallback();
+                  }
+                });
+              }
+              return const _PosterFallback();
+            },
           )
         : const _PosterFallback();
     return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: SizedBox(width: width, height: height, child: child),
+      borderRadius: BorderRadius.circular(widget.radius),
+      child: SizedBox(width: widget.width, height: widget.height, child: child),
     );
   }
 }

@@ -453,3 +453,112 @@ CinemaProvider? cinemaProviderById(String? id) {
   }
   return null;
 }
+
+/// True for the anti-theft warning card injected by some sources
+/// (e.g. anime-phoenix «هذا التطبيق سارق»); such entries are not works.
+bool isBlockedCinemaTitle(String title) =>
+    title.replaceAll(RegExp(r'\s+'), ' ').contains('هذا التطبيق سارق');
+
+/// A rating is only meaningful inside 0..10; years and episode numbers
+/// scraped from card text must never be shown as a rating.
+double? sanitizeCinemaRating(double? value) {
+  if (value == null || value.isNaN || value.isInfinite) return null;
+  if (value <= 0 || value > 10) return null;
+  return value;
+}
+
+const Map<String, int> _arabicOrdinals = <String, int>{
+  'الأول': 1,
+  'الاول': 1,
+  'الثاني': 2,
+  'الثالث': 3,
+  'الرابع': 4,
+  'الخامس': 5,
+  'السادس': 6,
+  'السابع': 7,
+  'الثامن': 8,
+  'التاسع': 9,
+  'العاشر': 10,
+};
+
+/// Display title containing only the work name: strips category prefixes
+/// (فيلم/مسلسل/برنامج/انمي), translation/quality/year suffixes and
+/// season/episode markers, without damaging original Arabic titles.
+String cleanCinemaTitle(String raw) {
+  var title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (title.isEmpty) return title;
+  title = title.replaceAll(RegExp(r'^[⚠️⭐★\s]+'), '').trim();
+
+  // Season/episode markers anywhere after the name.
+  title = title.replaceAll(
+    RegExp(
+      r'\b[Ss]\d{1,2}\s*[Ee]\d{1,3}\b|\b(?:season|episode|ep)\s*[-#:]?\s*\d+\b',
+      caseSensitive: false,
+    ),
+    ' ',
+  );
+  final ordinals = _arabicOrdinals.keys.join('|');
+  title = title.replaceAll(
+    RegExp(
+      '(?:الموسم|موسم)\\s+(?:$ordinals|\\d+)\\s*(?:كامل|كاملة)?'
+      '|(?:الحلقة|حلقة)\\s+(?:$ordinals|\\d+)',
+    ),
+    ' ',
+  );
+  title = title.replaceAll(RegExp(r'(?:الموسم|الحلقة)\s*$'), ' ');
+
+  // Quality / release tags.
+  title = title.replaceAll(
+    RegExp(
+      r'\b(?:1080p|720p|480p|360p|240p|2160p|4k|web-?dl|webrip|bluray|hdtv|hd|fhd|uhd)\b',
+      caseSensitive: false,
+    ),
+    ' ',
+  );
+
+  // Category prefixes (repeated, e.g. «مسلسل انمي ...»).
+  final prefix = RegExp(
+    r'^(?:فيلم|مسلسل|برنامج|انمي|أنمي|كرتون)\s*[:\-–]?\s+',
+  );
+  while (prefix.hasMatch(title)) {
+    title = title.replaceFirst(prefix, '').trim();
+  }
+
+  // Translation / availability suffixes and trailing year.
+  var changed = true;
+  final suffix = RegExp(
+    r'[\s\-–|:،,]*(?:مترجم|مترجمة|مدبلج|مدبلجة|اون\s*لاين|أون\s*لاين|online|كامل|كاملة|مشاهدة\s+وتحميل|مشاهدة|تحميل)\s*$',
+    caseSensitive: false,
+  );
+  while (changed) {
+    changed = false;
+    final next = title.replaceFirst(suffix, '').trim();
+    if (next != title && next.isNotEmpty) {
+      title = next;
+      changed = true;
+    }
+    final noYear = title
+        .replaceFirst(RegExp(r'[\s\-–|:(،,]*\b(?:19|20)\d{2}\b\s*\)?\s*$'), '')
+        .trim();
+    if (noYear != title && noYear.isNotEmpty) {
+      title = noYear;
+      changed = true;
+    }
+  }
+
+  title = title
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r'^[\-–|:،,\s]+|[\-–|:،,\s]+$'), '')
+      .trim();
+  return title.isEmpty ? raw.trim() : title;
+}
+
+/// Normalised key used to merge episode/season duplicates of one work.
+String cinemaTitleGroupKey(String title) {
+  var key = cleanCinemaTitle(title).toLowerCase();
+  key = key.replaceAll(RegExp(r'[ً-ٰٟ]'), '');
+  key = key.replaceAll('إ', 'ا').replaceAll('أ', 'ا').replaceAll('آ', 'ا');
+  key = key.replaceAll('ة', 'ه').replaceAll('ى', 'ي');
+  key = key.replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ');
+  return key.replaceAll(RegExp(r'\s+'), ' ').trim();
+}

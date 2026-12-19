@@ -23,6 +23,7 @@ class MainActivity : FlutterActivity() {
     private val channelName = "aramtv/platform"
     private val oscarLiveBridge by lazy { OscarLiveBridge(applicationContext) }
     private val cloudStreamCinemaBridge by lazy { CloudStreamCinemaBridge(applicationContext) }
+    private val cinemaDownloadManager by lazy { CinemaDownloadManager(applicationContext) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -31,6 +32,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 cloudStreamCinemaBridge.handle(call, result, this)
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/downloads")
+            .setMethodCallHandler { call, result -> cinemaDownloadManager.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/oscar")
             .setMethodCallHandler { call, result -> oscarLiveBridge.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
