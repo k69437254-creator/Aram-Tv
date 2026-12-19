@@ -83,12 +83,16 @@ class CinemaEpisode {
     this.season = 1,
     this.number,
     this.posterUrl,
+    this.cloudStreamData,
   });
   final String title;
   final String url;
   final int season;
   final int? number;
   final String? posterUrl;
+
+  /// Exact episode payload returned by the CloudStream extension.
+  final String? cloudStreamData;
 }
 
 class CinemaSeason {
@@ -112,6 +116,7 @@ class CinemaDetails {
     this.year,
     this.rating,
     this.genres = const <String>[],
+    this.cloudStreamData,
   });
   final CinemaWork work;
   final String title;
@@ -121,6 +126,9 @@ class CinemaDetails {
   final double? rating;
   final List<String> genres;
   final List<CinemaSeason> seasons;
+
+  /// Exact movie payload returned by the CloudStream extension, when applicable.
+  final String? cloudStreamData;
   bool get hasEpisodes => seasons.any((season) => season.episodes.isNotEmpty);
 }
 
@@ -310,8 +318,8 @@ class CinemaPlaybackResolutionEngine {
     final format = mediaPrefix.startsWith('#extm3u')
         ? CinemaStreamFormat.hls
         : (mediaPrefix.contains('<mpd') || mediaPrefix.contains(':mpd'))
-            ? CinemaStreamFormat.dash
-            : _format(uri, probe.contentType);
+        ? CinemaStreamFormat.dash
+        : _format(uri, probe.contentType);
     final hls = format == CinemaStreamFormat.hls;
     final dash = format == CinemaStreamFormat.dash;
     final knownMedia =
@@ -3397,7 +3405,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           ...cookieHeader(target),
         };
         final refererUri = Uri.tryParse(referer);
-        final originHeaders = provider.id == 'anime4up' &&
+        final originHeaders =
+            provider.id == 'anime4up' &&
                 refererUri != null &&
                 (refererUri.scheme == 'http' || refererUri.scheme == 'https') &&
                 refererUri.host.isNotEmpty

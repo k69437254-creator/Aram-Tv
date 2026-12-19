@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'cinema_catalog_connectors.dart';
@@ -9,6 +10,103 @@ class CloudStreamCinemaBridge {
 
   static const MethodChannel _channel = MethodChannel('aramtv/cloudstream');
 
+  /// Fetch metadata and episode data from the original CloudStream provider plugin.
+  /// Returns null when that provider isn't present or its metadata request fails.
+  static Future<CinemaDetails?> loadDetails({required CinemaWork work}) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'details',
+        <String, dynamic>{
+          'providerId': work.providerId,
+          'title': work.title,
+          'pageUrl': work.url,
+        },
+      );
+      if (result == null) return null;
+
+      final seasons = <CinemaSeason>[];
+      final rawSeasons = result['seasons'];
+      if (rawSeasons is List) {
+        for (final rawSeason in rawSeasons) {
+          if (rawSeason is! Map) continue;
+          final seasonNumber = rawSeason['number'] is num
+              ? (rawSeason['number'] as num).toInt()
+              : 1;
+          final episodes = <CinemaEpisode>[];
+          final rawEpisodes = rawSeason['episodes'];
+          if (rawEpisodes is List) {
+            for (final rawEpisode in rawEpisodes) {
+              if (rawEpisode is! Map) continue;
+              final url = (rawEpisode['url'] ?? work.url).toString().trim();
+              final uri = Uri.tryParse(url);
+              final data = (rawEpisode['cloudStreamData'] ?? '')
+                  .toString()
+                  .trim();
+              if (uri == null ||
+                  (uri.scheme != 'http' && uri.scheme != 'https') ||
+                  data.isEmpty) {
+                continue;
+              }
+              final rawNumber = rawEpisode['number'];
+              episodes.add(
+                CinemaEpisode(
+                  title: (rawEpisode['title'] ?? 'الحلقة').toString(),
+                  url: url,
+                  season: rawEpisode['season'] is num
+                      ? (rawEpisode['season'] as num).toInt()
+                      : seasonNumber,
+                  number: rawNumber is num ? rawNumber.toInt() : null,
+                  posterUrl:
+                      (rawEpisode['posterUrl'] ?? '').toString().trim().isEmpty
+                      ? null
+                      : rawEpisode['posterUrl'].toString(),
+                  cloudStreamData: data,
+                ),
+              );
+            }
+          }
+          if (episodes.isNotEmpty) {
+            seasons.add(
+              CinemaSeason(
+                number: seasonNumber,
+                title: (rawSeason['title'] ?? 'الموسم $seasonNumber')
+                    .toString(),
+                episodes: episodes,
+              ),
+            );
+          }
+        }
+      }
+
+      final rawGenres = result['genres'];
+      final rawYear = result['year'];
+      final background = (result['backgroundUrl'] ?? '').toString().trim();
+      final movieData = (result['cloudStreamData'] ?? '').toString().trim();
+      final title = (result['title'] ?? work.title).toString().trim();
+      return CinemaDetails(
+        work: work,
+        title: title.isEmpty ? work.title : title,
+        description: (result['description'] ?? work.description).toString(),
+        backgroundUrl: background.isEmpty ? null : background,
+        year: rawYear is num ? rawYear.toInt() : null,
+        genres: rawGenres is List
+            ? rawGenres.map((value) => value.toString()).toList(growable: false)
+            : work.genres,
+        seasons: seasons,
+        cloudStreamData: movieData.isEmpty ? null : movieData,
+      );
+    } on MissingPluginException catch (error) {
+      debugPrint('CloudStream details bridge missing: $error');
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint('CloudStream details failed: ${error.code}: ${error.message}');
+      return null;
+    } catch (error, stackTrace) {
+      debugPrint('CloudStream details parser failed: $error\n$stackTrace');
+      return null;
+    }
+  }
+
   static Future<List<CinemaStreamSource>> resolve({
     required String providerId,
     required String title,
@@ -16,6 +114,7 @@ class CloudStreamCinemaBridge {
     String? episodeTitle,
     int? seasonNumber,
     int? episodeNumber,
+    String? episodeData,
   }) async {
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
@@ -27,6 +126,7 @@ class CloudStreamCinemaBridge {
           'episodeTitle': episodeTitle ?? '',
           'seasonNumber': seasonNumber,
           'episodeNumber': episodeNumber,
+          'episodeData': episodeData ?? '',
         },
       );
 
@@ -56,8 +156,8 @@ class CloudStreamCinemaBridge {
         final format = rawFormat == 'hls' || rawFormat.contains('m3u8')
             ? CinemaStreamFormat.hls
             : rawFormat == 'dash' || rawFormat.contains('mpd')
-                ? CinemaStreamFormat.dash
-                : CinemaStreamFormat.progressive;
+            ? CinemaStreamFormat.dash
+            : CinemaStreamFormat.progressive;
 
         final rawQuality = raw['quality'];
         final quality = rawQuality is num ? rawQuality.toInt() : null;
@@ -65,24 +165,29 @@ class CloudStreamCinemaBridge {
             .toString()
             .trim();
 
-        sources.add(CinemaStreamSource(
-          name: name.isEmpty ? 'CloudStream' : name,
-          url: url,
-          format: format,
-          headers: headers,
-          quality: quality,
-          verified: false,
-          verificationNote: 'استُخرج الرابط من الإضافة؛ تُختبر قابلية تشغيله عند فتح المشغّل.',
-        ));
+        sources.add(
+          CinemaStreamSource(
+            name: name.isEmpty ? 'CloudStream' : name,
+            url: url,
+            format: format,
+            headers: headers,
+            quality: quality,
+            verified: false,
+            verificationNote: 'استُخرج الرابط من الإضافة؛ تُختبر قابلية تشغيله عند فتح المشغّل.',
+          ),
+        );
       }
       return sources;
-    } on MissingPluginException {
-      // Old APK or a build without the native runtime: let the existing resolver run.
+    } on MissingPluginException catch (error) {
+      debugPrint('CloudStream playback bridge missing: $error');
       return const <CinemaStreamSource>[];
-    } on PlatformException {
-      // Native plugin failures are reported to Android log; preserve the existing fallback.
+    } on PlatformException catch (error) {
+      debugPrint(
+        'CloudStream playback failed: ${error.code}: ${error.message}',
+      );
       return const <CinemaStreamSource>[];
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('CloudStream playback parser failed: $error\n$stackTrace');
       return const <CinemaStreamSource>[];
     }
   }

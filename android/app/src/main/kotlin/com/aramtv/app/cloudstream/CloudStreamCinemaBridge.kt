@@ -18,7 +18,7 @@ class CloudStreamCinemaBridge(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun handle(call: MethodCall, result: MethodChannel.Result, activity: Activity) {
-        if (call.method != "resolve") {
+        if (call.method != "resolve" && call.method != "details") {
             result.notImplemented()
             return
         }
@@ -29,6 +29,7 @@ class CloudStreamCinemaBridge(context: Context) {
         val episodeTitle = call.argument<String>("episodeTitle")?.trim().orEmpty()
         val seasonNumber = call.argument<Number>("seasonNumber")?.toInt()
         val episodeNumber = call.argument<Number>("episodeNumber")?.toInt()
+        val episodeData = call.argument<String>("episodeData")?.trim().orEmpty()
 
         if (providerId.isBlank() || title.isBlank() || !isHttpUrl(pageUrl)) {
             result.error("INVALID_ARGUMENT", "بيانات مصدر السينما غير مكتملة.", null)
@@ -37,15 +38,25 @@ class CloudStreamCinemaBridge(context: Context) {
 
         worker.execute {
             try {
-                val payload = runtime.resolve(
-                    activity = activity,
-                    providerId = providerId,
-                    title = title,
-                    pageUrl = pageUrl,
-                    episodeTitle = episodeTitle,
-                    seasonNumber = seasonNumber,
-                    episodeNumber = episodeNumber,
-                )
+                val payload = if (call.method == "details") {
+                    runtime.details(
+                        activity = activity,
+                        providerId = providerId,
+                        title = title,
+                        pageUrl = pageUrl,
+                    )
+                } else {
+                    runtime.resolve(
+                        activity = activity,
+                        providerId = providerId,
+                        title = title,
+                        pageUrl = pageUrl,
+                        episodeTitle = episodeTitle,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        episodeData = episodeData,
+                    )
+                }
                 mainHandler.post { result.success(payload) }
             } catch (error: Throwable) {
                 Log.e(TAG, "CloudStream resolution failed for $providerId: ${error.message}", error)

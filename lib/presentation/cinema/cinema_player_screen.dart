@@ -74,9 +74,9 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
       if (mounted) setState(() => _landscapeMode = next);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر تغيير اتجاه العرض: $error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('تعذر تغيير اتجاه العرض: $error')));
     }
   }
 
@@ -122,25 +122,37 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
       // A URL can require a different Referer even when the path is repeated.
       final key = '$url\n$referer';
       if (!seen.add(key)) return;
-      result.add(_CinemaPlaybackCandidate(
-        url: url,
-        headers: headers,
-        label: label,
-        format: format,
-      ));
+      result.add(
+        _CinemaPlaybackCandidate(
+          url: url,
+          headers: headers,
+          label: label,
+          format: format,
+        ),
+      );
     }
 
     final selectedUrl = widget.streamUrl;
     if (selectedUrl != null) {
       add(selectedUrl, widget.headers, widget.title, widget.streamFormat);
       for (final url in widget.fallbackUrls) {
-        add(url, widget.headers, widget.title + ' (بديل البروتوكول)', widget.streamFormat);
+        add(
+          url,
+          widget.headers,
+          widget.title + ' (بديل البروتوكول)',
+          widget.streamFormat,
+        );
       }
     }
     for (final source in widget.fallbackSources) {
       add(source.url, source.headers, source.name, source.format);
       for (final url in source.fallbackUrls) {
-        add(url, source.headers, source.name + ' (بديل البروتوكول)', source.format);
+        add(
+          url,
+          source.headers,
+          source.name + ' (بديل البروتوكول)',
+          source.format,
+        );
       }
     }
     return result.take(6).toList(growable: false);
@@ -159,11 +171,16 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     Object? lastError;
     final attempted = <String>[];
     final file = widget.file;
-    final candidates = file == null ? _playbackCandidates() : <_CinemaPlaybackCandidate>[];
+    final candidates = file == null
+        ? _playbackCandidates()
+        : <_CinemaPlaybackCandidate>[];
     final attemptCount = file == null ? candidates.length : 1;
     if (attemptCount == 0) {
       if (mounted) {
-        setState(() => _error = StateError('لم يُعثر على رابط قابل للتجربة في المشغّل.'));
+        setState(
+          () =>
+              _error = StateError('لم يُعثر على رابط قابل للتجربة في المشغّل.'),
+        );
       }
       return;
     }
@@ -182,9 +199,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
         _controller = controller;
         await controller.initialize().timeout(
           const Duration(seconds: 20),
-          onTimeout: () => throw TimeoutException(
-            'لم يستجب مصدر الفيديو خلال 20 ثانية.',
-          ),
+          onTimeout: () =>
+              throw TimeoutException('لم يستجب مصدر الفيديو خلال 20 ثانية.'),
         );
         await controller.setLooping(false);
         final resumeKey = widget.resumeKey;
@@ -213,7 +229,9 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
         lastError = error;
         if (candidate != null) {
           final uri = Uri.tryParse(candidate.url);
-          attempted.add('${candidate.label} (${uri?.scheme ?? '?'}://${uri?.host ?? 'رابط غير صالح'}): ${error.runtimeType}');
+          attempted.add(
+            '${candidate.label} (${uri?.scheme ?? '?'}://${uri?.host ?? 'رابط غير صالح'}): ${error.runtimeType}',
+          );
         } else {
           attempted.add('الملف المحلي: ${error.runtimeType}');
         }
@@ -231,10 +249,12 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
 
     if (!mounted) return;
     final summary = attempted.take(6).join('؛ ');
-    setState(() => _error = StateError(
-      'فشل تشغيل الرابط المختار. جرّب أرام تلقائيًا الرابط البديل وبقية المرايا المتاحة، '
-      'لكنها فشلت أيضًا: $summary. آخر خطأ من المشغّل: $lastError',
-    ));
+    setState(
+      () => _error = StateError(
+        'فشل تشغيل الرابط المختار. جرّب أرام تلقائيًا الرابط البديل وبقية المرايا المتاحة، '
+        'لكنها فشلت أيضًا: $summary. آخر خطأ من المشغّل: $lastError',
+      ),
+    );
   }
 
   Future<void> _persistPosition() async {
@@ -292,10 +312,10 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     _scheduleHideControls();
   }
 
-  Future<void> _close({bool retryInternalExtraction = false}) async {
+  Future<void> _close() async {
     await _persistPosition();
     await _restorePlaybackOrientation();
-    if (mounted) Navigator.of(context).pop(retryInternalExtraction);
+    if (mounted) Navigator.of(context).pop(false);
   }
 
   @override
@@ -310,7 +330,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    _initialLandscape ??= MediaQuery.of(context).orientation == Orientation.landscape;
+    _initialLandscape ??=
+        MediaQuery.of(context).orientation == Orientation.landscape;
     final controller = _controller;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -322,11 +343,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
           alignment: Alignment.center,
           children: <Widget>[
             if (_error != null)
-              _PlayerError(
-                message: _error.toString(),
-                onBack: _close,
-                onReextract: () => _close(retryInternalExtraction: true),
-              )
+              _PlayerError(message: _error.toString(), onBack: _close)
             else if (!_ready || controller == null)
               const Center(
                 child: CircularProgressIndicator(
@@ -507,14 +524,10 @@ class _CinemaPlaybackCandidate {
 }
 
 class _PlayerError extends StatelessWidget {
-  const _PlayerError({
-    required this.message,
-    required this.onBack,
-    required this.onReextract,
-  });
+  const _PlayerError({required this.message, required this.onBack});
+
   final String message;
   final VoidCallback onBack;
-  final VoidCallback onReextract;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -545,12 +558,6 @@ class _PlayerError extends StatelessWidget {
             onPressed: onBack,
             icon: const Icon(Icons.arrow_back),
             label: const Text('العودة للتفاصيل'),
-          ),
-          const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: onReextract,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('إعادة استخراج رابط بديل داخل أرام'),
           ),
         ],
       ),

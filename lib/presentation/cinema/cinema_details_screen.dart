@@ -7,7 +7,6 @@ import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cloudstream_cinema_bridge.dart';
 import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_library_service.dart';
-import '../widgets/web_stream_resolver_screen.dart';
 import 'cinema_player_screen.dart';
 
 class CinemaDetailsScreen extends StatefulWidget {
@@ -53,16 +52,39 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         ),
       );
       final connector = CinemaCatalogConnectors.forWork(widget.work);
-      if (connector == null) throw StateError('موصل هذا المصدر غير متوفر.');
-      final details = await connector
-          .details(widget.work)
-          .timeout(
-            const Duration(seconds: 16),
-            onTimeout: () => throw TimeoutException(
-              'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 16 ثانية. '
-              'أوقفنا الانتظار حتى لا تبقى الواجهة معلّقة.',
-            ),
+      CinemaDetails? details;
+      try {
+        details = await CloudStreamCinemaBridge.loadDetails(work: widget.work)
+            .timeout(const Duration(seconds: 45), onTimeout: () => null);
+      } catch (cloudStreamError) {
+        debugPrint(
+          'CloudStream metadata failed; using bounded source fallback: $cloudStreamError',
+        );
+      }
+      if (details != null &&
+          !details.hasEpisodes &&
+          details.cloudStreamData == null &&
+          widget.work.category != CinemaCategory.movie) {
+        debugPrint(
+          'CloudStream returned no episode payloads; trying the existing source connector.',
+        );
+        details = null;
+      }
+      if (details == null) {
+        if (connector == null)
+          throw StateError(
+            'لا تتوفر إضافة CloudStream أو موصل تفاصيل لهذا المصدر.',
           );
+        details = await connector
+            .details(widget.work)
+            .timeout(
+              const Duration(seconds: 16),
+              onTimeout: () => throw TimeoutException(
+                'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 16 ثانية. '
+                'أوقفنا الانتظار حتى لا تبقى الواجهة معلّقة.',
+              ),
+            );
+      }
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _connector = connector;
@@ -95,34 +117,6 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     if (mounted) setState(() => _favorite = !_favorite);
   }
 
-  Future<WebResolvedMedia?> _resolveInsideAram(
-    String pageUrl,
-    String title,
-  ) {
-    return Navigator.of(context).push<WebResolvedMedia>(
-      MaterialPageRoute<WebResolvedMedia>(
-        builder: (_) => WebStreamResolverScreen(
-          title: title,
-          initialUrl: pageUrl,
-        ),
-      ),
-    );
-  }
-
-  CinemaStreamFormat _webResolvedFormat(WebResolvedMedia media) {
-    final name = media.name.toLowerCase();
-    final path = Uri.tryParse(media.url)?.path.toLowerCase() ?? '';
-    if (name.contains('hls') ||
-        path.endsWith('.m3u8') ||
-        path.endsWith('.m3u')) {
-      return CinemaStreamFormat.hls;
-    }
-    if (name.contains('dash') || path.endsWith('.mpd')) {
-      return CinemaStreamFormat.dash;
-    }
-    return CinemaStreamFormat.progressive;
-  }
-
   Future<void> _play(CinemaEpisode? episode) async {
     final connector = _connector;
     final details = _details;
@@ -134,58 +128,41 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
 
     try {
       // CloudStream's original extension engine is the primary resolver.
-      var sources = await CloudStreamCinemaBridge.resolve(
-        providerId: details.work.providerId,
-        title: details.title,
-        pageUrl: pageUrl,
-        episodeTitle: episode?.title,
-        seasonNumber: episode?.season,
-        episodeNumber: episode?.number,
-      ).timeout(
-        const Duration(seconds: 148),
-        onTimeout: () => const <CinemaStreamSource>[],
-      );
+      var sources =
+          await CloudStreamCinemaBridge.resolve(
+            providerId: details.work.providerId,
+            title: details.title,
+            pageUrl: pageUrl,
+            episodeTitle: episode?.title,
+            seasonNumber: episode?.season,
+            episodeNumber: episode?.number,
+            episodeData: episode?.cloudStreamData ?? details.cloudStreamData,
+          ).timeout(
+            const Duration(seconds: 98),
+            onTimeout: () => const <CinemaStreamSource>[],
+          );
 
       // Keep Aram's existing source adapter as a secondary fallback.
       if (sources.isEmpty && connector != null) {
         try {
-          sources = await connector.resolve(pageUrl).timeout(
-            const Duration(seconds: 35),
-            onTimeout: () => throw TimeoutException(
-              'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
-            ),
-          );
+          sources = await connector
+              .resolve(pageUrl)
+              .timeout(
+                const Duration(seconds: 35),
+                onTimeout: () => throw TimeoutException(
+                  'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
+                ),
+              );
         } catch (fallbackError) {
           debugPrint('Cinema fallback resolver failed: $fallbackError');
         }
       }
 
-      WebResolvedMedia? webResolved;
-      if (sources.isEmpty) {
-        try {
-          // Final in-app fallback: inspect the provider page without exposing it.
-          webResolved = await _resolveInsideAram(pageUrl, title);
-        } catch (resolverError) {
-          debugPrint('Cinema in-app resolver failed: $resolverError');
-        }
-      }
-
-      // Normalize the in-app WebView result to the shared source contract.
-      // This keeps automatic playback and retry handling identical for every resolver.
-      if (sources.isEmpty && webResolved != null) {
-        sources = <CinemaStreamSource>[
-          CinemaStreamSource(
-            name: webResolved.name,
-            url: webResolved.url,
-            format: _webResolvedFormat(webResolved),
-            headers: webResolved.headers,
-          ),
-        ];
-      }
-
       if (!mounted) return;
       if (sources.isEmpty) {
-        _message('لم يتمكن محرك الإضافات أو موصل المصدر أو المستخرج الداخلي من العثور على رابط تشغيل صالح.');
+        _message(
+          'لم تُرجع إضافة CloudStream أو موصل المصدر رابط تشغيل صالحًا. لم نفتح صفحة ويب؛ أعد المحاولة أو اختر مصدرًا آخر.',
+        );
         return;
       }
 
@@ -200,7 +177,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
 
       // All resolvers now share CinemaStreamSource before native playback.
       final selected = sources.first;
-      final retryWithInternalResolver = await Navigator.of(context).push<bool>(
+      await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
             title: title,
@@ -215,21 +192,6 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           ),
         ),
       );
-      if (retryWithInternalResolver == true && mounted) {
-        final retryMedia = await _resolveInsideAram(pageUrl, title);
-        if (!mounted || retryMedia == null) return;
-        await Navigator.of(context).push<bool>(
-          MaterialPageRoute<bool>(
-            builder: (_) => CinemaPlayerScreen(
-              title: title,
-              streamUrl: retryMedia.url,
-              streamFormat: _webResolvedFormat(retryMedia),
-              headers: retryMedia.headers,
-              resumeKey: pageUrl,
-            ),
-          ),
-        );
-      }
     } catch (error) {
       if (!mounted) return;
       debugPrint('Cinema playback resolution failed: $error');
@@ -485,10 +447,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
               ),
             )
           : _error != null
-          ? _ErrorState(
-              message: _error.toString(),
-              onRetry: _load,
-            )
+          ? _ErrorState(message: _error.toString(), onRetry: _load)
           : details == null
           ? const Center(child: Text('لا توجد تفاصيل متاحة.'))
           : _buildDetails(details),

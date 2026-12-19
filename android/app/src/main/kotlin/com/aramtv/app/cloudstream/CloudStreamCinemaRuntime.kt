@@ -45,7 +45,7 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         .connectTimeout(18, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
-        .callTimeout(50, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -68,8 +68,9 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         episodeTitle: String,
         seasonNumber: Int?,
         episodeNumber: Int?,
+        episodeData: String = "",
     ): Map<String, Any> = runBlocking {
-        withTimeout(145_000L) {
+        withTimeout(95_000L) {
             CloudStreamRuntimeBootstrap.initialize(appContext, activity)
 
             val descriptor = findDescriptor(providerId)
@@ -78,23 +79,28 @@ internal class CloudStreamCinemaRuntime(context: Context) {
             val api = selectApi(loaded.apis, pageUrl)
                 ?: throw IllegalStateException("الإضافة ${descriptor.name} لم تسجّل أي MainAPI قابل للاستخدام.")
 
-            var response = safelyLoad(api, pageUrl)
-            var data = response?.let {
-                extractEpisodeData(it, seasonNumber, episodeNumber, episodeTitle)
-            }
-            if (data.isNullOrBlank()) {
-                // Some source pages load successfully but omit the selected episode's
-                // playback payload. Retry through the provider's own search result.
-                val matchedUrl = searchForPage(api, title, pageUrl)
-                if (matchedUrl != null) {
-                    response = safelyLoad(api, matchedUrl)
-                    data = response?.let {
-                        extractEpisodeData(it, seasonNumber, episodeNumber, episodeTitle)
+            // Prefer the exact payload selected from CloudStream's episode list.
+            // This avoids loading a series page again and accidentally choosing another episode.
+            val directData = episodeData.trim()
+            val playbackData = if (directData.isNotBlank()) {
+                directData
+            } else {
+                var response = safelyLoad(api, pageUrl)
+                var data = response?.let {
+                    extractEpisodeData(it, seasonNumber, episodeNumber, episodeTitle)
+                }
+                if (data.isNullOrBlank()) {
+                    val matchedUrl = searchForPage(api, title, pageUrl)
+                    if (matchedUrl != null) {
+                        response = safelyLoad(api, matchedUrl)
+                        data = response?.let {
+                            extractEpisodeData(it, seasonNumber, episodeNumber, episodeTitle)
+                        }
                     }
                 }
+                data?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("لم تُرجع الإضافة بيانات تشغيل للفيلم أو الحلقة المحددة.")
             }
-            val playbackData = data?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("لم تُرجع الإضافة بيانات تشغيل للفيلم أو الحلقة المحددة.")
 
             var links = collectLinks(api, playbackData)
             if (links.isEmpty()) {
@@ -120,6 +126,111 @@ internal class CloudStreamCinemaRuntime(context: Context) {
                 "api" to api.name,
                 "streams" to cleanLinks.map { link -> linkToMap(link, api.name) },
             )
+        }
+    }
+
+    /** Loads anime/series metadata and exact episode payloads through the original CloudStream extension. */
+    fun details(
+        activity: Activity,
+        providerId: String,
+        title: String,
+        pageUrl: String,
+    ): Map<String, Any> = runBlocking {
+        withTimeout(42_000L) {
+            CloudStreamRuntimeBootstrap.initialize(appContext, activity)
+            val descriptor = findDescriptor(providerId)
+                ?: throw IllegalStateException("لم يُعثر على إضافة CloudStream للمصدر: $providerId")
+            val loaded = loadPlugin(descriptor, activity)
+            val api = selectApi(loaded.apis, pageUrl)
+                ?: throw IllegalStateException("الإضافة ${descriptor.name} لم تسجّل أي MainAPI قابل للاستخدام.")
+            val response = safelyLoad(api, pageUrl)
+                ?: throw IllegalStateException("لم تُرجع إضافة ${descriptor.name} تفاصيل العمل خلال المهلة المحددة.")
+
+            var kind = "series"
+            var responseTitle = title
+            var description = ""
+            var posterUrl = ""
+            var backgroundUrl = ""
+            var year: Int? = null
+            var genres: List<String> = emptyList()
+            var movieData = ""
+            var episodes: List<Episode> = emptyList()
+
+            when (response) {
+                is MovieLoadResponse -> {
+                    kind = "movie"
+                    responseTitle = response.name.ifBlank { title }
+                    description = response.plot.orEmpty()
+                    posterUrl = response.posterUrl.orEmpty()
+                    backgroundUrl = response.backgroundPosterUrl.orEmpty()
+                    year = response.year
+                    genres = response.tags.orEmpty()
+                    movieData = response.dataUrl
+                }
+                is TvSeriesLoadResponse -> {
+                    kind = "series"
+                    responseTitle = response.name.ifBlank { title }
+                    description = response.plot.orEmpty()
+                    posterUrl = response.posterUrl.orEmpty()
+                    backgroundUrl = response.backgroundPosterUrl.orEmpty()
+                    year = response.year
+                    genres = response.tags.orEmpty()
+                    episodes = response.episodes
+                }
+                is AnimeLoadResponse -> {
+                    kind = "anime"
+                    responseTitle = response.name.ifBlank { title }
+                    description = response.plot.orEmpty()
+                    posterUrl = response.posterUrl.orEmpty()
+                    backgroundUrl = response.backgroundPosterUrl.orEmpty()
+                    year = response.year
+                    genres = response.tags.orEmpty()
+                    episodes = response.episodes.values.flatten()
+                }
+                else -> throw IllegalStateException(
+                    "أعادت إضافة ${descriptor.name} نوع بيانات لا يدعم تفاصيل الأفلام أو الحلقات."
+                )
+            }
+
+            val episodeRows = episodes.mapIndexedNotNull { index, episode ->
+                if (episode.data.isBlank()) return@mapIndexedNotNull null
+                val number = episode.episode ?: (index + 1)
+                val season = episode.season ?: 1
+                mapOf<String, Any>(
+                    "title" to (episode.name?.takeIf { it.isNotBlank() } ?: "الحلقة $number"),
+                    // The stream payload, not this page URL, identifies the selected episode.
+                    "url" to pageUrl,
+                    "season" to season,
+                    "number" to number,
+                    "cloudStreamData" to episode.data,
+                    "posterUrl" to episode.posterUrl.orEmpty(),
+                )
+            }
+            val seasons = episodeRows
+                .groupBy { it["season"] as Int }
+                .toSortedMap()
+                .map { (seasonNumber, seasonEpisodes) ->
+                    mapOf<String, Any>(
+                        "number" to seasonNumber,
+                        "title" to "الموسم $seasonNumber",
+                        "episodes" to seasonEpisodes.sortedBy { it["number"] as Int },
+                    )
+                }
+
+            buildMap<String, Any> {
+                put("kind", kind)
+                put("title", responseTitle)
+                put("description", description)
+                put("posterUrl", posterUrl)
+                put("backgroundUrl", backgroundUrl)
+                put("genres", genres)
+                put("seasons", seasons)
+                if (year != null) put("year", year!!)
+                if (movieData.isNotBlank()) put("cloudStreamData", movieData)
+                put("provider", descriptor.name)
+                put("pluginId", descriptor.internalName)
+                put("api", api.name)
+            }
         }
     }
 
