@@ -23,7 +23,7 @@ void main() {
     final library = File('lib/services/cinema/cinema_library_service.dart').readAsStringSync();
     expect(player, contains('VideoPlayerController.networkUrl'));
     expect(player, contains('httpHeaders: candidate.headers'));
-    expect(player, contains('add(selectedUrl, widget.headers, widget.title, widget.streamFormat)'));
+    expect(player, contains('add(primaries, selectedUrl, widget.headers, widget.title,'));
     expect(player, contains('watchPositionMilliseconds'));
     expect(library, contains('saveWatchPosition'));
   });
