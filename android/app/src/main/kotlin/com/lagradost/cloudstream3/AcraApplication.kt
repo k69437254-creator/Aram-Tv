@@ -7,7 +7,7 @@ import java.lang.ref.WeakReference
 /** Compatibility alias used by extensions built against older CloudStream releases. */
 class AcraApplication {
     companion object {
-        @Volatile var context: Context?
+        var context: Context?
             get() = CloudStreamApp.context
             set(value) { CloudStreamApp.context = value }
 
@@ -21,10 +21,10 @@ class AcraApplication {
 
         fun <T> setKey(path: String, value: T) = CloudStreamApp.setKey(path, value)
         fun <T> setKey(folder: String, path: String, value: T) = CloudStreamApp.setKey(folder, path, value)
-        fun <T : Any> getKey(path: String, defaultValue: T?): T? = CloudStreamApp.getKey(path, defaultValue)
-        fun <T : Any> getKey(path: String): T? = CloudStreamApp.getKey(path)
-        fun <T : Any> getKey(folder: String, path: String): T? = CloudStreamApp.getKey(folder, path)
-        fun <T : Any> getKey(folder: String, path: String, defaultValue: T?): T? = CloudStreamApp.getKey(folder, path, defaultValue)
+        inline fun <reified T : Any> getKey(path: String, defaultValue: T?): T? = CloudStreamApp.getKey(path, defaultValue)
+        inline fun <reified T : Any> getKey(path: String): T? = CloudStreamApp.getKey(path)
+        inline fun <reified T : Any> getKey(folder: String, path: String): T? = CloudStreamApp.getKey(folder, path)
+        inline fun <reified T : Any> getKey(folder: String, path: String, defaultValue: T?): T? = CloudStreamApp.getKey(folder, path, defaultValue)
         fun getKeys(folder: String): List<String>? = CloudStreamApp.getKeys(folder)
         fun removeKeys(folder: String): Int? = CloudStreamApp.removeKeys(folder)
         fun removeKey(path: String) = CloudStreamApp.removeKey(path)

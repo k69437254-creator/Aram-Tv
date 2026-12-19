@@ -49,10 +49,10 @@ open class CloudStreamApp : Application() {
         fun <T> setKey(folder: String, path: String, value: T) {
             context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.setKey(folder, path, value) } }
         }
-        fun <T : Any> getKey(path: String, defaultValue: T?): T? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKey(path, defaultValue) } } ?: defaultValue
-        fun <T : Any> getKey(path: String): T? = getKey(path, null)
-        fun <T : Any> getKey(folder: String, path: String): T? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKey(folder, path) } }
-        fun <T : Any> getKey(folder: String, path: String, defaultValue: T?): T? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKey(folder, path, defaultValue) } } ?: defaultValue
+        inline fun <reified T : Any> getKey(path: String, defaultValue: T?): T? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKey(path, defaultValue) } } ?: defaultValue
+        inline fun <reified T : Any> getKey(path: String): T? = getKey(path, null)
+        inline fun <reified T : Any> getKey(folder: String, path: String): T? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKey(folder, path) } }
+        inline fun <reified T : Any> getKey(folder: String, path: String, defaultValue: T?): T? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKey(folder, path, defaultValue) } } ?: defaultValue
         fun getKeys(folder: String): List<String>? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.getKeys(folder) } }
         fun removeKeys(folder: String): Int? = context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.removeKeys(folder) } }
         fun removeKey(path: String) { context?.let { com.lagradost.cloudstream3.utils.DataStore.run { it.removeKey(path) } } }
