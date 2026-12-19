@@ -31,7 +31,7 @@ void main() {
           .readAsStringSync();
       expect(details, contains('WebStreamResolverScreen('));
       expect(details, contains('_resolveInsideAram(connectorPageUrl, title)'));
-      expect(details, contains('format: _webResolvedFormat(webResolved)'));
+      expect(details, contains('format: _webResolvedFormat(media)'));
       final concealedResolver = File(
         'lib/presentation/widgets/web_stream_resolver_screen.dart',
       ).readAsStringSync();
@@ -88,7 +88,8 @@ void main() {
         playback,
         contains('final connectorPageUrl = _fallbackSourcePageUrl('),
       );
-      expect(runtime, contains('normalizeMediaUrl(link.url, pageUrl)'));
+      expect(runtime, contains('val mediaBaseUrl = if (isHttpUrl(directData)) directData else pageUrl'));
+      expect(runtime, contains('normalizeMediaUrl(link.url, mediaBaseUrl)'));
       expect(runtime, contains('\"url\" to streamUrl'));
       expect(runtime, contains('linkToMap(link, api.name, streamUrl)'));
       expect(runtime, contains('val directData = episodeData.trim()'));
