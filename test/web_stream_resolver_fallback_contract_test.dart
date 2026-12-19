@@ -97,6 +97,24 @@ void main() {
     },
   );
 
+  test(
+    'Anime-Phoenix encoded server links are decoded and handed to the concealed hoster resolver',
+    () {
+      final source = File(
+        'lib/presentation/widgets/web_stream_resolver_screen.dart',
+      ).readAsStringSync();
+      expect(source, contains('parseServerPayload'));
+      expect(source, contains("document.querySelectorAll('[data-server]')"));
+      expect(source, contains('a.server-link[data-server]'));
+      expect(source, contains('decodeURIComponent(escaped)'));
+      expect(source, contains("candidate(target, isDirect ? 'server-direct' : 'iframe', '')"));
+      expect(source, contains("'data-server']"));
+      expect(source, contains("initiator == 'server-direct'"));
+      expect(source, contains('window.__aramActivateServerLinks'));
+      expect(source, contains('inspectServerLink(server)'));
+    },
+  );
+
   test('Flash empty/error results expose the same interactive fallback', () {
     final source = File('lib/presentation/broadcast/syria_live_screen.dart')
         .readAsStringSync();

@@ -72,7 +72,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
         const path = url.pathname.toLowerCase();
         const extension = /\.(m3u8?|mpd|mp4|m4v|webm|mov|mkv)$/i.test(path);
-        const initiator = /^(video|audio|media|source|iframe)$/i.test(String(kind || ''));
+        const initiator = /^(video|audio|media|source|iframe|server-direct)$/i.test(String(kind || ''));
         const contentType = String(mime || '').toLowerCase();
         const mediaMime = contentType.startsWith('video/') ||
           contentType.includes('mpegurl') || contentType.includes('dash+xml');
@@ -115,12 +115,94 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
       } catch (_) {}
     };
 
+    // Anime-Phoenix stores its actual server URL in a Base64 data-server
+    // attribute. CloudStream decodes this before handing it to loadExtractor;
+    // the hidden WebView must mirror that hand-off rather than inspect only
+    // video/iframe elements already present in the DOM.
+    const parseServerPayload = (raw) => {
+      const value = String(raw || '').trim();
+      if (!value) return null;
+      const variants = [value];
+      try {
+        let base64 = value.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '');
+        base64 += '='.repeat((4 - (base64.length % 4)) % 4);
+        const binary = atob(base64);
+        let escaped = '';
+        for (let index = 0; index < binary.length; index++) {
+          escaped += '%' + binary.charCodeAt(index).toString(16).padStart(2, '0');
+        }
+        try { variants.unshift(decodeURIComponent(escaped)); }
+        catch (_) { variants.unshift(binary); }
+      } catch (_) {}
+
+      const candidates = [];
+      for (const variant of variants) {
+        const trimmed = String(variant || '').replace(/^\uFEFF/, '').trim();
+        if (!trimmed) continue;
+        candidates.push(trimmed);
+        try { candidates.push(decodeURIComponent(trimmed.replace(/\+/g, '%20'))); }
+        catch (_) {}
+      }
+      for (const candidateText of candidates) {
+        try {
+          let parsed = JSON.parse(candidateText);
+          if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+          if (parsed && typeof parsed === 'object') return parsed;
+        } catch (_) {}
+      }
+      return null;
+    };
+
+    const inspectServerLink = (element) => {
+      try {
+        const info = parseServerPayload(element && element.getAttribute('data-server'));
+        if (!info) return;
+        const type = String(info.type || '').toLowerCase();
+        let target = String(info.link || info.url || info.src || '').trim();
+        if (!target) return;
+        if (/<iframe\b/i.test(target)) {
+          const parsed = new DOMParser().parseFromString(target, 'text/html');
+          target = parsed.querySelector('iframe[src]')?.getAttribute('src') || '';
+        }
+        target = target.trim();
+        if (!target) return;
+        let hasMediaExtension = false;
+        try {
+          hasMediaExtension = /\.(m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)(?:$|\?)/i
+            .test(new URL(target, location.href).href);
+        } catch (_) {}
+        const isDirect = type === 'direct' || hasMediaExtension;
+        candidate(target, isDirect ? 'server-direct' : 'iframe', '');
+      } catch (_) {}
+    };
+
+    const scanServerLinks = () => {
+      try {
+        document.querySelectorAll('[data-server]').forEach(inspectServerLink);
+      } catch (_) {}
+    };
+
     const autoStart = () => {
       try {
         document.querySelectorAll('video, audio').forEach((media) => {
           const promise = media.play();
           if (promise && typeof promise.catch === 'function') promise.catch(() => {});
         });
+
+        const phoenixServers = Array.from(document.querySelectorAll(
+          'a.server-link[data-server], button.server-link[data-server], [role="button"].server-link[data-server]'
+        ));
+        if (phoenixServers.length && !window.__aramServerSelected) {
+          window.__aramServerSelected = true;
+          phoenixServers.slice(0, 8).forEach((server, index) => {
+            inspectServerLink(server);
+            window.setTimeout(() => {
+              try { server.click(); } catch (_) {}
+            }, index * 850);
+          });
+          return;
+        }
+
         if (window.__aramServerSelected) return;
         const selectors = [
           'ul#episode-servers li[data-watch]',
@@ -134,8 +216,6 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
           const servers = Array.from(document.querySelectorAll(selector));
           if (!servers.length) continue;
           window.__aramServerSelected = true;
-          // Mirror the provider plugin's multi-server pass instead of stopping
-          // after the first server row. Each result is independently validated.
           servers.slice(0, 8).forEach((server, index) => {
             window.setTimeout(() => {
               try { server.click(); } catch (_) {}
@@ -146,8 +226,12 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
       } catch (_) {}
     };
 
+    window.__aramScanServerLinks = scanServerLinks;
+    window.__aramActivateServerLinks = autoStart;
+
     const scan = () => {
       try {
+        scanServerLinks();
         document.querySelectorAll('video, audio, source').forEach((element) => {
           const raw = element.currentSrc || element.src ||
             element.getAttribute('data-src') ||
@@ -226,7 +310,7 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     try {
       new MutationObserver(scan).observe(document.documentElement || document, {
         childList: true, subtree: true, attributes: true,
-        attributeFilter: ['src', 'data-src', 'data-file', 'data-hls']
+        attributeFilter: ['src', 'data-src', 'data-file', 'data-hls', 'data-server']
       });
     } catch (_) {}
     scan();
@@ -478,6 +562,12 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     try {
       final raw = await controller.evaluateJavascript(
         source: r'''(() => {
+          if (typeof window.__aramScanServerLinks === 'function') {
+            window.__aramScanServerLinks();
+          }
+          if (typeof window.__aramActivateServerLinks === 'function') {
+            window.__aramActivateServerLinks();
+          }
           const found = [];
           const add = (url, kind, mime) => {
             if (url) found.push({url, kind: kind || '', mime: mime || ''});
@@ -553,7 +643,8 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
         initiator == 'audio' ||
         initiator == 'media' ||
         initiator == 'source' ||
-        initiator == 'iframe';
+        initiator == 'iframe' ||
+        initiator == 'server-direct';
     final mediaMime = mime.startsWith('video/') ||
         mime.contains('mpegurl') ||
         mime.contains('dash+xml');
