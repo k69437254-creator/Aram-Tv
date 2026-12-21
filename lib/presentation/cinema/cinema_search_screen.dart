@@ -463,7 +463,7 @@ class _SearchWorkCard extends StatelessWidget {
                   PositionedDirectional(
                     top: 7,
                     start: 7,
-                    child: _Badge(text: work.providerId),
+                    child: _Badge(text: cinemaProviderLabel(work.providerId)),
                   ),
                   if (rating != null)
                     PositionedDirectional(

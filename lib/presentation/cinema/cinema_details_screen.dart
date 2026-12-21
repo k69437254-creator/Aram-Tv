@@ -1129,16 +1129,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     );
   }
 
-  String _providerLabel(String providerId) {
-    switch (providerId) {
-      case 'akwam':
-        return 'Akwam';
-      case 'dima-toon':
-        return 'Dima Toon';
-      default:
-        return providerId;
-    }
-  }
+  String _providerLabel(String providerId) =>
+      cinemaProviderLabel(providerId);
 }
 
 class _DownloadProgressPanel extends StatelessWidget {

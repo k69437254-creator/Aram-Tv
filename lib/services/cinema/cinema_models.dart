@@ -21,6 +21,21 @@ extension CinemaCategoryLabel on CinemaCategory {
   }
 }
 
+/// Visible source badge label for a cinema provider. Badges stay visible
+/// on work posters (Shabakaty, Akwam, and every other source).
+String cinemaProviderLabel(String providerId) {
+  switch (providerId) {
+    case 'cinemana':
+      return 'شبكتي';
+    case 'akwam':
+      return 'Akwam';
+    case 'dima-toon':
+      return 'Dima Toon';
+    default:
+      return providerId;
+  }
+}
+
 class CinemaProvider {
   const CinemaProvider({
     required this.id,

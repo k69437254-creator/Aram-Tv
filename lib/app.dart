@@ -19,6 +19,7 @@ class AramTvApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = MaterialApp(
         navigatorKey: FirebaseRuntime.navigatorKey,
+        navigatorObservers: <NavigatorObserver>[aramRouteObserver],
         scaffoldMessengerKey: FirebaseRuntime.scaffoldMessengerKey,
         title: AppConstants.appNameAr,
         debugShowCheckedModeBanner: false,

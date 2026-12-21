@@ -119,9 +119,28 @@ int _workOpenScore(CinemaWork work) {
   return score;
 }
 
+
+/// Provider id of the Shabakaty (Cinemana) connector whose content lives
+/// inside the cinema section and is shown/searched first.
+const String shabakatyProviderId = 'cinemana';
+
+bool isShabakatyWork(CinemaWork work) => work.providerId == shabakatyProviderId;
+
+/// Stable ordering: Shabakaty works first, then every other source in its
+/// existing order.
+List<CinemaWork> prioritizeShabakatyWorks(Iterable<CinemaWork> works) {
+  final shabakaty = <CinemaWork>[];
+  final others = <CinemaWork>[];
+  for (final work in works) {
+    (isShabakatyWork(work) ? shabakaty : others).add(work);
+  }
+  return <CinemaWork>[...shabakaty, ...others];
+}
+
 /// Removes blocked warning cards, merges episode/season duplicates of the
 /// same work (cleaned title + provider + category) into a single entry that
-/// is the best one to open, and sanitises ratings. Order is preserved.
+/// is the best one to open, and sanitises ratings. Shabakaty works come
+/// first; the relative order inside each source group is preserved.
 List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
   final groups = <String, List<CinemaWork>>{};
   final order = <String>[];
@@ -171,7 +190,7 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
       ),
     );
   }
-  return output;
+  return prioritizeShabakatyWorks(output);
 }
 
 bool _looksLikePlaceholderImage(String raw) {
@@ -4636,6 +4655,16 @@ class CinemaCatalogConnectors {
     return null;
   }
 
-  static List<CinemaCatalogConnector> forCategory(CinemaCategory category) =>
-      all.where((connector) => connector.supports(category)).toList();
+  /// Connectors for a category with Shabakaty first, so its catalogue is
+  /// fetched and searched before the other sources.
+  static List<CinemaCatalogConnector> forCategory(CinemaCategory category) {
+    final connectors =
+        all.where((connector) => connector.supports(category)).toList();
+    connectors.sort((a, b) {
+      final aFirst = a.id == shabakatyProviderId ? 0 : 1;
+      final bFirst = b.id == shabakatyProviderId ? 0 : 1;
+      return aFirst.compareTo(bFirst);
+    });
+    return connectors;
+  }
 }

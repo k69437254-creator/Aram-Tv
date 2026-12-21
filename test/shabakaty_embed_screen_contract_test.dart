@@ -21,18 +21,30 @@ void main() {
     expect(screen, isNot(contains('package:flutter_inappwebview')));
   });
 
-  test('Shabakaty is a first-class phone and TV section', () {
+  test('Shabakaty has no section/tab; its content lives inside cinema', () {
     final phone = File('lib/presentation/phone/phone_shell.dart')
         .readAsStringSync();
     final tv = File('lib/presentation/tv/tv_shell.dart').readAsStringSync();
     final strings = File('lib/core/utils/constants.dart').readAsStringSync();
+    final connectors = File(
+      'lib/services/cinema/cinema_catalog_connectors.dart',
+    ).readAsStringSync();
+    final models = File(
+      'lib/services/cinema/cinema_models.dart',
+    ).readAsStringSync();
 
-    expect(phone, contains("labelKey: 'shabakaty'"));
-    expect(phone, contains('ShabakatyScreen(isTv: false, isActive: _index == 2)'));
-    expect(phone, contains('if (_index == 2) return;'));
-    expect(tv, contains("label: 'شبكتي'"));
-    expect(tv, contains('ShabakatyScreen(isTv: true, isActive: _index == 2)'));
-    expect(strings, contains("'shabakaty': {'ar': 'شبكتي', 'en': 'Shabakaty'}"));
+    // No Shabakaty tab/name in either shell or the string table.
+    expect(phone, isNot(contains("labelKey: 'shabakaty'")));
+    expect(phone, isNot(contains('ShabakatyScreen(')));
+    expect(tv, isNot(contains("label: 'شبكتي'")));
+    expect(tv, isNot(contains('ShabakatyScreen(')));
+    expect(strings, isNot(contains("'shabakaty':")));
+    // The assistant is back at tab index 2 on phone and TV.
+    expect(phone, contains('bottomNavigationBar: _index == 2'));
+    expect(tv, contains('if (_index != 2)'));
+    // Shabakaty content is prioritised inside cinema, badge stays visible.
+    expect(connectors, contains('prioritizeShabakatyWorks'));
+    expect(models, contains("return 'شبكتي';"));
   });
 
   test('Cinemana subtitle tracks are passed to the native player', () {

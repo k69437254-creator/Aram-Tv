@@ -1,10 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/utils/constants.dart';
 import '../assistant/aram_assistant_screen.dart';
+import '../assistant/assistant_nudge.dart';
 import '../cinema/cinema_screen.dart';
-import '../shabakaty/shabakaty_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../news/news_reader_screen.dart';
 import '../sports/sports_hub_screen.dart';
@@ -13,6 +15,11 @@ import '../../services/news/football_news_service.dart';
 import '../../services/sports/match_notifications_service.dart';
 import 'screens/phone_settings_screen.dart';
 
+/// مراقب مسارات الهيكل: فتح صفحة فوقه (تفاصيل/مشغّل سينما/قناة)
+/// يوقف عدّ تصفح رسالة المساعد، والرجوع يعيد بدءه من الصفر.
+final RouteObserver<ModalRoute<void>> aramRouteObserver =
+    RouteObserver<ModalRoute<void>>();
+
 class PhoneShell extends StatefulWidget {
   const PhoneShell({super.key});
 
@@ -20,7 +27,7 @@ class PhoneShell extends StatefulWidget {
   State<PhoneShell> createState() => _PhoneShellState();
 }
 
-class _PhoneShellState extends State<PhoneShell> {
+class _PhoneShellState extends State<PhoneShell> with RouteAware {
   int _index = 0;
 
   /// Tabs are built lazily on first visit and then kept alive: building
@@ -33,9 +40,13 @@ class _PhoneShellState extends State<PhoneShell> {
   /// Cinema browsing and the entered news section fade the bottom bar out.
   late final Listenable _bottomBarSignals = Listenable.merge(<Listenable>[
     CinemaScreen.phoneBottomBarVisible,
-    ShabakatyScreen.phoneBottomBarVisible,
     SportsHubScreen.phoneBottomBarHidden,
   ]);
+  Timer? _nudgeTimer;
+  Timer? _nudgeHideTimer;
+  DateTime _browsingSince = DateTime.now();
+  bool _nudgeShownThisSession = false;
+  bool _nudgeVisible = false;
   int? _swipePointer;
   Offset _swipeStart = Offset.zero;
   DateTime _swipeStartedAt = DateTime.now();
@@ -44,7 +55,6 @@ class _PhoneShellState extends State<PhoneShell> {
   static const _items = [
     (icon: Icons.sports_soccer_rounded, labelKey: 'sports'),
     (icon: Icons.weekend_rounded, labelKey: 'cinema'),
-    (icon: Icons.movie_filter_rounded, labelKey: 'shabakaty'),
     (icon: Icons.smart_toy_rounded, labelKey: 'assistant'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
@@ -74,6 +84,73 @@ class _PhoneShellState extends State<PhoneShell> {
     _consumePendingNewsOpen();
     // إشعارات المباريات الفورية: فحص واجهة متكيّف + جدولة خلفية.
     MatchNotificationsService.instance.start();
+    _restartNudgeTimer();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) aramRouteObserver.subscribe(this, route);
+  }
+
+  @override
+  void dispose() {
+    aramRouteObserver.unsubscribe(this);
+    _nudgeTimer?.cancel();
+    _nudgeHideTimer?.cancel();
+    super.dispose();
+  }
+
+  /// صفحة فوق الهيكل (مشغّل/تفاصيل/قناة): لا رسالة أثناء التشغيل،
+  /// والعدّ يبدأ من جديد بعد الرجوع للتصفح.
+  @override
+  void didPushNext() {
+    _nudgeTimer?.cancel();
+    if (_nudgeVisible && mounted) setState(() => _nudgeVisible = false);
+  }
+
+  @override
+  void didPopNext() => _restartNudgeTimer();
+
+  void _restartNudgeTimer() {
+    _nudgeTimer?.cancel();
+    if (_nudgeShownThisSession) return;
+    _browsingSince = DateTime.now();
+    _nudgeTimer = Timer(AssistantNudgePolicy.browseDelay, _maybeShowNudge);
+  }
+
+  void _maybeShowNudge() {
+    if (!mounted) return;
+    final shouldShow = AssistantNudgePolicy.shouldShow(
+      browsedFor: DateTime.now().difference(_browsingSince),
+      alreadyShown: _nudgeShownThisSession,
+      inAssistant: _index == 2,
+      shellIsCurrentRoute: ModalRoute.of(context)?.isCurrent ?? true,
+    );
+    if (!shouldShow) {
+      // داخل المساعد أو صفحة فوق الهيكل: أعد المحاولة لاحقاً دون
+      // إزعاج، ما دامت الرسالة لم تظهر في هذه الجلسة.
+      if (!_nudgeShownThisSession) {
+        _nudgeTimer = Timer(const Duration(seconds: 30), _maybeShowNudge);
+      }
+      return;
+    }
+    setState(() {
+      _nudgeShownThisSession = true;
+      _nudgeVisible = true;
+    });
+    _nudgeHideTimer?.cancel();
+    _nudgeHideTimer = Timer(AssistantNudgePolicy.visibleFor, () {
+      if (mounted && _nudgeVisible) {
+        setState(() => _nudgeVisible = false);
+      }
+    });
+  }
+
+  void _hideNudge() {
+    _nudgeHideTimer?.cancel();
+    if (mounted && _nudgeVisible) setState(() => _nudgeVisible = false);
   }
 
   Future<void> _consumePendingNewsOpen() async {
@@ -137,9 +214,9 @@ class _PhoneShellState extends State<PhoneShell> {
       case AssistantDestination.cinema:
         _selectTab(1);
       case AssistantDestination.announcements:
-        _selectTab(4);
+        _selectTab(3);
       case AssistantDestination.settings:
-        _selectTab(5);
+        _selectTab(4);
     }
   }
 
@@ -154,6 +231,11 @@ class _PhoneShellState extends State<PhoneShell> {
       SportsHubScreen.requestMenus();
     }
     if (index == _index) return;
+    if (index == 2) {
+      _hideNudge();
+    } else if (_index == 2) {
+      _restartNudgeTimer();
+    }
     // Hidden TextFields in IndexedStack children must not retain the Android keyboard.
     FocusManager.instance.primaryFocus?.unfocus();
     HapticFeedback.selectionClick();
@@ -185,11 +267,10 @@ class _PhoneShellState extends State<PhoneShell> {
 
   /// Tab swipe, decided only on release from a clearly horizontal travel,
   /// so it can never steal or block a vertical scroll drag in a tab.
-  /// Disabled inside cinema (tab 1) and Shabakaty (tab 2): horizontal
-  /// drags there belong to the section's own content and must not switch tabs.
+  /// Disabled inside cinema (tab 1): horizontal drags there belong to
+  /// the catalog's own rows and must never switch app sections.
   void _onHorizontalDragEnd(Offset delta, double velocityX) {
     if (_index == 1) return;
-    if (_index == 2) return;
     // Search inputs keep full control of horizontal drags while the keyboard is active.
     if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
       return;
@@ -211,16 +292,15 @@ class _PhoneShellState extends State<PhoneShell> {
     final screens = <Widget>[
       tab(0, () => SportsHubScreen(isTv: false, isActive: _index == 0)),
       tab(1, () => CinemaScreen(isTv: false, isActive: _index == 1)),
-      tab(2, () => ShabakatyScreen(isTv: false, isActive: _index == 2)),
       tab(
-        3,
+        2,
         () => AramAssistantScreen(
           isTv: false,
           onNavigate: _navigateFromAssistant,
         ),
       ),
-      tab(4, () => AnnouncementsScreen(isActive: _index == 4)),
-      tab(5, () => const PhoneSettingsScreen()),
+      tab(3, () => AnnouncementsScreen(isActive: _index == 3)),
+      tab(4, () => const PhoneSettingsScreen()),
     ];
     // System back: a pushed page above the shell pops normally. In cinema
     // with the bottom bar faded out, back first restores the bar (staying
@@ -242,12 +322,54 @@ class _PhoneShellState extends State<PhoneShell> {
           onPointerDown: _onPointerDown,
           onPointerUp: _onPointerUp,
           onPointerCancel: _onPointerCancel,
-          child: IndexedStack(index: _index, children: screens),
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: IndexedStack(index: _index, children: screens),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: AnimatedSlide(
+                    offset: _nudgeVisible ? Offset.zero : const Offset(0, -1.4),
+                    duration: const Duration(milliseconds: 520),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _nudgeVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 420),
+                      curve: Curves.easeOut,
+                      child: IgnorePointer(
+                        ignoring: !_nudgeVisible,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: _nudgeVisible
+                                ? AssistantNudgeBanner(
+                                    onTap: () {
+                                      _hideNudge();
+                                      _selectTab(2);
+                                    },
+                                    onDismissed: _hideNudge,
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         // داخل المساعد تختفي القوائم السفلية حتى لا تحجب مكان الكتابة؛
         // رجوع الهاتف يعيد لتبويب رياضة وتظهر القوائم من جديد. وفي السينما
         // عند النزول وفي قسم الأخبار المختار تتلاشى دون حجب اللمس.
-        bottomNavigationBar: _index == 3
+        bottomNavigationBar: _index == 2
             ? null
             : AnimatedBuilder(
                 animation: _bottomBarSignals,
@@ -255,9 +377,7 @@ class _PhoneShellState extends State<PhoneShell> {
                   final hidden = (_index == 1 &&
                           !CinemaScreen.phoneBottomBarVisible.value) ||
                       (_index == 0 &&
-                          SportsHubScreen.phoneBottomBarHidden.value) ||
-                      (_index == 2 &&
-                          !ShabakatyScreen.phoneBottomBarVisible.value);
+                          SportsHubScreen.phoneBottomBarHidden.value);
                   return IgnorePointer(
                     key: const ValueKey<String>('phone-bottom-navigation'),
                     ignoring: hidden,

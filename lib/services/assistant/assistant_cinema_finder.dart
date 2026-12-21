@@ -844,7 +844,17 @@ class AssistantCinemaFinder {
       await runVariant(variant);
     }
 
-    final ranked = scored.values.toList()..sort((a, b) => b.$2.compareTo(a.$2));
+    // العمل المطلوب بعينه أولاً بالمطابقة، وبين نسخ العنوان نفسه
+    // نسخة شبكتي قبل غيرها؛ إن تعطلت نسختها تُجرَّب النسخ الأخرى.
+    final ranked = scored.values.toList()
+      ..sort((a, b) {
+        final score = b.$2.compareTo(a.$2);
+        if (score != 0 && (a.$2 - b.$2).abs() > 0.02) return score;
+        final shabakaty = (isShabakatyWork(b.$1) ? 1 : 0)
+            .compareTo(isShabakatyWork(a.$1) ? 1 : 0);
+        if (shabakaty != 0) return shabakaty;
+        return score;
+      });
     final strict = ranked
         .where((e) => isStrictTitleMatch(request.title, e.$1.title))
         .toList();
@@ -882,7 +892,7 @@ class AssistantCinemaFinder {
     // تحقق فعلي قبل الزر؛ التالف يُستبدل بنسخة عاملة من نفس العنوان
     // فقط، لا بعمل آخر يُقدَّم كأنه المطلوب.
     String? broken;
-    for (final candidate in strict.take(6)) {
+    for (final candidate in strict.take(10)) {
       final work = candidate.$1;
       final sameTitle = normalizeTitle(work.displayTitle) == topTitle;
       if (!sameTitle && broken != null) break;
@@ -940,8 +950,13 @@ class AssistantCinemaFinder {
     if (genreTerms.isNotEmpty && matching.isEmpty) {
       return const CinemaFindResult(genreUnavailable: true);
     }
+    // ترشيح شبكتي أولاً بشرط عمل رابطه، ثم بقية المصادر؛ وداخل
+    // كل مجموعة التقييم ثم البوستر ثم السنة.
     final ranked = (genreTerms.isEmpty ? works : matching)
       ..sort((a, b) {
+        final shabakaty =
+            (isShabakatyWork(b) ? 1 : 0).compareTo(isShabakatyWork(a) ? 1 : 0);
+        if (shabakaty != 0) return shabakaty;
         final rating = (b.rating ?? 0).compareTo(a.rating ?? 0);
         if (rating != 0) return rating;
         final poster = ((b.posterUrl ?? '').isNotEmpty ? 1 : 0)
@@ -952,11 +967,20 @@ class AssistantCinemaFinder {
 
     // تحقق فعلي متتابع حتى أول رابط يعمل؛ الميت يُتخطى لا يُرشَّح.
     final seenTitles = <String>{};
-    var checked = 0;
+    var checkedShabakaty = 0;
+    var checkedOthers = 0;
     for (final work in ranked) {
-      if (checked >= 6) break;
+      if (isShabakatyWork(work)) {
+        if (checkedShabakaty >= 6) continue;
+      } else if (checkedOthers >= 6) {
+        continue;
+      }
       if (!seenTitles.add(normalizeTitle(work.displayTitle))) continue;
-      checked++;
+      if (isShabakatyWork(work)) {
+        checkedShabakaty++;
+      } else {
+        checkedOthers++;
+      }
       if (await _verified(work, null, null)) {
         return CinemaFindResult(work: work);
       }

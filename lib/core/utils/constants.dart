@@ -24,7 +24,6 @@ class Strings {
     'sports': {'ar': 'رياضة', 'en': 'Sports'},
     'assistant': {'ar': 'المساعد', 'en': 'Assistant'},
     'cinema': {'ar': 'سينما', 'en': 'Cinema'},
-    'shabakaty': {'ar': 'شبكتي', 'en': 'Shabakaty'},
     'open_channels': {'ar': 'القنوات المفتوحة', 'en': 'Open Channels'},
     'match_schedule': {'ar': 'جدول المباريات', 'en': 'Match Schedule'},
     'vip': {'ar': 'VIP', 'en': 'VIP'},

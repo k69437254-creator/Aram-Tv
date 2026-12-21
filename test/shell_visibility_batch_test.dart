@@ -173,19 +173,17 @@ void main() {
 
   test('phone shell fades the bottom bar and keeps assistant hiding', () {
     final shell = _read('lib/presentation/phone/phone_shell.dart');
-    expect(shell, contains('bottomNavigationBar: _index == 3'));
+    expect(shell, contains('bottomNavigationBar: _index == 2'));
     expect(shell, contains('CinemaScreen.phoneBottomBarVisible'));
     expect(shell, contains('SportsHubScreen.phoneBottomBarHidden'));
     expect(shell, contains('AnimatedOpacity('));
     expect(shell, contains('opacity: hidden ? 0 : 1'));
     expect(shell, contains('IgnorePointer('));
     expect(shell, contains('ignoring: hidden'));
-    // The fade applies on cinema, Shabakaty, and sports tabs; other tabs and
+    // The fade only applies on the cinema / sports tabs, so other tabs and
     // horizontal swipe navigation keep a usable bar.
     expect(shell, contains('_index == 1'));
     expect(shell, contains('_index == 0'));
-    expect(shell, contains('_index == 2'));
-    expect(shell, contains('ShabakatyScreen.phoneBottomBarVisible'));
     expect(shell, contains('onHorizontalDragEnd'));
   });
 
@@ -235,7 +233,7 @@ void main() {
   test('tv rail stays reachable and section requests are re-enterable', () {
     final tv = _read('lib/presentation/tv/tv_shell.dart');
     expect(tv, contains('SportsHubScreen.requestSection(2)'));
-    expect(tv, contains('if (_index != 3 && railVisible)'));
+    expect(tv, contains('if (_index != 2)'));
     final cinema = _read('lib/presentation/cinema/cinema_screen.dart');
     expect(cinema, contains('if (widget.isTv || !_scroll.hasClients) return;'));
   });
