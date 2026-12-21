@@ -1,6 +1,9 @@
 package com.aramtv.app
 
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -28,6 +31,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureUpdaterChannel(flutterEngine)
+        configureNewsNotificationsChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/cloudstream")
             .setMethodCallHandler { call, result ->
                 cloudStreamCinemaBridge.handle(call, result, this)
@@ -46,6 +50,64 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** إشعارات أخبار كرة القدم المحلية عند وصول خبر جديد مطابق لتفضيل المستخدم. */
+    private fun configureNewsNotificationsChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/news_notifications")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showNewsNotification" -> {
+                        val id = call.argument<Int>("id") ?: 7001
+                        val title = call.argument<String>("title") ?: "أخبار كرة القدم"
+                        val body = call.argument<String>("body") ?: ""
+                        result.success(showNewsNotification(id, title, body))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun showNewsNotification(id: Int, title: String, body: String): Boolean {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "football_news"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (manager.getNotificationChannel(channelId) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "أخبار كرة القدم",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply { description = "إشعارات أخبار الدوريات الكبرى" }
+                )
+            }
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            id,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_SOCIAL)
+            .build()
+        manager.notify(id, notification)
+        return true
     }
 
     private fun isRunningOnTv(): Boolean {

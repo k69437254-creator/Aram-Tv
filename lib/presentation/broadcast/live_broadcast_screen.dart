@@ -59,31 +59,31 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       destination: _BroadcastDestination.openChannels,
       title: 'القنوات المفتوحة',
       subtitle: 'تصفّح مكتبة القنوات المتاحة',
-      icon: Icons.tv_rounded,
+      icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.beinSports,
       title: 'beIN SPORTS',
       subtitle: 'قوائم القنوات الرياضية',
-      icon: Icons.sports_soccer_rounded,
+      icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.vip,
       title: 'VIP2',
       subtitle: 'قنوات مباشرة وسيرفراتها',
-      icon: Icons.workspace_premium_rounded,
+      icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.syriaLive,
       title: 'Flash',
       subtitle: 'المباريات المباشرة والقادمة',
-      icon: Icons.sports_soccer_rounded,
+      icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.arabSports,
       title: 'قنوات رياضية عربية',
       subtitle: 'قنوات رياضية عربية مباشرة',
-      icon: Icons.sports_rounded,
+      icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.oscarTv,
@@ -195,7 +195,41 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       borderRadius: BorderRadius.circular(radius),
       child: InkWell(
         borderRadius: BorderRadius.circular(radius),
-        onTap: () => setState(() => _selectedDestination = section.destination),
+        onTap: () {
+          // «قنوات آرام» مقفلة مؤقتاً للصيانة دون حذف محتواها.
+          if (section.destination == _BroadcastDestination.aramChannels) {
+            showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                backgroundColor: const Color(0xFF171006),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: BorderSide(color: Golden.gold.withOpacity(0.55)),
+                ),
+                icon: Icon(Icons.lock_rounded,
+                    color: Golden.goldLight, size: 34),
+                content: const Text(
+                  'تم قفل هذا القسم مؤقتًا من قبل المطور لغرض الصيانة، يُفتح لاحقًا',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: Color(0xFFFFE9B0),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      height: 1.6),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('حسناً',
+                        style: TextStyle(color: Golden.gold)),
+                  ),
+                ],
+              ),
+            );
+            return;
+          }
+          setState(() => _selectedDestination = section.destination);
+        },
         child: Ink(
           decoration: Golden.card(radius: radius),
           child: Padding(

@@ -16,16 +16,17 @@ void main() {
     final matchScreen = File('lib/presentation/matches/majed_sport_screen.dart')
         .readAsStringSync();
 
+    // Live broadcast now lives inside the Sports section of both shells.
+    expect(phoneShell, contains('SportsHubScreen(isTv: false'));
+    expect(tvShell, contains('SportsHubScreen(isTv: true'));
+    final sportsHub = File(
+      'lib/presentation/sports/sports_hub_screen.dart',
+    ).readAsStringSync();
     expect(
-      phoneShell,
+      sportsHub,
       contains("import '../broadcast/live_broadcast_screen.dart';"),
     );
-    expect(phoneShell, contains('const LiveBroadcastScreen(isTv: false)'));
-    expect(
-      tvShell,
-      contains("import '../broadcast/live_broadcast_screen.dart';"),
-    );
-    expect(tvShell, contains('const LiveBroadcastScreen(isTv: true)'));
+    expect(sportsHub, contains('LiveBroadcastScreen(isTv: widget.isTv)'));
 
     expect(
       hub,

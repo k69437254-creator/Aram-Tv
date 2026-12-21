@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/utils/constants.dart';
-import '../broadcast/live_broadcast_screen.dart';
+import '../assistant/aram_assistant_screen.dart';
 import '../cinema/cinema_screen.dart';
 import '../announcements/announcements_screen.dart';
-import '../matches/match_guide_screen.dart';
+import '../sports/sports_hub_screen.dart';
+import '../../services/assistant/aram_assistant_service.dart';
+import '../../services/news/football_news_service.dart';
 import 'screens/phone_settings_screen.dart';
 
 class PhoneShell extends StatefulWidget {
@@ -19,13 +21,41 @@ class _PhoneShellState extends State<PhoneShell> {
   int _index = 0;
   double _horizontalDragDistance = 0;
 
+  // رياضة ثم سينما ثم المساعد، وبقية الأقسام كما هي.
   static const _items = [
-    (icon: Icons.sensors_rounded, labelKey: 'live_broadcasts'),
+    (icon: Icons.sports_soccer_rounded, labelKey: 'sports'),
     (icon: Icons.weekend_rounded, labelKey: 'cinema'),
-    (icon: Icons.sports_soccer_rounded, labelKey: 'match_schedule'),
+    (icon: Icons.smart_toy_rounded, labelKey: 'assistant'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    // تحديث الأخبار كل دقيقة ما دام التطبيق يعمل، للإشعارات والقسم معاً.
+    FootballNewsService.instance.start();
+  }
+
+  void _navigateFromAssistant(AssistantDestination destination) {
+    switch (destination) {
+      case AssistantDestination.sportsLive:
+        SportsHubScreen.sectionRequests.value = 0;
+        _selectTab(0);
+      case AssistantDestination.matchSchedule:
+        SportsHubScreen.sectionRequests.value = 1;
+        _selectTab(0);
+      case AssistantDestination.footballNews:
+        SportsHubScreen.sectionRequests.value = 2;
+        _selectTab(0);
+      case AssistantDestination.cinema:
+        _selectTab(1);
+      case AssistantDestination.announcements:
+        _selectTab(3);
+      case AssistantDestination.settings:
+        _selectTab(4);
+    }
+  }
 
   void _selectTab(int index) {
     if (index < 0 || index >= _items.length) return;
@@ -63,9 +93,9 @@ class _PhoneShellState extends State<PhoneShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      const LiveBroadcastScreen(isTv: false),
+      SportsHubScreen(isTv: false, isActive: _index == 0),
       const CinemaScreen(isTv: false),
-      MatchGuideScreen(isActive: _index == 2),
+      AramAssistantScreen(isTv: false, onNavigate: _navigateFromAssistant),
       const AnnouncementsScreen(),
       const PhoneSettingsScreen(),
     ];

@@ -21,6 +21,8 @@ class Strings {
   static const Map<String, Map<String, String>> _dict = {
     'home': {'ar': 'الرئيسية', 'en': 'Home'},
     'live_broadcasts': {'ar': 'بث مباشر', 'en': 'Live TV'},
+    'sports': {'ar': 'رياضة', 'en': 'Sports'},
+    'assistant': {'ar': 'المساعد', 'en': 'Assistant'},
     'cinema': {'ar': 'سينما', 'en': 'Cinema'},
     'open_channels': {'ar': 'القنوات المفتوحة', 'en': 'Open Channels'},
     'match_schedule': {'ar': 'جدول المباريات', 'en': 'Match Schedule'},

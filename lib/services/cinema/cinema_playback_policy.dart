@@ -94,13 +94,15 @@ class _HlsVariant {
       codecs.contains('dvh');
 }
 
-/// Picks the most compatible variant from an HLS master playlist.
+/// Picks the highest-quality compatible variant from an HLS master playlist.
 ///
-/// Preference: highest-bandwidth AVC variant at or below 1080p; otherwise the
-/// smallest non-HEVC variant; otherwise the smallest variant overall (a lower
-/// HEVC level may still fit the decoder). Returns null when the playlist is
-/// not a master playlist or has fewer than two variants, meaning the caller
-/// should play the original URL unchanged.
+/// Preference: highest-bandwidth AVC variant (the best picture the source
+/// actually offers in a widely decodable codec); otherwise the highest
+/// non-HEVC variant; otherwise the highest variant overall. If the chosen
+/// rendition fails real initialization the player falls back to the master
+/// URL and then to the next source, so quality never blocks playback.
+/// Returns null when the playlist is not a master playlist or has fewer
+/// than two variants, meaning the caller should play the original URL.
 String? chooseCompatibleHlsVariant(String playlist, Uri baseUri) {
   if (!playlist.contains('#EXT-X-STREAM-INF')) return null;
   final lines = playlist.split(RegExp(r'\r?\n'));
@@ -136,18 +138,49 @@ String? chooseCompatibleHlsVariant(String playlist, Uri baseUri) {
 
   int byBandwidthDesc(_HlsVariant a, _HlsVariant b) =>
       b.bandwidth.compareTo(a.bandwidth);
-  int bySizeAsc(_HlsVariant a, _HlsVariant b) {
-    final area = (a.width * a.height).compareTo(b.width * b.height);
-    return area != 0 ? area : a.bandwidth.compareTo(b.bandwidth);
-  }
 
-  final avc = variants.where((v) => v.isAvc && v.height <= 1080).toList()
-    ..sort(byBandwidthDesc);
+  final avc = variants.where((v) => v.isAvc).toList()..sort(byBandwidthDesc);
   if (avc.isNotEmpty) return avc.first.uri;
-  final anyAvc = variants.where((v) => v.isAvc).toList()..sort(bySizeAsc);
-  if (anyAvc.isNotEmpty) return anyAvc.first.uri;
-  final nonHevc = variants.where((v) => !v.isHevc).toList()..sort(bySizeAsc);
+  final nonHevc = variants.where((v) => !v.isHevc).toList()
+    ..sort(byBandwidthDesc);
   if (nonHevc.isNotEmpty) return nonHevc.first.uri;
-  final smallest = variants.toList()..sort(bySizeAsc);
-  return smallest.first.uri;
+  final all = variants.toList()..sort(byBandwidthDesc);
+  return all.first.uri;
+}
+
+/// ترتيب مرشحي التشغيل: أعلى جودة معلنة أولاً داخل نفس فئة الترميز،
+/// وAVC/غير المعلن قبل HEVC المعلن حتى لا تتعطل أجهزة لا تفك HEVC.
+/// الجودة المجهولة تُعامل كمتوسطة حتى لا تتقدم على 1080p/4K معلنة
+/// ولا تتأخر عن 360p معلنة.
+int cinemaQualityRank(int? quality) => quality ?? 720;
+
+int compareCinemaCandidates(
+  ({int? quality, bool hevc, int index}) a,
+  ({int? quality, bool hevc, int index}) b,
+) {
+  final codec = (a.hevc ? 1 : 0).compareTo(b.hevc ? 1 : 0);
+  if (codec != 0) return codec;
+  final quality =
+      cinemaQualityRank(b.quality).compareTo(cinemaQualityRank(a.quality));
+  if (quality != 0) return quality;
+  return a.index.compareTo(b.index);
+}
+
+/// خطوة النقر المزدوج مثل يوتيوب: كل نقرة إضافية بنفس الاتجاه تتراكم
+/// 10 ثوانٍ، وتغيير الاتجاه يبدأ من جديد.
+int cinemaDoubleTapSeekSeconds({
+  required int previousSeconds,
+  required bool forward,
+}) {
+  if (forward) {
+    return previousSeconds > 0 ? previousSeconds + 10 : 10;
+  }
+  return previousSeconds < 0 ? previousSeconds - 10 : -10;
+}
+
+String cinemaQualityLabel(int? quality) {
+  if (quality == null || quality <= 0) return 'تلقائي';
+  if (quality >= 2160) return '4K';
+  if (quality >= 1440) return '1440p';
+  return '${quality}p';
 }

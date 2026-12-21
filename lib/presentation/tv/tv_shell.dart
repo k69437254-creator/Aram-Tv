@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../broadcast/live_broadcast_screen.dart';
+import '../assistant/aram_assistant_screen.dart';
 import '../cinema/cinema_screen.dart';
 import '../announcements/announcements_screen.dart';
-import '../matches/match_guide_screen.dart';
+import '../sports/sports_hub_screen.dart';
+import '../../services/assistant/aram_assistant_service.dart';
 import 'screens/tv_epg_screen.dart';
 import 'screens/tv_pairing_screen.dart';
 import 'screens/tv_settings_screen.dart';
@@ -21,9 +22,9 @@ class _TvShellState extends State<TvShell> {
   bool _railExpanded = false;
 
   static const _items = [
-    (icon: Icons.live_tv_rounded, label: 'بث مباشر'),
+    (icon: Icons.sports_soccer_rounded, label: 'رياضة'),
     (icon: Icons.movie_filter_rounded, label: 'سينما'),
-    (icon: Icons.sports_soccer_rounded, label: 'جدول المباريات'),
+    (icon: Icons.smart_toy_rounded, label: 'المساعد'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
     (icon: Icons.campaign_rounded, label: 'الإعلانات'),
@@ -33,9 +34,30 @@ class _TvShellState extends State<TvShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      const LiveBroadcastScreen(isTv: true),
+      SportsHubScreen(isTv: true, isActive: _index == 0),
       const CinemaScreen(isTv: true),
-      MatchGuideScreen(isTv: true, isActive: _index == 2),
+      AramAssistantScreen(
+        isTv: true,
+        onNavigate: (destination) {
+          switch (destination) {
+            case AssistantDestination.sportsLive:
+              SportsHubScreen.sectionRequests.value = 0;
+              setState(() => _index = 0);
+            case AssistantDestination.matchSchedule:
+              SportsHubScreen.sectionRequests.value = 1;
+              setState(() => _index = 0);
+            case AssistantDestination.footballNews:
+              SportsHubScreen.sectionRequests.value = 2;
+              setState(() => _index = 0);
+            case AssistantDestination.cinema:
+              setState(() => _index = 1);
+            case AssistantDestination.announcements:
+              setState(() => _index = 5);
+            case AssistantDestination.settings:
+              setState(() => _index = 6);
+          }
+        },
+      ),
       const TvEpgScreen(),
       const TvPairingScreen(),
       const AnnouncementsScreen(),
@@ -107,17 +129,15 @@ class _TvShellState extends State<TvShell> {
                     ? AppColors.accentPrimary.withOpacity(0.16)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(12),
-                border: active
-                    ? Border.all(color: AppColors.accentPrimary)
-                    : null,
+                border:
+                    active ? Border.all(color: AppColors.accentPrimary) : null,
               ),
               child: Row(
                 children: [
                   Icon(
                     item.icon,
-                    color: active
-                        ? AppColors.accentPrimary
-                        : AppColors.textMuted,
+                    color:
+                        active ? AppColors.accentPrimary : AppColors.textMuted,
                   ),
                   if (_railExpanded) ...[
                     const SizedBox(width: 12),

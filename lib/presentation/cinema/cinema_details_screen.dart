@@ -7,6 +7,7 @@ import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cloudstream_cinema_bridge.dart';
 import '../../services/cinema/cinema_playback_resolver.dart';
 import '../../services/cinema/cinema_models.dart';
+import '../../services/cinema/cinema_playback_policy.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../widgets/web_stream_resolver_screen.dart';
 import 'cinema_player_screen.dart';
@@ -344,7 +345,23 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       });
       if (!mounted) return;
 
-      final selected = sources.first;
+      // أعلى جودة متاحة فعلياً أولاً، وبقية المصادر بدائل مرتبة.
+      final orderedSources = sources.asMap().entries.toList()
+        ..sort((a, b) => compareCinemaCandidates(
+              (
+                quality: a.value.quality,
+                hevc: cinemaCandidateLooksHevc(a.value.name, a.value.url),
+                index: a.key,
+              ),
+              (
+                quality: b.value.quality,
+                hevc: cinemaCandidateLooksHevc(b.value.name, b.value.url),
+                index: b.key,
+              ),
+            ));
+      final sortedSources =
+          orderedSources.map((entry) => entry.value).toList(growable: false);
+      final selected = sortedSources.first;
       await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
@@ -354,7 +371,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
             streamQuality: selected.quality,
             headers: selected.headers,
             fallbackUrls: selected.fallbackUrls,
-            fallbackSources: sources
+            fallbackSources: sortedSources
                 .where((source) => !identical(source, selected))
                 .toList(growable: false),
             resumeKey: connectorPageUrl,

@@ -59,17 +59,33 @@ void main() {
     expect(service, contains('scoreText'));
   });
 
-  test('phone navigation opens Live Broadcast before Match Schedule', () {
+  test('phone navigation is Sports, Cinema, Assistant; schedule inside Sports',
+      () {
     final shell = _read('lib/presentation/phone/phone_shell.dart');
-    expect(shell, contains('const LiveBroadcastScreen(isTv: false)'));
+    expect(shell, contains('SportsHubScreen(isTv: false'));
     expect(
-      shell.indexOf('const LiveBroadcastScreen(isTv: false)'),
-      lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 2)')),
+      shell.indexOf("labelKey: 'sports'"),
+      lessThan(shell.indexOf("labelKey: 'cinema'")),
+    );
+    expect(
+      shell.indexOf("labelKey: 'cinema'"),
+      lessThan(shell.indexOf("labelKey: 'assistant'")),
+    );
+    final sportsHub =
+        _read('lib/presentation/sports/sports_hub_screen.dart');
+    expect(sportsHub, contains('LiveBroadcastScreen(isTv: widget.isTv)'));
+    expect(
+      sportsHub.indexOf('LiveBroadcastScreen'),
+      lessThan(sportsHub.indexOf('MatchGuideScreen')),
+    );
+    expect(
+      sportsHub.indexOf('MatchGuideScreen'),
+      lessThan(sportsHub.indexOf('FootballNewsScreen')),
     );
 
     final strings = _read('lib/core/utils/constants.dart');
-    expect(strings, contains("'live_broadcasts':"));
-    expect(strings, contains("'match_schedule':"));
+    expect(strings, contains("'sports':"));
+    expect(strings, contains("'assistant':"));
 
     final hub = _read('lib/presentation/broadcast/live_broadcast_screen.dart');
     final aramIndex = hub.indexOf("title: 'قنوات آرام'");
@@ -82,14 +98,16 @@ void main() {
     expect(vipIndex, greaterThan(beinIndex));
   });
 
-  test('TV navigation opens Live Broadcast before Match Schedule', () {
+  test('TV navigation is Sports, Cinema, Assistant', () {
     final shell = _read('lib/presentation/tv/tv_shell.dart');
-    expect(shell, contains('const LiveBroadcastScreen(isTv: true)'));
+    expect(shell, contains('SportsHubScreen(isTv: true'));
     expect(
-      shell.indexOf('const LiveBroadcastScreen(isTv: true)'),
-      lessThan(
-        shell.indexOf('MatchGuideScreen(isTv: true, isActive: _index == 2)'),
-      ),
+      shell.indexOf("label: 'رياضة'"),
+      lessThan(shell.indexOf("label: 'سينما'")),
+    );
+    expect(
+      shell.indexOf("label: 'سينما'"),
+      lessThan(shell.indexOf("label: 'المساعد'")),
     );
   });
 }

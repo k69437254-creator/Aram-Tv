@@ -1118,14 +1118,18 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    TvEventsTeamNames.arabicName(entry.teamName),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: _text,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      TvEventsTeamNames.arabicName(entry.teamName),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: const TextStyle(
+                        color: _text,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
@@ -1387,14 +1391,18 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
         ),
         const SizedBox(width: 9),
         Expanded(
-          child: Text(
-            TvEventsTeamNames.arabicName(team),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: _text,
-              fontSize: widget.isTv ? 15 : 13,
-              fontWeight: FontWeight.w800,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              TvEventsTeamNames.arabicName(team),
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                color: _text,
+                fontSize: widget.isTv ? 15 : 13,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
         ),

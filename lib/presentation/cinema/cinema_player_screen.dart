@@ -58,6 +58,13 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
   bool? _initialLandscape;
   Timer? _positionTimer;
   Timer? _hideTimer;
+  Timer? _seekIndicatorTimer;
+  List<_CinemaPlaybackCandidate> _candidates =
+      const <_CinemaPlaybackCandidate>[];
+  _CinemaPlaybackCandidate? _activeCandidate;
+  int _doubleTapSeekSeconds = 0;
+  bool _enhancePicture = true;
+  bool _switchingQuality = false;
 
   @override
   void initState() {
@@ -171,13 +178,19 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     // Candidates that explicitly advertise HEVC/10-bit are tried after
     // AVC/unknown ones: several devices reject HEVC Main10 at 1080p while
     // playing the AVC mirror of the same episode fine.
-    int codecRank(_CinemaPlaybackCandidate c) =>
-        cinemaCandidateLooksHevc(c.label, c.url) ? 1 : 0;
     final indexed = primaries.asMap().entries.toList()
-      ..sort((a, b) {
-        final rank = codecRank(a.value).compareTo(codecRank(b.value));
-        return rank != 0 ? rank : a.key.compareTo(b.key);
-      });
+      ..sort((a, b) => compareCinemaCandidates(
+            (
+              quality: a.value.quality,
+              hevc: cinemaCandidateLooksHevc(a.value.label, a.value.url),
+              index: a.key,
+            ),
+            (
+              quality: b.value.quality,
+              hevc: cinemaCandidateLooksHevc(b.value.label, b.value.url),
+              index: b.key,
+            ),
+          ));
     final ordered = <_CinemaPlaybackCandidate>[
       ...indexed.map((e) => e.value),
       ...protocolFallbacks,
@@ -192,8 +205,10 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     }
 
     final byQuality = primaries.toList()
-      ..sort((a, b) => (a.quality ?? 1 << 30).compareTo(b.quality ?? 1 << 30));
+      ..sort((a, b) =>
+          cinemaQualityRank(b.quality).compareTo(cinemaQualityRank(a.quality)));
     ensureIncluded(byQuality.isEmpty ? null : byQuality.first);
+    ensureIncluded(byQuality.isEmpty ? null : byQuality.last);
     final nonHevc = primaries
         .where((c) => !cinemaCandidateLooksHevc(c.label, c.url))
         .toList();
@@ -262,6 +277,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     final file = widget.file;
     final candidates =
         file == null ? _playbackCandidates() : <_CinemaPlaybackCandidate>[];
+    _candidates = candidates;
 
     Future<bool> tryCandidate(
       _CinemaPlaybackCandidate candidate, {
@@ -286,6 +302,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                 onTimeout: () => throw TimeoutException(
                     'لم يستجب مصدر الفيديو خلال 20 ثانية.'),
               );
+          _activeCandidate = candidate;
           await _activateController(controller);
           return true;
         } catch (error) {
@@ -479,10 +496,158 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     final safe = target < Duration.zero
         ? Duration.zero
         : target > controller.value.duration
-        ? controller.value.duration
-        : target;
+            ? controller.value.duration
+            : target;
     await controller.seekTo(safe);
     _scheduleHideControls();
+  }
+
+  /// نقر مزدوج على جانب الشاشة مثل يوتيوب: يمين/يسار تقديم وترجيع
+  /// مع تراكم الثواني عند تكرار النقر بنفس الاتجاه.
+  void _onDoubleTapDown(TapDownDetails details) {
+    final width = MediaQuery.of(context).size.width;
+    // الواجهة RTL: الجانب الأيسر تقديم والأيمن ترجيع كيوتيوب العربي.
+    final forward = details.globalPosition.dx < width / 2;
+    final total = cinemaDoubleTapSeekSeconds(
+      previousSeconds: _doubleTapSeekSeconds,
+      forward: forward,
+    );
+    setState(() => _doubleTapSeekSeconds = total);
+    unawaited(_seekBy(forward ? 10 : -10));
+    _seekIndicatorTimer?.cancel();
+    _seekIndicatorTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _doubleTapSeekSeconds = 0);
+    });
+  }
+
+  Future<void> _switchQuality(_CinemaPlaybackCandidate candidate) async {
+    if (_switchingQuality || identical(candidate, _activeCandidate)) return;
+    final old = _controller;
+    final position = old?.value.position ?? Duration.zero;
+    final wasPlaying = old?.value.isPlaying ?? true;
+    setState(() => _switchingQuality = true);
+    VideoPlayerController? controller;
+    try {
+      final variant = await _compatibleHlsVariantUrl(candidate);
+      controller = VideoPlayerController.networkUrl(
+        Uri.parse(variant ?? candidate.url),
+        formatHint: _formatHint(candidate),
+        httpHeaders: candidate.headers,
+      );
+      await controller.initialize().timeout(const Duration(seconds: 20));
+      await controller.seekTo(position);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _controller = controller;
+        _activeCandidate = candidate;
+        _ready = true;
+        _error = null;
+      });
+      if (wasPlaying) await controller.play();
+      await old?.dispose();
+      _scheduleHideControls();
+    } catch (_) {
+      await controller?.dispose();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('تعذّر التبديل لهذه الجودة، بقي التشغيل الحالي.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _switchingQuality = false);
+    }
+  }
+
+  void _openQualityMenu() {
+    final qualities = <int?, _CinemaPlaybackCandidate>{};
+    for (final candidate in _candidates) {
+      qualities.putIfAbsent(candidate.quality, () => candidate);
+    }
+    final entries = qualities.entries.toList()
+      ..sort((a, b) =>
+          cinemaQualityRank(b.key).compareTo(cinemaQualityRank(a.key)));
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF171006),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const Text(
+                'جودة التشغيل',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'الحالية: ${cinemaQualityLabel(_activeCandidate?.quality)}'
+                '${_activeCandidate == null ? '' : ' • ${_activeCandidate!.label}'}',
+                style: const TextStyle(color: Colors.white60, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              if (entries.length <= 1)
+                const Text(
+                  'المصدر يوفر مساراً واحداً فقط لهذا العمل، وهو الأعلى المتاح منه.',
+                  style: TextStyle(color: Colors.white70, height: 1.6),
+                )
+              else
+                for (final entry in entries)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      identical(entry.value, _activeCandidate)
+                          ? Icons.check_circle_rounded
+                          : Icons.high_quality_rounded,
+                      color: AppColors.accentPrimary,
+                    ),
+                    title: Text(
+                      cinemaQualityLabel(entry.key),
+                      style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w800),
+                    ),
+                    subtitle: Text(
+                      entry.value.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white54),
+                    ),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      unawaited(_switchQuality(entry.value));
+                    },
+                  ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'تحسين الصورة والحدة',
+                  style: TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w800),
+                ),
+                value: _enhancePicture,
+                activeColor: AppColors.accentPrimary,
+                onChanged: (value) {
+                  setState(() => _enhancePicture = value);
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _togglePlayback() async {
@@ -506,6 +671,7 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
 
   @override
   void dispose() {
+    _seekIndicatorTimer?.cancel();
     _hideTimer?.cancel();
     _positionTimer?.cancel();
     unawaited(_persistPosition());
@@ -524,6 +690,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _toggleControls,
+        onDoubleTapDown: _ready ? _onDoubleTapDown : null,
+        onDoubleTap: () {},
         child: Stack(
           fit: StackFit.expand,
           alignment: Alignment.center,
@@ -542,7 +710,83 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                   aspectRatio: controller.value.aspectRatio > 0
                       ? controller.value.aspectRatio
                       : 16 / 9,
-                  child: VideoPlayer(controller),
+                  child: _enhancePicture
+                      ? ColorFiltered(
+                          // معالجة عرض: تباين وتشبع خفيفان يرفعان إحساس
+                          // الحدة دون ادعاء دقة فوق ما يوفره المصدر.
+                          colorFilter: const ColorFilter.matrix(<double>[
+                            1.07,
+                            0,
+                            0,
+                            0,
+                            -6,
+                            0,
+                            1.07,
+                            0,
+                            0,
+                            -6,
+                            0,
+                            0,
+                            1.07,
+                            0,
+                            -6,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
+                          ]),
+                          child: VideoPlayer(controller),
+                        )
+                      : VideoPlayer(controller),
+                ),
+              ),
+            if (_doubleTapSeekSeconds != 0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: _doubleTapSeekSeconds > 0
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 34),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 16),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.55),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            _doubleTapSeekSeconds > 0
+                                ? Icons.fast_forward_rounded
+                                : Icons.fast_rewind_rounded,
+                            color: Colors.white,
+                            size: 34,
+                          ),
+                          Text(
+                            '${_doubleTapSeekSeconds.abs()} ثانية',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_switchingQuality)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.accentPrimary,
+                    ),
+                  ),
                 ),
               ),
             if (_ready && controller != null && _controlsVisible)
@@ -572,6 +816,14 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                                   color: Colors.white,
                                   fontWeight: FontWeight.w800,
                                 ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'الجودة',
+                              onPressed: _openQualityMenu,
+                              icon: const Icon(
+                                Icons.high_quality_rounded,
+                                color: Colors.white,
                               ),
                             ),
                             IconButton(

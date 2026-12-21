@@ -30,7 +30,7 @@ void main() {
   test('cinema play starts automatically and download is a separate library action', () {
     final details = File('lib/presentation/cinema/cinema_details_screen.dart').readAsStringSync();
     final library = File('lib/services/cinema/cinema_library_service.dart').readAsStringSync();
-    expect(details, contains('final selected = sources.first;'));
+    expect(details, contains('final selected = sortedSources.first;'));
     expect(details, isNot(contains('_chooseSource(')));
     expect(details, isNot(contains('سيُجرّب رابط غير مؤكد')));
     expect(details, contains('جارٍ التشغيل'));

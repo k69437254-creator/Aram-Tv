@@ -18,10 +18,10 @@ void main() {
     expect(shell, contains('canPop: _index == 0'));
     expect(shell, contains('onPopInvokedWithResult'));
     expect(shell, contains('if (!didPop && _index != 0) _selectTab(0);'));
-    // Home tab remains live broadcast first.
+    // Home tab is Sports (live broadcast, schedule and news inside it).
     expect(
-      shell.indexOf('const LiveBroadcastScreen(isTv: false)'),
-      lessThan(shell.indexOf('MatchGuideScreen(isActive: _index == 2)')),
+      shell.indexOf('SportsHubScreen(isTv: false'),
+      lessThan(shell.indexOf('const CinemaScreen(isTv: false)')),
     );
   });
 
