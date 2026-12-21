@@ -9,10 +9,10 @@ void main() {
     test('bottom menus hidden inside assistant, back restores', () {
       final shell =
           File('lib/presentation/phone/phone_shell.dart').readAsStringSync();
-      expect(shell, contains('_index == 2'));
-      expect(shell, contains('bottomNavigationBar: _index == 2'));
+      expect(shell, contains('_index == 3'));
+      expect(shell, contains('bottomNavigationBar: _index == 3'));
       final tv = File('lib/presentation/tv/tv_shell.dart').readAsStringSync();
-      expect(tv, contains('if (_index != 2)'));
+      expect(tv, contains('if (_index != 3 && railVisible)'));
     });
 
     test('team and person names arabic, stray latin removed', () {
