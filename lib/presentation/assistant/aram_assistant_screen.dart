@@ -47,7 +47,9 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
     const _Message(
       fromUser: false,
       text: 'أهلاً بك 👋 أنا Aram، مساعدك داخل التطبيق.\n'
-          'اسألني عن أي قناة أو قسم، أو عن قناة نقل مباراة فريقك الليلة.',
+          'أعرف كل أقسام التطبيق وقنواته: اكتب اسم قناة أو فريق أو فيلم، '
+          'وسأدلّك على مكانه أو أفتحه لك بزر مباشر. جرّب: «أين أجد beIN SPORTS 1؟» '
+          'أو «أي قناة تنقل مباراة ريال مدريد الليلة؟»',
       actions: <AssistantAction>[
         AssistantAction(
             label: 'أين أجد beIN SPORTS 1؟',
@@ -210,7 +212,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                _busy ? 'يكتب…' : 'متصل',
+                                _busy ? 'جاري الكتابة…' : 'متصل',
                                 style: Golden.subtitle(12),
                               ),
                             ],
@@ -241,7 +243,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
                               ),
                             ),
                             SizedBox(width: 10),
-                            Text('Aram يفكّر…',
+                            Text('جاري الكتابة…',
                                 style: TextStyle(color: Golden.muted)),
                           ],
                         ),
@@ -332,11 +334,12 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
 
   Widget _composer() {
     return Padding(
+      // سطر الكتابة ملتصق بأسفل الشاشة فوق شريط التنقل مباشرة.
       padding: EdgeInsets.fromLTRB(
         14,
         6,
         14,
-        MediaQuery.of(context).padding.bottom + 96,
+        MediaQuery.of(context).viewInsets.bottom + 10,
       ),
       child: Row(
         children: <Widget>[

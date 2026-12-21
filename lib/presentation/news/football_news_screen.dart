@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/golden_design.dart';
 import '../../services/news/football_news_service.dart';
+import 'news_reader_screen.dart';
 
 /// قسم الأخبار: منشورات كرة قدم الدوريات الكبرى بتركيز ريال مدريد وبرشلونة،
 /// تتحدث كل دقيقة، بمصدر واضح وإشعارات قابلة للتخصيص.
@@ -294,22 +294,7 @@ class _NewsPost extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
               child: Row(
                 children: <Widget>[
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const RadialGradient(
-                        colors: <Color>[Color(0xFF4A3512), Color(0xFF171006)],
-                      ),
-                      border: Border.all(color: Golden.gold.withOpacity(0.8)),
-                    ),
-                    child: const Icon(
-                      Icons.newspaper_rounded,
-                      color: Golden.goldLight,
-                      size: 21,
-                    ),
-                  ),
+                  NewsSourceLogo(source: item.source),
                   const SizedBox(width: 11),
                   Expanded(
                     child: Column(
@@ -399,13 +384,13 @@ class _NewsPost extends StatelessWidget {
               child: Row(
                 children: <Widget>[
                   TextButton.icon(
-                    onPressed: item.link.startsWith('http')
-                        ? () => launchUrl(
-                              Uri.parse(item.link),
-                              mode: LaunchMode.externalApplication,
-                            )
-                        : null,
-                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                    // قراءة الخبر داخل التطبيق مترجماً، لا متصفح خارجي.
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => NewsReaderScreen(item: item),
+                      ),
+                    ),
+                    icon: const Icon(Icons.menu_book_rounded, size: 17),
                     label: const Text('قراءة الخبر'),
                     style: TextButton.styleFrom(foregroundColor: Golden.gold),
                   ),
@@ -413,7 +398,7 @@ class _NewsPost extends StatelessWidget {
                   IconButton(
                     tooltip: 'مشاركة',
                     onPressed: () => Share.share(
-                      '${item.displayTitle}\n${item.source}\n${item.link}',
+                      '${item.displayTitle}\n${item.source}',
                     ),
                     icon: const Icon(Icons.share_rounded,
                         color: Golden.muted, size: 19),
@@ -433,5 +418,50 @@ class _NewsPost extends StatelessWidget {
     if (diff.inMinutes < 60) return 'قبل ${diff.inMinutes} دقيقة';
     if (diff.inHours < 24) return 'قبل ${diff.inHours} ساعة';
     return 'قبل ${diff.inDays} يوم';
+  }
+}
+
+/// شعار الصحيفة الحقيقي بجانب اسمها (أيقونة موقعها الرسمي).
+class NewsSourceLogo extends StatelessWidget {
+  const NewsSourceLogo({super.key, required this.source, this.size = 42});
+
+  final String source;
+  final double size;
+
+  static const _domains = <String, String>{
+    'ماركا': 'marca.com',
+    'موندو ديبورتيفو': 'mundodeportivo.com',
+    'سبورت': 'sport.es',
+    'سكاي سبورتس': 'skysports.com',
+    'الغارديان': 'theguardian.com',
+    'بي بي سي سبورت': 'bbc.com',
+    'ESPN': 'espn.com',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final domain = _domains[source];
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white,
+        border: Border.all(color: Golden.gold.withOpacity(0.8)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: domain == null
+          ? const Icon(Icons.newspaper_rounded,
+              color: Golden.goldDeep, size: 21)
+          : Image.network(
+              'https://www.google.com/s2/favicons?domain=$domain&sz=128',
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const Icon(
+                Icons.newspaper_rounded,
+                color: Golden.goldDeep,
+                size: 21,
+              ),
+            ),
+    );
   }
 }
