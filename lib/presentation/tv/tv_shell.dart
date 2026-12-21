@@ -41,13 +41,13 @@ class _TvShellState extends State<TvShell> {
         onNavigate: (destination) {
           switch (destination) {
             case AssistantDestination.sportsLive:
-              SportsHubScreen.sectionRequests.value = 0;
+              SportsHubScreen.requestSection(0);
               setState(() => _index = 0);
             case AssistantDestination.matchSchedule:
-              SportsHubScreen.sectionRequests.value = 1;
+              SportsHubScreen.requestSection(1);
               setState(() => _index = 0);
             case AssistantDestination.footballNews:
-              SportsHubScreen.sectionRequests.value = 2;
+              SportsHubScreen.requestSection(2);
               setState(() => _index = 0);
             case AssistantDestination.cinema:
               setState(() => _index = 1);
@@ -74,7 +74,8 @@ class _TvShellState extends State<TvShell> {
           policy: ReadingOrderTraversalPolicy(),
           child: Row(
             children: [
-              // داخل المساعد يختفي شريط التنقل الجانبي أيضاً.
+              // داخل المساعد يختفي شريط التنقل الجانبي أيضاً. يبقى ظاهراً في
+              // السينما والأخبار حتى لا يفقد الريموت طريقه للتنقل.
               if (_index != 2)
                 MouseRegion(
                   onEnter: (_) => setState(() => _railExpanded = true),

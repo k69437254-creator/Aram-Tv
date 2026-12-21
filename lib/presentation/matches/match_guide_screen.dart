@@ -360,11 +360,18 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
           bottom: false,
           child: Column(
             children: [
-              const SizedBox(height: 10),
+              // الشريط المؤشر كاملاً في الأعلى: تاريخ/بحث/تقويم/اليوم/
+              // تحديث ثم الفلاتر والعدد واختيار الدوري، والترتيب بعده
+              // مباشرة بلا فراغ علوي.
+              const SizedBox(height: 4),
               _toolbar(),
               _statusSelector(),
               if (_error != null) _errorBanner(_error!),
               if (feed != null) _feedSummary(matches.length),
+              Padding(
+                padding: EdgeInsets.fromLTRB(_horizontal, 0, _horizontal, 8),
+                child: _leagueSelectorButton(),
+              ),
               Expanded(
                 child: _buildResults(feed, matches, isSearching: isSearching),
               ),
@@ -425,7 +432,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   Widget _toolbar() {
     final query = _searchController.text.trim();
     return Padding(
-      padding: EdgeInsets.fromLTRB(_horizontal, 2, _horizontal, 10),
+      padding: EdgeInsets.fromLTRB(_horizontal, 2, _horizontal, 8),
       child: Row(
         children: [
           _searchBar(),
@@ -528,7 +535,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       ('finished', 'انتهت'),
     ];
     return Padding(
-      padding: EdgeInsets.fromLTRB(_horizontal, 0, _horizontal, 9),
+      padding: EdgeInsets.fromLTRB(_horizontal, 0, _horizontal, 8),
       child: Row(
         children: [
           for (var index = 0; index < options.length; index++) ...[
@@ -586,7 +593,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
 
   Widget _feedSummary(int visibleCount) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(_horizontal + 2, 1, _horizontal + 2, 8),
+      padding: EdgeInsets.fromLTRB(_horizontal + 2, 0, _horizontal + 2, 7),
       child: Row(
         children: [
           Container(
@@ -653,14 +660,12 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       child: ListView(
         padding: EdgeInsets.fromLTRB(
           _horizontal,
-          4,
+          2,
           _horizontal,
           widget.isTv ? 28 : 118,
         ),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          _leagueSelectorButton(),
-          const SizedBox(height: 14),
           if (isSearching) ...[
             _sectionTitle('نتائج البحث', '${matches.length} مباراة'),
             const SizedBox(height: 10),
@@ -673,9 +678,9 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
               'ترتيب ${TvEventsCompetitionFilter.majorLeagueLabels[_selectedLeagueKey]}',
               _standings == null ? '' : '${_standings!.length} فريقاً',
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _standingsTable(),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             _sectionTitle('مباريات ونتائج اليوم', '${matches.length} مباراة'),
             const SizedBox(height: 10),
             if (matches.isEmpty)
@@ -717,7 +722,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       borderRadius: BorderRadius.circular(16),
       onTap: () => unawaited(_openLeaguePicker()),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         decoration: BoxDecoration(
           color: _card,
           borderRadius: BorderRadius.circular(16),

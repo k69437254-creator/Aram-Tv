@@ -48,18 +48,11 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
     const _Message(
       fromUser: false,
       text: 'أهلاً بك 👋 أنا Aram، مساعدك داخل التطبيق.\n'
-          'أعرف كل أقسام التطبيق وقنواته: اكتب اسم قناة أو فريق أو فيلم، '
-          'وسأدلّك على مكانه أو أفتحه لك بزر مباشر. جرّب: «أين أجد beIN SPORTS 1؟» '
-          'أو «أي قناة تنقل مباراة ريال مدريد الليلة؟»',
-      actions: <AssistantAction>[
-        AssistantAction(
-            label: 'أين أجد beIN SPORTS 1؟',
-            destination: AssistantDestination.sportsLive),
-        AssistantAction(
-            label: 'السينما', destination: AssistantDestination.cinema),
-        AssistantAction(
-            label: 'الأخبار', destination: AssistantDestination.footballNews),
-      ],
+          'أعرف كل أقسام التطبيق وقنواته: أبحث لك عن أي قناة وأتحقق من '
+          'بثها ثم أفتحها لك بزر مباشر، وأخبرك أي قناة تنقل مباراة فريقك، '
+          'وأقرأ لك آخر الأخبار، وأجد فيلماً أو مسلسلاً أو أنمي بموسمه '
+          'وحلقته، وأشرح أي قسم. وأتحادث معك طبيعياً أيضاً، لا أوامر فقط.\n'
+          'اكتب بصياغتك أنت، مثل: «ابحث عن قناة شاهد 1» أو «كيف حالك؟»',
     ),
   ];
   bool _busy = false;
@@ -142,10 +135,6 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
     }
     final destination = action.destination;
     if (destination != null) {
-      if (action.label.contains('beIN SPORTS 1')) {
-        unawaited(_send('أين أجد beIN SPORTS 1؟'));
-        return;
-      }
       widget.onNavigate?.call(destination);
     }
   }
@@ -364,7 +353,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
               onSubmitted: (_) => _send(),
               style: const TextStyle(color: Golden.text),
               decoration: InputDecoration(
-                hintText: 'اسأل Aram عن قناة أو مباراة أو قسم…',
+                hintText: 'تحدث مع Aram أو اسأله عن قناة أو مباراة أو فيلم…',
                 hintStyle: const TextStyle(color: Golden.faint),
                 filled: true,
                 fillColor: Golden.panel.withOpacity(0.92),

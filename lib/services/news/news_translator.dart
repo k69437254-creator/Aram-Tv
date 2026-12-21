@@ -1,5 +1,7 @@
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
+import 'news_arabic_text.dart';
+
 /// ترجمة أخبار على الجهاز نفسه (ML Kit): إسباني/إنجليزي → عربي.
 /// لا تحتاج أي مفتاح API؛ النماذج تُنزَّل مرة واحدة ثم تعمل دون إنترنت.
 class NewsTranslator {
@@ -67,6 +69,11 @@ class NewsTranslator {
   Future<String> translateToArabic(String text, String sourceName) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || isArabic(trimmed)) return trimmed;
+    // متن ملوث بكود/قوائم موقع لا يُترجم أصلاً؛ المستدعي يعرض
+    // مقتطفاً نظيفاً أو مؤشر ترجمة بدل ترجمة مشوهة للكود.
+    if (!NewsArabicText.isCleanArticleText(trimmed)) {
+      throw StateError('polluted source text');
+    }
     final source = detectSource(trimmed, sourceName);
     await _ensureModel(source);
     await _ensureModel(TranslateLanguage.arabic);

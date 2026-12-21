@@ -131,9 +131,9 @@ void main() {
     test('menus hide after choosing a section, phone back restores them', () {
       final source = File('lib/presentation/sports/sports_hub_screen.dart')
           .readAsStringSync();
-      expect(source, contains('bool _menusVisible = true'));
+      expect(source, contains('bool _menusVisible = false'));
       expect(source, contains('_menusVisible = false'));
-      expect(source, contains('canPop: _menusVisible'));
+      expect(source, contains('canPop: _menusVisible || !widget.isActive'));
       expect(source, contains('_menusVisible = true'));
       expect(source, contains('AnimatedSize'));
     });

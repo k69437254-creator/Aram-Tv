@@ -16,6 +16,12 @@ class CinemaScreen extends StatelessWidget {
   /// Incremented by the phone shell whenever the cinema tab icon is
   /// tapped, so the catalog returns to the start of the list.
   static final ValueNotifier<int> scrollToTopRequests = ValueNotifier<int>(0);
+
+  /// Phone only: true while the shell bottom bar should be shown over the
+  /// cinema catalog. Scrolling down to browse fades it out; scrolling back
+  /// up (or reaching the top) fades it in. TV keeps its rail for the remote.
+  static final ValueNotifier<bool> phoneBottomBarVisible =
+      ValueNotifier<bool>(true);
   final bool isTv;
 
   @override
@@ -40,12 +46,20 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   bool _hasMore = true;
   String? _error;
   int _page = 1;
+  double _lastScrollOffset = 0;
+  double _scrollDeltaAccum = 0;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
     CinemaScreen.scrollToTopRequests.addListener(_scrollToTop);
+    // Entering cinema always starts with the phone bottom bar visible.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !widget.isTv) {
+        CinemaScreen.phoneBottomBarVisible.value = true;
+      }
+    });
     unawaited(_load(reset: true));
   }
 
@@ -58,6 +72,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   }
 
   void _scrollToTop() {
+    if (!widget.isTv) CinemaScreen.phoneBottomBarVisible.value = true;
+    _scrollDeltaAccum = 0;
     if (!_scroll.hasClients) return;
     unawaited(
       _scroll.animateTo(
@@ -69,8 +85,34 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   }
 
   void _onScroll() {
+    _updatePhoneBottomBarVisibility();
     if (!_scroll.hasClients || _loading || _loadingMore || !_hasMore) return;
     if (_scroll.position.extentAfter < 600) unawaited(_loadMore());
+  }
+
+  /// Direction-aware with a small dead zone so jitter does not flicker the
+  /// bar: a sustained scroll down hides it, a sustained scroll up (or the
+  /// top of the catalog) brings it back.
+  void _updatePhoneBottomBarVisibility() {
+    if (widget.isTv || !_scroll.hasClients) return;
+    final offset = _scroll.offset;
+    final delta = offset - _lastScrollOffset;
+    _lastScrollOffset = offset;
+    if (offset <= 24) {
+      _scrollDeltaAccum = 0;
+      CinemaScreen.phoneBottomBarVisible.value = true;
+      return;
+    }
+    if (delta == 0) return;
+    if ((_scrollDeltaAccum > 0) != (delta > 0)) _scrollDeltaAccum = 0;
+    _scrollDeltaAccum += delta;
+    if (_scrollDeltaAccum > 28 && offset > 72) {
+      _scrollDeltaAccum = 0;
+      CinemaScreen.phoneBottomBarVisible.value = false;
+    } else if (_scrollDeltaAccum < -28) {
+      _scrollDeltaAccum = 0;
+      CinemaScreen.phoneBottomBarVisible.value = true;
+    }
   }
 
   Future<void> _load({bool reset = false}) async {
@@ -1295,8 +1337,11 @@ class _CinemaCatalogFavoritesScreenState
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        leading:
-                            _Poster(work: work, url: work.posterUrl, width: 48, height: 67),
+                        leading: _Poster(
+                            work: work,
+                            url: work.posterUrl,
+                            width: 48,
+                            height: 67),
                         title: Text(
                           work.displayTitle,
                           style: const TextStyle(
@@ -1381,7 +1426,8 @@ class _WorkCard extends StatelessWidget {
                 child: Stack(
                   children: <Widget>[
                     Positioned.fill(
-                      child: _Poster(work: work, url: work.posterUrl, radius: 15),
+                      child:
+                          _Poster(work: work, url: work.posterUrl, radius: 15),
                     ),
                     PositionedDirectional(
                       top: 7,

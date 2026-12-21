@@ -19,6 +19,12 @@ class PhoneShell extends StatefulWidget {
 
 class _PhoneShellState extends State<PhoneShell> {
   int _index = 0;
+
+  /// Cinema browsing and the entered news section fade the bottom bar out.
+  late final Listenable _bottomBarSignals = Listenable.merge(<Listenable>[
+    CinemaScreen.phoneBottomBarVisible,
+    SportsHubScreen.phoneBottomBarHidden,
+  ]);
   double _horizontalDragDistance = 0;
 
   // رياضة ثم سينما ثم المساعد، وبقية الأقسام كما هي.
@@ -40,13 +46,13 @@ class _PhoneShellState extends State<PhoneShell> {
   void _navigateFromAssistant(AssistantDestination destination) {
     switch (destination) {
       case AssistantDestination.sportsLive:
-        SportsHubScreen.sectionRequests.value = 0;
+        SportsHubScreen.requestSection(0);
         _selectTab(0);
       case AssistantDestination.matchSchedule:
-        SportsHubScreen.sectionRequests.value = 1;
+        SportsHubScreen.requestSection(1);
         _selectTab(0);
       case AssistantDestination.footballNews:
-        SportsHubScreen.sectionRequests.value = 2;
+        SportsHubScreen.requestSection(2);
         _selectTab(0);
       case AssistantDestination.cinema:
         _selectTab(1);
@@ -116,130 +122,156 @@ class _PhoneShellState extends State<PhoneShell> {
           child: IndexedStack(index: _index, children: screens),
         ),
         // داخل المساعد تختفي القوائم السفلية حتى لا تحجب مكان الكتابة؛
-        // رجوع الهاتف يعيد لتبويب رياضة وتظهر القوائم من جديد.
+        // رجوع الهاتف يعيد لتبويب رياضة وتظهر القوائم من جديد. وفي السينما
+        // عند النزول وفي قسم الأخبار المختار تتلاشى دون حجب اللمس.
         bottomNavigationBar: _index == 2
             ? null
-            : SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
+            : AnimatedBuilder(
+                animation: _bottomBarSignals,
+                builder: (context, child) {
+                  final hidden = (_index == 1 &&
+                          !CinemaScreen.phoneBottomBarVisible.value) ||
+                      (_index == 0 &&
+                          SportsHubScreen.phoneBottomBarHidden.value);
+                  return IgnorePointer(
+                    key: const ValueKey<String>('phone-bottom-navigation'),
+                    ignoring: hidden,
+                    child: ExcludeSemantics(
+                      excluding: hidden,
+                      child: AnimatedOpacity(
+                        opacity: hidden ? 0 : 1,
+                        duration: const Duration(milliseconds: 260),
+                        curve: Curves.easeOut,
+                        child: child,
                       ),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(
-                        color: const Color(0xFFC99635).withOpacity(0.55),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.38),
-                          blurRadius: 25,
-                          offset: const Offset(0, 8),
-                        ),
-                        BoxShadow(
-                          color: const Color(0xFFF0C96A).withOpacity(0.10),
-                          blurRadius: 18,
-                          spreadRadius: 1,
-                        ),
-                      ],
                     ),
-                    child: Row(
-                      children: List.generate(_items.length, (i) {
-                        final item = _items[i];
-                        final active = i == _index;
-                        return Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 3),
-                            child: Semantics(
-                              button: true,
-                              selected: active,
-                              label: Strings.of(item.labelKey),
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(18),
-                                  onTap: () => _selectTab(i),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutCubic,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                      horizontal: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      gradient: active
-                                          ? const LinearGradient(
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
-                                              colors: <Color>[
-                                                Color(0xFF4A3512),
-                                                Color(0xFF241806),
-                                              ],
-                                            )
-                                          : null,
-                                      color: active ? null : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(19),
-                                      border: Border.all(
-                                        color: active
-                                            ? const Color(0xFFF0C96A)
-                                                .withOpacity(0.85)
-                                            : Colors.transparent,
+                  );
+                },
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 7),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
+                        ),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                          color: const Color(0xFFC99635).withOpacity(0.55),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.38),
+                            blurRadius: 25,
+                            offset: const Offset(0, 8),
+                          ),
+                          BoxShadow(
+                            color: const Color(0xFFF0C96A).withOpacity(0.10),
+                            blurRadius: 18,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: List.generate(_items.length, (i) {
+                          final item = _items[i];
+                          final active = i == _index;
+                          return Expanded(
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 3),
+                              child: Semantics(
+                                button: true,
+                                selected: active,
+                                label: Strings.of(item.labelKey),
+                                child: Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(18),
+                                    onTap: () => _selectTab(i),
+                                    child: AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 8,
+                                        horizontal: 2,
                                       ),
-                                      boxShadow: active
-                                          ? <BoxShadow>[
-                                              BoxShadow(
-                                                color: const Color(0xFFF0C96A)
-                                                    .withOpacity(0.22),
-                                                blurRadius: 16,
-                                              ),
-                                            ]
-                                          : const <BoxShadow>[],
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        AnimatedScale(
-                                          scale: active ? 1.05 : 1.0,
-                                          duration:
-                                              const Duration(milliseconds: 180),
-                                          child: Icon(
-                                            item.icon,
-                                            color: active
-                                                ? const Color(0xFFFFD98A)
-                                                : const Color(0xFFC9B99A),
-                                            size: 23,
-                                          ),
+                                      decoration: BoxDecoration(
+                                        gradient: active
+                                            ? const LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: <Color>[
+                                                  Color(0xFF4A3512),
+                                                  Color(0xFF241806),
+                                                ],
+                                              )
+                                            : null,
+                                        color:
+                                            active ? null : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(19),
+                                        border: Border.all(
+                                          color: active
+                                              ? const Color(0xFFF0C96A)
+                                                  .withOpacity(0.85)
+                                              : Colors.transparent,
                                         ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          Strings.of(item.labelKey),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: active
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                            color: active
-                                                ? const Color(0xFFFFD98A)
-                                                : const Color(0xFFC9B99A),
+                                        boxShadow: active
+                                            ? <BoxShadow>[
+                                                BoxShadow(
+                                                  color: const Color(0xFFF0C96A)
+                                                      .withOpacity(0.22),
+                                                  blurRadius: 16,
+                                                ),
+                                              ]
+                                            : const <BoxShadow>[],
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          AnimatedScale(
+                                            scale: active ? 1.05 : 1.0,
+                                            duration: const Duration(
+                                                milliseconds: 180),
+                                            child: Icon(
+                                              item.icon,
+                                              color: active
+                                                  ? const Color(0xFFFFD98A)
+                                                  : const Color(0xFFC9B99A),
+                                              size: 23,
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            Strings.of(item.labelKey),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: active
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: active
+                                                  ? const Color(0xFFFFD98A)
+                                                  : const Color(0xFFC9B99A),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      }),
+                          );
+                        }),
+                      ),
                     ),
                   ),
                 ),
