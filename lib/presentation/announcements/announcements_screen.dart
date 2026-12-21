@@ -9,7 +9,11 @@ import '../../core/theme/golden_design.dart';
 import '../../services/firebase_runtime.dart';
 
 class AnnouncementsScreen extends StatefulWidget {
-  const AnnouncementsScreen({super.key});
+  const AnnouncementsScreen({super.key, this.isActive = true});
+
+  /// False while another shell tab is showing: the expiry-refresh timer
+  /// is stopped so a hidden announcements tab does no periodic rebuilds.
+  final bool isActive;
 
   @override
   State<AnnouncementsScreen> createState() => _AnnouncementsScreenState();
@@ -21,10 +25,29 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.isActive) _startExpiryTimer();
+  }
 
+  void _startExpiryTimer() {
+    _expiryRefreshTimer?.cancel();
     _expiryRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
+      if (mounted && widget.isActive) setState(() {});
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant AnnouncementsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive == widget.isActive) return;
+    if (widget.isActive) {
+      // Refresh once on return (expiry may have passed while hidden),
+      // then resume the periodic check.
+      setState(() {});
+      _startExpiryTimer();
+    } else {
+      _expiryRefreshTimer?.cancel();
+      _expiryRefreshTimer = null;
+    }
   }
 
   @override

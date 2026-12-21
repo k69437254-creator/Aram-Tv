@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/golden_design.dart';
 import '../../../core/utils/constants.dart';
+import '../../../core/utils/image_cache_sizing.dart';
 import '../../../data/models/models.dart';
 import '../../../state/pairing_providers.dart';
 import '../../../state/providers.dart';
@@ -397,6 +398,7 @@ class _PhoneHomeScreenState extends ConsumerState<PhoneHomeScreen> {
                                 ? fallbackLogo
                                 : Image.network(
                                     logoUrl,
+                                    cacheWidth: imageCacheWidthFor(context, 54),
                                     fit: BoxFit.contain,
                                     errorBuilder: (_, __, ___) => fallbackLogo,
                                   ),

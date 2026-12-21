@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/live/live_source_player.dart';
 import '../../services/live/oscar_tv_service.dart';
 
@@ -343,6 +344,10 @@ class _OscarTvScreenState extends ConsumerState<OscarTvScreen> {
                     ? fallbackIcon
                     : Image.network(
                         logo,
+                        cacheWidth: imageCacheWidthFor(
+                          context,
+                          widget.isTv ? 56 : 46,
+                        ),
                         fit: BoxFit.contain,
                         errorBuilder: (_, __, ___) => fallbackIcon,
                       ),

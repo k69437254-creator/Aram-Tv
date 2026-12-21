@@ -36,15 +36,20 @@ void main() {
         link: 'https://example.com/a',
         publishedAt: DateTime(2026, 12, 21),
       );
-      expect(item.displayTitle, 'جارٍ ترجمة الخبر…');
+      // مصادر عربية فقط: الأجنبي لا يُعرض ولا عبارة ترجمة أبداً.
+      expect(item.displayTitle, isEmpty);
       expect(item.displaySummary, isEmpty);
       expect(item.isTranslated, isFalse);
-      final translated = item.copyWith(
-        translatedTitle: 'برشلونة يفوز بالمباراة',
-        translatedSummary: 'ملخص بالعربية',
+      final arabic = FootballNewsItem(
+        id: 'y',
+        source: 'كووورة',
+        title: 'برشلونة يفوز بالمباراة',
+        summary: 'ملخص بالعربية عن فوز برشلونة في الدوري الإسباني.',
+        link: 'https://example.com/b',
+        publishedAt: DateTime(2026, 12, 21),
       );
-      expect(translated.displayTitle, 'برشلونة يفوز بالمباراة');
-      expect(translated.isTranslated, isTrue);
+      expect(arabic.displayTitle, 'برشلونة يفوز بالمباراة');
+      expect(arabic.isTranslated, isTrue);
     });
 
     test('content:encoded becomes clean reader body', () {
@@ -69,7 +74,7 @@ void main() {
       expect(screen, isNot(contains('externalApplication')));
       final reader = File('lib/presentation/news/news_reader_screen.dart')
           .readAsStringSync();
-      expect(reader, contains('جارٍ ترجمة الخبر'));
+      expect(reader, isNot(contains('جارٍ ترجمة الخبر')));
       expect(reader, isNot(contains('launchUrl')));
     });
 
@@ -77,11 +82,11 @@ void main() {
       final screen = File('lib/presentation/news/football_news_screen.dart')
           .readAsStringSync();
       expect(screen, contains('NewsSourceLogo'));
-      expect(screen, contains('theguardian.com'));
-      expect(screen, contains('marca.com'));
       final service = File('lib/services/news/football_news_service.dart')
           .readAsStringSync();
-      expect(service, contains('أخبار بلا صورة تُتجاهل'));
+      expect(service, contains('kooora.com'));
+      expect(service, contains('hihi2.com'));
+      expect(service, contains('isDisplayable'));
     });
 
     test('assistant composer at bottom with intro and typing', () {
@@ -118,15 +123,11 @@ void main() {
       }
     });
 
-    test('on-device translation wired without keys', () {
+    test('no on-device translation dependency remains', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('google_mlkit_translation'));
-      final translator =
-          File('lib/services/news/news_translator.dart').readAsStringSync();
-      expect(translator, contains('TranslateLanguage.spanish'));
-      expect(translator, contains('TranslateLanguage.english'));
-      expect(translator, contains('TranslateLanguage.arabic'));
-      expect(translator, contains('downloadModel'));
+      expect(pubspec, isNot(contains('google_mlkit_translation')));
+      expect(File('lib/services/news/news_translator.dart').existsSync(),
+          isFalse);
     });
   });
 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import 'aram_stadium_background.dart';
 import 'majed_sport_player_screen.dart';
 
@@ -1081,6 +1082,10 @@ class _LiveHdScreenState extends State<LiveHdScreen>
             ? const Icon(Icons.shield_rounded, color: AppColors.accentGold, size: 23)
             : Image.network(
                 imageUrl,
+                cacheWidth: imageCacheWidthFor(
+                  context,
+                  widget.isTv ? 46 : 38,
+                ),
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.medium,
                 errorBuilder: (_, __, ___) => const Icon(Icons.shield_rounded, color: AppColors.accentGold, size: 23),

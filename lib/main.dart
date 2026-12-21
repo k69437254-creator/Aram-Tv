@@ -11,6 +11,13 @@ import 'data/local/app_database.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Bound the decoded-image cache (defaults: 1000 images / 100MB). With
+  // per-image cacheWidth caps this keeps poster/logo scrolling from
+  // holding unbounded bitmap memory on low-RAM phones and TVs.
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 400
+    ..maximumSizeBytes = 64 << 20;
+
   FlutterError.onError = (details) {
     debugPrint('ARAM_TV_FRAMEWORK_ERROR: ${details.exceptionAsString()}');
     debugPrintStack(stackTrace: details.stack);

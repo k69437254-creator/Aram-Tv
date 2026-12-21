@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../../services/cinema/cinema_models.dart';
@@ -10,8 +12,56 @@ import 'cinema_details_screen.dart';
 import 'cinema_library_screens.dart';
 import 'cinema_search_screen.dart';
 
+/// Direction logic for the phone bottom bar over the cinema catalog.
+///
+/// Hiding needs a sustained scroll down (dead zone against jitter), but
+/// showing is deliberately much easier: the first clear reverse movement
+/// brings the bar back, so the user is never trapped without navigation
+/// and reverse scrolling resumes immediately. Pure and unit-testable.
+class CinemaBottomBarVisibilityLogic {
+  bool visible = true;
+  double _lastOffset = 0;
+  double _accumulatedDelta = 0;
+
+  void reset({bool visible = true}) {
+    this.visible = visible;
+    _accumulatedDelta = 0;
+  }
+
+  /// A deliberate reverse (upward) user scroll restores the bar at once,
+  /// before any distance threshold, and scrolling itself is never blocked.
+  void onReverseUserScroll() {
+    _accumulatedDelta = 0;
+    visible = true;
+  }
+
+  /// Feeds the latest scroll [offset]; returns the bar visibility.
+  bool onScrollOffset(double offset) {
+    final delta = offset - _lastOffset;
+    _lastOffset = offset;
+    if (offset <= 24) {
+      _accumulatedDelta = 0;
+      visible = true;
+      return visible;
+    }
+    if (delta == 0) return visible;
+    if ((_accumulatedDelta > 0) != (delta > 0)) _accumulatedDelta = 0;
+    _accumulatedDelta += delta;
+    if (_accumulatedDelta > 28 && offset > 72) {
+      _accumulatedDelta = 0;
+      visible = false;
+    } else if (_accumulatedDelta < -6) {
+      // Reverse drag: restore after only a few pixels, not a full
+      // dead-zone of travel, so the way back is obvious and immediate.
+      _accumulatedDelta = 0;
+      visible = true;
+    }
+    return visible;
+  }
+}
+
 class CinemaScreen extends StatelessWidget {
-  const CinemaScreen({super.key, required this.isTv});
+  const CinemaScreen({super.key, required this.isTv, this.isActive = true});
 
   /// Incremented by the phone shell whenever the cinema tab icon is
   /// tapped, so the catalog returns to the start of the list.
@@ -24,13 +74,23 @@ class CinemaScreen extends StatelessWidget {
       ValueNotifier<bool>(true);
   final bool isTv;
 
+  /// False while another shell tab is showing: the catalog then does no
+  /// scroll-driven work (no page loads, no bottom-bar signals).
+  final bool isActive;
+
   @override
-  Widget build(BuildContext context) => CinemaCatalogScreen(isTv: isTv);
+  Widget build(BuildContext context) =>
+      CinemaCatalogScreen(isTv: isTv, isActive: isActive);
 }
 
 class CinemaCatalogScreen extends StatefulWidget {
-  const CinemaCatalogScreen({super.key, required this.isTv});
+  const CinemaCatalogScreen({
+    super.key,
+    required this.isTv,
+    this.isActive = true,
+  });
   final bool isTv;
+  final bool isActive;
 
   @override
   State<CinemaCatalogScreen> createState() => _CinemaCatalogScreenState();
@@ -46,8 +106,38 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   bool _hasMore = true;
   String? _error;
   int _page = 1;
-  double _lastScrollOffset = 0;
-  double _scrollDeltaAccum = 0;
+  final CinemaBottomBarVisibilityLogic _bottomBarLogic =
+      CinemaBottomBarVisibilityLogic();
+
+  /// Literal user rule: while the bottom bar is faded out, drag
+  /// scrolling is disabled until the bar returns. A reverse swipe
+  /// (finger moving down, caught by a passive [Listener] since the
+  /// scroll view itself is locked), reaching the top, or phone back
+  /// restores the bar and unlocks scrolling — never a trap.
+  bool _scrollLocked = false;
+  double _unlockDragDelta = 0;
+
+  void _setScrollLocked(bool locked) {
+    if (_scrollLocked == locked || !mounted) return;
+    setState(() => _scrollLocked = locked);
+  }
+
+  void _onLockedPointerMove(PointerMoveEvent event) {
+    if (!_scrollLocked || widget.isTv || !widget.isActive) return;
+    // Reverse swipe: finger travels downward to bring the bar back.
+    _unlockDragDelta += event.delta.dy;
+    if (_unlockDragDelta > 24) {
+      _unlockDragDelta = 0;
+      _bottomBarLogic.onReverseUserScroll();
+      CinemaScreen.phoneBottomBarVisible.value = true;
+      _setScrollLocked(false);
+    }
+  }
+
+  /// Incremented whenever a newer catalog request supersedes older ones
+  /// (category change / reset), so stale responses are discarded instead
+  /// of overwriting the current category or appending wrong pages.
+  int _requestGeneration = 0;
 
   @override
   void initState() {
@@ -64,6 +154,18 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant CinemaCatalogScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive && !widget.isTv) {
+      // Leaving or re-entering cinema always starts from a visible bar:
+      // a bar hidden on a previous visit must never greet the user.
+      _bottomBarLogic.reset();
+      CinemaScreen.phoneBottomBarVisible.value = true;
+      _scrollLocked = false;
+    }
+  }
+
+  @override
   void dispose() {
     CinemaScreen.scrollToTopRequests.removeListener(_scrollToTop);
     _scroll.removeListener(_onScroll);
@@ -73,7 +175,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
 
   void _scrollToTop() {
     if (!widget.isTv) CinemaScreen.phoneBottomBarVisible.value = true;
-    _scrollDeltaAccum = 0;
+    _bottomBarLogic.reset();
+    _setScrollLocked(false);
     if (!_scroll.hasClients) return;
     unawaited(
       _scroll.animateTo(
@@ -86,59 +189,76 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
 
   void _onScroll() {
     _updatePhoneBottomBarVisibility();
-    if (!_scroll.hasClients || _loading || _loadingMore || !_hasMore) return;
+    if (!widget.isActive ||
+        !_scroll.hasClients ||
+        _loading ||
+        _loadingMore ||
+        !_hasMore) {
+      return;
+    }
     if (_scroll.position.extentAfter < 600) unawaited(_loadMore());
   }
 
-  /// Direction-aware with a small dead zone so jitter does not flicker the
-  /// bar: a sustained scroll down hides it, a sustained scroll up (or the
-  /// top of the catalog) brings it back.
+  /// Reverse (upward) user scrolling restores the bottom bar immediately;
+  /// the scroll view itself is never gated on the bar, so drag scrolling
+  /// keeps working whether the bar is shown or faded out.
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (!widget.isTv &&
+        widget.isActive &&
+        notification is UserScrollNotification &&
+        notification.direction == ScrollDirection.reverse) {
+      _bottomBarLogic.onReverseUserScroll();
+      CinemaScreen.phoneBottomBarVisible.value = true;
+      _setScrollLocked(false);
+    }
+    return false;
+  }
+
+  /// Direction-aware: sustained scroll down fades the bar out; a reverse
+  /// drag (or reaching the top) brings it back almost immediately.
   void _updatePhoneBottomBarVisibility() {
     if (widget.isTv || !_scroll.hasClients) return;
-    final offset = _scroll.offset;
-    final delta = offset - _lastScrollOffset;
-    _lastScrollOffset = offset;
-    if (offset <= 24) {
-      _scrollDeltaAccum = 0;
-      CinemaScreen.phoneBottomBarVisible.value = true;
-      return;
-    }
-    if (delta == 0) return;
-    if ((_scrollDeltaAccum > 0) != (delta > 0)) _scrollDeltaAccum = 0;
-    _scrollDeltaAccum += delta;
-    if (_scrollDeltaAccum > 28 && offset > 72) {
-      _scrollDeltaAccum = 0;
-      CinemaScreen.phoneBottomBarVisible.value = false;
-    } else if (_scrollDeltaAccum < -28) {
-      _scrollDeltaAccum = 0;
-      CinemaScreen.phoneBottomBarVisible.value = true;
-    }
+    if (!widget.isActive) return;
+    final visible = _bottomBarLogic.onScrollOffset(_scroll.offset);
+    CinemaScreen.phoneBottomBarVisible.value = visible;
+    // Bar faded out => drag scrolling disabled until it returns.
+    _setScrollLocked(!visible);
   }
 
   Future<void> _load({bool reset = false}) async {
-    if (_loadingMore) return;
+    if (_loadingMore && !reset) return;
+    // A reset (entry / category change / retry) supersedes any in-flight
+    // page load: bump the generation so its late response is discarded
+    // instead of overwriting or appending to the new category.
+    final generation = ++_requestGeneration;
+    final category = _category;
+    final page = reset ? 1 : _page;
     if (reset) {
       setState(() {
         _loading = true;
+        _loadingMore = false;
         _error = null;
         _page = 1;
         _hasMore = true;
         _works = const <CinemaWork>[];
       });
     }
+    bool isStale() =>
+        !mounted || generation != _requestGeneration || category != _category;
     try {
       await CinemaLibraryService.initialize();
-      final connectors = CinemaCatalogConnectors.forCategory(_category);
+      if (isStale()) return;
+      final connectors = CinemaCatalogConnectors.forCategory(category);
       final responses = await Future.wait(
-        connectors.map((connector) => connector.browse(_category, page: _page)),
+        connectors.map((connector) => connector.browse(category, page: page)),
       );
+      if (isStale()) return;
       final unique = cleanCinemaWorks(
         responses.expand((value) => value),
       );
       final history = _parseHistory(
         CinemaLibraryService.getHistory(limit: 10),
       );
-      if (!mounted) return;
       setState(() {
         _works = unique;
         _history = history;
@@ -148,7 +268,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (isStale()) return;
       setState(() {
         _loading = false;
         _loadingMore = false;
@@ -159,17 +279,21 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || !_hasMore) return;
+    final generation = _requestGeneration;
+    final category = _category;
     setState(() => _loadingMore = true);
     final nextPage = _page + 1;
+    bool isStale() =>
+        !mounted || generation != _requestGeneration || category != _category;
     try {
-      final connectors = CinemaCatalogConnectors.forCategory(_category);
+      final connectors = CinemaCatalogConnectors.forCategory(category);
       final responses = await Future.wait(
         connectors.map(
-          (connector) => connector.browse(_category, page: nextPage),
+          (connector) => connector.browse(category, page: nextPage),
         ),
       );
       final additions = responses.expand((items) => items).toList();
-      if (!mounted) return;
+      if (isStale()) return;
       setState(() {
         _page = nextPage;
         _works = cleanCinemaWorks(<CinemaWork>[..._works, ...additions]);
@@ -177,7 +301,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         _loadingMore = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (isStale()) return;
       setState(() {
         _loadingMore = false;
         _error = error.toString();
@@ -276,11 +400,22 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       body: Stack(
         children: <Widget>[
           const Positioned.fill(
-              child: CustomPaint(painter: _GoldenBackdropPainter())),
+            child: RepaintBoundary(
+              child: CustomPaint(painter: _GoldenBackdropPainter()),
+            ),
+          ),
           SafeArea(
             bottom: false,
-            child: CustomScrollView(
+            child: Listener(
+              onPointerMove: _onLockedPointerMove,
+              onPointerUp: (_) => _unlockDragDelta = 0,
+              child: NotificationListener<ScrollNotification>(
+              onNotification: _onScrollNotification,
+              child: CustomScrollView(
               controller: _scroll,
+              physics: _scrollLocked && !widget.isTv
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
               slivers: <Widget>[
                 SliverToBoxAdapter(
                   child: Padding(
@@ -616,6 +751,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                     ),
                   ),
               ],
+              ),
+              ),
             ),
           ),
         ],
@@ -1565,9 +1702,13 @@ class _PosterState extends State<_Poster> {
         if (mounted) _resolveFallback();
       });
     }
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final displayWidth = widget.width ??
+        screenWidth / (screenWidth > 900 ? 6 : 3);
     final child = value.startsWith('http')
         ? Image.network(
             value,
+            cacheWidth: imageCacheWidthFor(context, displayWidth),
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) {
               if (_resolvedUrl == null && !_primaryFailed) {

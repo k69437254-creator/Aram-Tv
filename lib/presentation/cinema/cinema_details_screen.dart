@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cloudstream_cinema_bridge.dart';
 import '../../services/cinema/cinema_playback_resolver.dart';
@@ -42,6 +43,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   String? _activeDownloadId;
   Map<String, dynamic>? _downloadRecord;
   Timer? _downloadTimer;
+  String? _lastDownloadSignature;
   final CinemaDownloadSpeedTracker _speedTracker = CinemaDownloadSpeedTracker();
   double _downloadSpeed = 0;
 
@@ -150,6 +152,13 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
   void _startDownloadPolling() {
     _downloadTimer?.cancel();
     _downloadTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      // No IO/rebuilds while covered by the player route or backgrounded.
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState !=
+              AppLifecycleState.resumed ||
+          !(ModalRoute.of(context)?.isCurrent ?? true)) {
+        return;
+      }
       final id = _activeDownloadId;
       if (id == null) {
         _downloadTimer?.cancel();
@@ -169,10 +178,16 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       }
       final status = parseCinemaDownloadStatus(record['status']);
       final received = (record['sizeBytes'] as num?)?.toInt() ?? 0;
-      setState(() {
-        _downloadRecord = record;
-        _downloadSpeed = status.isActive ? _speedTracker.add(received) : 0;
-      });
+      // Skip the whole-screen rebuild when the 1s poll sees no change.
+      final signature =
+          '${record['status']}|$received|${record['totalBytes']}';
+      if (signature != _lastDownloadSignature || status.isTerminal) {
+        _lastDownloadSignature = signature;
+        setState(() {
+          _downloadRecord = record;
+          _downloadSpeed = status.isActive ? _speedTracker.add(received) : 0;
+        });
+      }
       if (status.isTerminal) {
         _downloadTimer?.cancel();
         if (status == CinemaDownloadStatus.successful) {
@@ -804,6 +819,10 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 if (poster != null && poster.startsWith('http'))
                   Image.network(
                     poster,
+                    cacheWidth: imageCacheWidthFor(
+                      context,
+                      MediaQuery.sizeOf(context).width - 32,
+                    ),
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => const _BackdropFallback(),
                   )

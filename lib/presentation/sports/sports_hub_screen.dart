@@ -36,6 +36,12 @@ class SportsHubScreen extends StatefulWidget {
 class _SportsHubScreenState extends State<SportsHubScreen> {
   int _section = 0;
 
+  /// Sections build lazily on first entry and then stay alive with
+  /// [TickerMode] off while hidden: the match guide's refresh timer and
+  /// the news section do no work until first opened, and hidden sections
+  /// do not animate. (The guide also gates its own timer.)
+  final Set<int> _visitedSections = <int>{0};
+
   /// الدخول الافتراضي لقسم البث يخفي القوائم الثلاث؛ زر رجوع الهاتف
   /// يظهرها للاختيار، ورجوع آخر (وهي ظاهرة) يخرج/يعود للرئيسية.
   bool _menusVisible = false;
@@ -58,6 +64,7 @@ class _SportsHubScreenState extends State<SportsHubScreen> {
 
   void _selectSection(int section) {
     setState(() {
+      _visitedSections.add(section);
       _section = section;
       _menusVisible = false;
     });
@@ -255,12 +262,20 @@ class _SportsHubScreenState extends State<SportsHubScreen> {
               child: IndexedStack(
                 index: _section,
                 children: [
-                  LiveBroadcastScreen(isTv: widget.isTv),
-                  MatchGuideScreen(
-                    isTv: widget.isTv,
-                    isActive: widget.isActive && _section == 1,
-                  ),
-                  const FootballNewsScreen(),
+                  for (var i = 0; i < 3; i++)
+                    TickerMode(
+                      enabled: widget.isActive && _section == i,
+                      child: !_visitedSections.contains(i)
+                          ? const SizedBox.shrink()
+                          : switch (i) {
+                              0 => LiveBroadcastScreen(isTv: widget.isTv),
+                              1 => MatchGuideScreen(
+                                  isTv: widget.isTv,
+                                  isActive: widget.isActive && _section == 1,
+                                ),
+                              _ => const FootballNewsScreen(),
+                            },
+                    ),
                 ],
               ),
             ),

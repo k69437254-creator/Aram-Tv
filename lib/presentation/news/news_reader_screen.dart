@@ -6,8 +6,8 @@ import '../../services/news/football_news_service.dart';
 import 'football_news_screen.dart'
     show NewsImage, NewsLikeButton, NewsSourceLogo;
 
-/// قارئ خبر داخلي: الخبر يُقرأ داخل التطبيق مترجماً للعربية،
-/// دون فتح أي متصفح خارجي.
+/// قارئ خبر داخلي: الخبر العربي يُقرأ داخل التطبيق كما نشره
+/// مصدره، دون فتح أي متصفح خارجي.
 class NewsReaderScreen extends StatefulWidget {
   const NewsReaderScreen({super.key, required this.item});
 
@@ -19,7 +19,7 @@ class NewsReaderScreen extends StatefulWidget {
 
 class _NewsReaderScreenState extends State<NewsReaderScreen> {
   late FootballNewsItem _item;
-  bool _translating = true;
+  bool _loadingBody = true;
   bool _failed = false;
 
   @override
@@ -31,17 +31,16 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> {
 
   Future<void> _load() async {
     try {
-      final translated =
-          await FootballNewsService.instance.translateBody(_item);
+      final loaded = await FootballNewsService.instance.loadReaderBody(_item);
       if (!mounted) return;
       setState(() {
-        _item = translated;
-        _translating = false;
+        _item = loaded;
+        _loadingBody = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _translating = false;
+        _loadingBody = false;
         _failed = true;
       });
     }
@@ -118,7 +117,7 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
-                  child: _translating && body.isEmpty
+                  child: _loadingBody && body.isEmpty
                       ? Row(
                           children: <Widget>[
                             const SizedBox(
@@ -131,7 +130,7 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> {
                             ),
                             const SizedBox(width: 12),
                             Text(
-                              'جارٍ ترجمة الخبر…',
+                              'جارٍ تحميل نص الخبر…',
                               style: GoogleFonts.cairo(
                                 color: Golden.muted,
                                 fontSize: 14,
@@ -155,7 +154,7 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> {
                             if (_failed) ...<Widget>[
                               const SizedBox(height: 18),
                               Text(
-                                'تعذّرت ترجمة نص الخبر الآن.',
+                                'تعذّر تحميل نص الخبر الآن.',
                                 style: GoogleFonts.cairo(
                                   color: Golden.muted,
                                   fontSize: 13.5,
@@ -166,13 +165,13 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> {
                               OutlinedButton.icon(
                                 onPressed: () {
                                   setState(() {
-                                    _translating = true;
+                                    _loadingBody = true;
                                     _failed = false;
                                   });
                                   _load();
                                 },
                                 icon: const Icon(Icons.refresh_rounded),
-                                label: const Text('إعادة الترجمة'),
+                                label: const Text('إعادة المحاولة'),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Golden.gold,
                                   side: const BorderSide(color: Golden.gold),

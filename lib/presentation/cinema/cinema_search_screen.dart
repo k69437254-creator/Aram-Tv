@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cinema_models.dart';
 import 'cinema_details_screen.dart';
@@ -32,6 +33,10 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   bool _searched = false;
   String? _error;
   int _page = 1;
+
+  /// Newer searches supersede older ones; stale responses are discarded
+  /// instead of replacing the results of the latest query/category.
+  int _requestGeneration = 0;
 
   @override
   void initState() {
@@ -87,9 +92,11 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       });
       return;
     }
+    final generation = ++_requestGeneration;
     if (reset) {
       setState(() {
         _loading = true;
+        _loadingMore = false;
         _error = null;
         _page = 1;
         _results = const <CinemaWork>[];
@@ -99,7 +106,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     }
     try {
       final items = cleanCinemaWorks(await _fetchPage(term, _page));
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _results = items;
         _loading = false;
@@ -108,7 +115,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _loading = false;
         _loadingMore = false;
@@ -121,11 +128,12 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     if (_loading || _loadingMore || !_hasMore || _query.text.trim().isEmpty) {
       return;
     }
+    final generation = _requestGeneration;
     setState(() => _loadingMore = true);
     final next = _page + 1;
     try {
       final more = await _fetchPage(_query.text.trim(), next);
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _page = next;
         _results = cleanCinemaWorks(<CinemaWork>[..._results, ...more]);
@@ -133,7 +141,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       setState(() => _loadingMore = false);
     }
   }
@@ -552,6 +560,11 @@ class _SearchPosterState extends State<_SearchPoster> {
       child: value.startsWith('http')
           ? Image.network(
               value,
+              cacheWidth: imageCacheWidthFor(
+                context,
+                MediaQuery.sizeOf(context).width /
+                    (MediaQuery.sizeOf(context).width > 900 ? 5 : 3),
+              ),
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) {
                 if (_resolvedUrl == null && !_primaryFailed) {

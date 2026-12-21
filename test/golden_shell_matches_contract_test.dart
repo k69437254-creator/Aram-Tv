@@ -17,11 +17,11 @@ void main() {
     expect(shell, contains('PopScope('));
     expect(shell, contains('canPop: _index == 0'));
     expect(shell, contains('onPopInvokedWithResult'));
-    expect(shell, contains('if (!didPop && _index != 0) _selectTab(0);'));
+    expect(shell, contains('else if (!didPop && _index != 0) {'));
     // Home tab is Sports (live broadcast, schedule and news inside it).
     expect(
       shell.indexOf('SportsHubScreen(isTv: false'),
-      lessThan(shell.indexOf('const CinemaScreen(isTv: false)')),
+      lessThan(shell.indexOf('CinemaScreen(isTv: false')),
     );
   });
 

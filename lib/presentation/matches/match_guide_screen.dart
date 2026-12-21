@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../core/utils/image_cache_sizing.dart';
 
 import '../../services/sports/league_standings_service.dart';
 import '../../services/sports/tvevents_match_service.dart';
@@ -131,6 +132,13 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
     try {
       final loaded = await _service.load(refresh: refresh, day: requestedDay);
       if (!mounted || !_sameCalendarDay(requestedDay, _selectedDay)) return;
+      // The 10s silent refresh usually returns identical data; rebuilding
+      // the whole guide (and re-checking standings) every tick is waste.
+      if (silent &&
+          _feed != null &&
+          _feedSignature(loaded) == _feedSignature(_feed!)) {
+        return;
+      }
       setState(() {
         _feed = loaded;
         _loading = false;
@@ -156,6 +164,12 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
       }
     }
   }
+
+  /// Visible-content signature used to skip no-op silent-refresh rebuilds.
+  String _feedSignature(TvEventsFeed feed) => feed.matches
+      .map((m) =>
+          '${m.id}|${m.status}|${m.scoreText ?? ''}|${m.tvChannels.join(',')}')
+      .join(';');
 
   String _defaultLeagueKey(TvEventsFeed feed) {
     for (final key in TvEventsCompetitionFilter.majorLeagueOrder) {
@@ -1076,6 +1090,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                         )
                       : Image.network(
                           entry.logoUrl!,
+                          cacheWidth: imageCacheWidthFor(context, 27),
                           fit: BoxFit.contain,
                           errorBuilder: (_, __, ___) => const Icon(
                             Icons.shield_rounded,
@@ -1334,6 +1349,7 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
               ? const Icon(Icons.shield_rounded, color: _faint, size: 17)
               : Image.network(
                   logoUrl,
+                  cacheWidth: imageCacheWidthFor(context, size),
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(
                     Icons.shield_rounded,

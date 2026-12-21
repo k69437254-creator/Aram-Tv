@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/sports/majed_sport_service.dart';
 import 'aram_stadium_background.dart';
 import 'majed_sport_player_screen.dart';
@@ -39,7 +40,11 @@ class _MajedSportScreenState extends State<MajedSportScreen>
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadMatches());
     _refreshTimer = Timer.periodic(MajedSportService.refreshInterval, (_) {
-      if (_openingMatchId == null) {
+      // No network/rebuild work while the app is in the background;
+      // didChangeAppLifecycleState refreshes on resume.
+      if (_openingMatchId == null &&
+          WidgetsBinding.instance.lifecycleState ==
+              AppLifecycleState.resumed) {
         unawaited(_loadMatches(refresh: true, silent: true));
       }
     });
@@ -711,6 +716,10 @@ class _MajedSportScreenState extends State<MajedSportScreen>
               )
             : Image.network(
                 imageUrl,
+                cacheWidth: imageCacheWidthFor(
+                  context,
+                  widget.isTv ? 46 : 38,
+                ),
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.medium,
                 errorBuilder: (_, __, ___) => const Icon(

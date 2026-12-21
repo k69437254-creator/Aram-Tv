@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../../services/cinema/cinema_models.dart';
 import '../../services/cinema/cinema_source_registry.dart';
@@ -171,6 +172,8 @@ class _CinemaFavoritesScreenState extends State<CinemaFavoritesScreen> {
                                           poster,
                                           width: 62,
                                           height: 86,
+                                          cacheWidth:
+                                              imageCacheWidthFor(context, 62),
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, __, ___) =>
                                               const _LibraryPoster(),
@@ -267,6 +270,7 @@ class _CinemaDownloadsScreenState extends State<CinemaDownloadsScreen> {
   final Map<String, CinemaDownloadSpeedTracker> _trackers =
       <String, CinemaDownloadSpeedTracker>{};
   final Map<String, double> _speeds = <String, double>{};
+  String? _lastItemsSignature;
 
   @override
   void initState() {
@@ -289,6 +293,21 @@ class _CinemaDownloadsScreenState extends State<CinemaDownloadsScreen> {
 
   void _applyItems() {
     final items = CinemaLibraryService.getDownloads();
+    // The 1s poll usually sees identical records; rebuilding the whole
+    // downloads list every second is waste, so skip unchanged snapshots.
+    final signature = items
+        .map((item) =>
+            '${item['id']}|${item['status']}|${item['sizeBytes']}|'
+            '${item['totalBytes']}|${item['progressFraction']}')
+        .join(';');
+    final hasActive = items.any(
+      (item) => parseCinemaDownloadStatus(item['status']).isActive,
+    );
+    if (_ready && signature == _lastItemsSignature) {
+      _syncPollingTimer(hasActive);
+      return;
+    }
+    _lastItemsSignature = signature;
     for (final item in items) {
       final id = item['id'].toString();
       if (parseCinemaDownloadStatus(item['status']).isActive) {
@@ -301,16 +320,28 @@ class _CinemaDownloadsScreenState extends State<CinemaDownloadsScreen> {
       _items = items;
       _ready = true;
     });
-    final hasActive = items.any(
-      (item) => parseCinemaDownloadStatus(item['status']).isActive,
-    );
-    _timer?.cancel();
-    if (hasActive) {
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) async {
-        await CinemaLibraryService.refreshDownloads();
-        if (mounted) _applyItems();
-      });
+    _syncPollingTimer(hasActive);
+  }
+
+  void _syncPollingTimer(bool hasActive) {
+    if (!hasActive) {
+      _timer?.cancel();
+      _timer = null;
+      return;
     }
+    // Keep one periodic timer instead of cancelling/recreating it on
+    // every tick. Ticks do no IO or rebuilds while this screen is covered
+    // by another route or the app is backgrounded.
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState !=
+              AppLifecycleState.resumed ||
+          !(ModalRoute.of(context)?.isCurrent ?? true)) {
+        return;
+      }
+      await CinemaLibraryService.refreshDownloads();
+      if (mounted) _applyItems();
+    });
   }
 
   @override
@@ -381,6 +412,8 @@ class _CinemaDownloadsScreenState extends State<CinemaDownloadsScreen> {
                                   child: poster.startsWith('http')
                                       ? Image.network(
                                           poster,
+                                          cacheWidth:
+                                              imageCacheWidthFor(context, 56),
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, __, ___) =>
                                               const Icon(

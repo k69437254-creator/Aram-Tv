@@ -20,12 +20,21 @@ class PhoneShell extends StatefulWidget {
 class _PhoneShellState extends State<PhoneShell> {
   int _index = 0;
 
+  /// Tabs are built lazily on first visit and then kept alive: building
+  /// every tab at startup (cinema catalog load, assistant, announcements
+  /// stream/timer, settings) made launch and scrolling heavy for screens
+  /// the user may never open. Hidden visited tabs get [TickerMode] off so
+  /// their animations do no work while another tab is showing.
+  final Set<int> _visitedTabs = <int>{0};
+
   /// Cinema browsing and the entered news section fade the bottom bar out.
   late final Listenable _bottomBarSignals = Listenable.merge(<Listenable>[
     CinemaScreen.phoneBottomBarVisible,
     SportsHubScreen.phoneBottomBarHidden,
   ]);
-  double _horizontalDragDistance = 0;
+  int? _swipePointer;
+  Offset _swipeStart = Offset.zero;
+  DateTime _swipeStartedAt = DateTime.now();
 
   // رياضة ثم سينما ثم المساعد، وبقية الأقسام كما هي.
   static const _items = [
@@ -72,53 +81,86 @@ class _PhoneShellState extends State<PhoneShell> {
     // Hidden TextFields in IndexedStack children must not retain the Android keyboard.
     FocusManager.instance.primaryFocus?.unfocus();
     HapticFeedback.selectionClick();
-    setState(() => _index = index);
+    setState(() {
+      _visitedTabs.add(index);
+      _index = index;
+    });
   }
 
-  void _onHorizontalDragStart(DragStartDetails details) {
-    _horizontalDragDistance = 0;
+  void _onPointerDown(PointerDownEvent event) {
+    if (_swipePointer != null) return;
+    _swipePointer = event.pointer;
+    _swipeStart = event.position;
+    _swipeStartedAt = DateTime.now();
   }
 
-  void _onHorizontalDragUpdate(DragUpdateDetails details) {
-    _horizontalDragDistance += details.delta.dx;
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.pointer != _swipePointer) return;
+    _swipePointer = null;
+    final delta = event.position - _swipeStart;
+    final elapsedMs = DateTime.now().difference(_swipeStartedAt).inMilliseconds;
+    final velocityX = elapsedMs > 0 ? delta.dx / elapsedMs * 1000 : 0.0;
+    _onHorizontalDragEnd(delta, velocityX);
   }
 
-  void _onHorizontalDragEnd(DragEndDetails details) {
+  void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _swipePointer) _swipePointer = null;
+  }
+
+  /// Tab swipe, decided only on release from a clearly horizontal travel,
+  /// so it can never steal or block a vertical scroll drag in a tab.
+  void _onHorizontalDragEnd(Offset delta, double velocityX) {
     // Search inputs keep full control of horizontal drags while the keyboard is active.
-    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText)
+    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
       return;
-    final velocity = details.velocity.pixelsPerSecond.dx;
-    final distance = _horizontalDragDistance.abs() >= 72
-        ? _horizontalDragDistance
-        : velocity;
-    if (distance.abs() < 420 && _horizontalDragDistance.abs() < 72) return;
+    }
+    if (delta.dx.abs() < delta.dy.abs() * 1.5) return;
+    final distance = delta.dx.abs() >= 72 ? delta.dx : velocityX;
+    if (velocityX.abs() < 420 && delta.dx.abs() < 72) return;
     final target = distance < 0 ? _index + 1 : _index - 1;
     if (target >= 0 && target < _items.length) _selectTab(target);
   }
 
   @override
   Widget build(BuildContext context) {
+    Widget tab(int index, Widget Function() build) => TickerMode(
+          enabled: _index == index,
+          child:
+              _visitedTabs.contains(index) ? build() : const SizedBox.shrink(),
+        );
     final screens = <Widget>[
-      SportsHubScreen(isTv: false, isActive: _index == 0),
-      const CinemaScreen(isTv: false),
-      AramAssistantScreen(isTv: false, onNavigate: _navigateFromAssistant),
-      const AnnouncementsScreen(),
-      const PhoneSettingsScreen(),
+      tab(0, () => SportsHubScreen(isTv: false, isActive: _index == 0)),
+      tab(1, () => CinemaScreen(isTv: false, isActive: _index == 1)),
+      tab(
+        2,
+        () => AramAssistantScreen(
+          isTv: false,
+          onNavigate: _navigateFromAssistant,
+        ),
+      ),
+      tab(3, () => AnnouncementsScreen(isActive: _index == 3)),
+      tab(4, () => const PhoneSettingsScreen()),
     ];
-    // System back: a pushed page above the shell pops normally; on a
-    // non-home tab it returns to the home tab; only the home tab exits.
+    // System back: a pushed page above the shell pops normally. In cinema
+    // with the bottom bar faded out, back first restores the bar (staying
+    // in cinema); a further back returns to the home tab; only the home
+    // tab exits. The user is never trapped without navigation.
     return PopScope(
       canPop: _index == 0,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _index != 0) _selectTab(0);
+        if (_index == 1 && !CinemaScreen.phoneBottomBarVisible.value) {
+          if (!didPop) CinemaScreen.phoneBottomBarVisible.value = true;
+        } else if (!didPop && _index != 0) {
+          _selectTab(0);
+        }
       },
       child: Scaffold(
         extendBody: true,
-        body: GestureDetector(
+        body: Listener(
           behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: _onHorizontalDragStart,
-          onHorizontalDragUpdate: _onHorizontalDragUpdate,
-          onHorizontalDragEnd: _onHorizontalDragEnd,
+          onPointerDown: _onPointerDown,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
           child: IndexedStack(index: _index, children: screens),
         ),
         // داخل المساعد تختفي القوائم السفلية حتى لا تحجب مكان الكتابة؛

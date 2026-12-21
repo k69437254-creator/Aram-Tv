@@ -101,7 +101,6 @@ void main() {
         link: 'https://example.com/a',
         publishedAt: DateTime(2026, 12, 21),
         body: polluted,
-        translatedBody: 'function init() { return document.title; } اشترك',
       );
       // المتن الملوث لا يُعرض؛ القارئ يقع على مقتطف الخلاصة النظيف.
       expect(item.displayBody, isEmpty);
@@ -157,66 +156,56 @@ https://example.com/story</description>
       expect(item.summary, isNot(contains('https://')));
     });
 
-    test('old polluted translation cache key is ignored', () {
-      expect(FootballNewsService.translationCacheKey,
-          'football_news_translations_v3');
+    test('arabic cache replaces translation cache', () {
       final service = File('lib/services/news/football_news_service.dart')
           .readAsStringSync();
-      expect(service, isNot(contains("'football_news_translations_v2'")));
-      expect(service, contains('football_news_translations_v3'));
+      expect(service, contains('football_news_arabic_cache_v1'));
+      expect(service, isNot(contains('football_news_translations')));
+      expect(service, isNot(contains('GeminiKeyPool')));
     });
 
     test(
-        'translation gate rejects code, foreign bulk, changed score, '
+        'arabic gate rejects code, foreign bulk, '
         'feminine address to a male', () {
       expect(
-        NewsArabicText.passesTranslationGate(
-            'فاز ريال مدريد على ديبورتيفو 3-0 وسجل مبابي هدفين في المباراة.',
-            source: 'Real Madrid beat Deportivo 3-0 as he scored twice.'),
+        NewsArabicText.passesArabicGate(
+            'فاز ريال مدريد على ديبورتيفو 3-0 وسجل مبابي هدفين في المباراة.'),
         isTrue,
       );
-      // نتيجة مغيّرة.
+      // نص عربي سليم آخر يمر.
       expect(
-        NewsArabicText.passesTranslationGate(
-            'فاز ريال مدريد على ديبورتيفو 2-0 وسجل مبابي هدفين في المباراة.',
-            source: 'Real Madrid beat Deportivo 3-0 as he scored twice.'),
-        isFalse,
+        NewsArabicText.passesArabicGate(
+            'فاز ريال مدريد على ديبورتيفو 2-0 وسجل مبابي هدفين في المباراة.'),
+        isTrue,
       );
       // كود متسرب.
       expect(
-        NewsArabicText.passesTranslationGate(
+        NewsArabicText.passesArabicGate(
             'فاز ريال مدريد function init() { return document.title; }'),
         isFalse,
       );
       // كلمات أجنبية كثيفة.
       expect(
-        NewsArabicText.passesTranslationGate(
+        NewsArabicText.passesArabicGate(
             'Real Madrid won the match against Deportivo on Sunday night.'),
         isFalse,
       );
       // مذكر لا يُخاطب بصيغة المؤنث.
       expect(
-        NewsArabicText.passesTranslationGate(
-            'قال المدرب للاعب: أنتِ قدمت مباراة كبيرة وسجلت هدفين اليوم.',
-            source: 'The coach told him he had played a great match.'),
+        NewsArabicText.passesArabicGate(
+            'قال المدرب للاعب: أنتِ قدمت مباراة كبيرة وسجلت هدفين اليوم.'),
         isFalse,
       );
     });
 
-    test(
-        'gemini prompt demands journalistic arabic, numbers, gender; '
-        'ml kit shares the gate', () {
+    test('arabic sources, no gemini or ml kit in news path', () {
       final service = File('lib/services/news/football_news_service.dart')
           .readAsStringSync();
-      expect(service, contains('صياغة صحفية عربية دقيقة'));
-      expect(service, contains('لا ترجمة حرفية مشوهة'));
-      expect(service, contains('الأرقام والنتائج'));
-      expect(service, contains('بصيغة المذكر'));
-      expect(service, contains('cleanIfPasses'));
-      final translator =
-          File('lib/services/news/news_translator.dart').readAsStringSync();
-      expect(translator, contains('isCleanArticleText'));
-      expect(translator, contains('polluted source text'));
+      expect(service, contains('كووورة'));
+      expect(service, contains('هاي كورة'));
+      expect(service, isNot(contains('جارٍ ترجمة الخبر')));
+      expect(File('lib/services/news/news_translator.dart').existsSync(),
+          isFalse);
     });
 
     test(
@@ -224,7 +213,7 @@ https://example.com/story</description>
         'merge, notifications', () {
       final service = File('lib/services/news/football_news_service.dart')
           .readAsStringSync();
-      expect(service, contains('أخبار بلا صورة تُتجاهل'));
+      expect(service, contains('isDisplayable'));
       expect(service, contains('toggleLike'));
       expect(service, contains('storyKey'));
       expect(service, contains('showNewsNotification'));

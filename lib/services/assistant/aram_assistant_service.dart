@@ -6,8 +6,18 @@ import '../commentary/fox_fm_service.dart';
 import '../news/football_news_service.dart';
 import '../cinema/cinema_catalog_connectors.dart';
 import '../sports/tvevents_match_service.dart';
+import 'assistant_cards.dart';
 import 'assistant_cinema_finder.dart';
+import 'assistant_intent.dart';
+import 'assistant_sports_facts.dart';
 import 'gemini_key_pool.dart';
+
+export 'assistant_cards.dart';
+export 'assistant_intent.dart'
+    show AssistantIntent, AssistantIntentClassifier, AssistantTeam;
+
+part 'assistant_app_knowledge.dart';
+part 'assistant_replies.dart';
 
 /// وجهات داخلية يستطيع المساعد نقل المستخدم إليها بزر حقيقي.
 enum AssistantDestination {
@@ -46,13 +56,21 @@ class AssistantReply {
     required this.text,
     this.actions = const <AssistantAction>[],
     this.imagePrompt,
+    this.channelCard,
+    this.imageCard,
   });
 
   final String text;
   final List<AssistantAction> actions;
 
-  /// عند طلب صورة: بطاقة صورة تُرسم داخل المحادثة من هذا الوصف.
+  /// عند طلب صورة: وصف الطلب الأصلي (يبقى للتوافق).
   final String? imagePrompt;
+
+  /// بطاقة فتح قناة فخمة بحالة بث متحقق منها الآن، إن وجدت نتيجة قناة.
+  final AssistantChannelCardData? channelCard;
+
+  /// بطاقة صورة مكان/نتيجة داخل المحادثة، مولّدة أو مصممة محلياً بصدق.
+  final AssistantImageCardData? imageCard;
 }
 
 class _Turn {
@@ -72,17 +90,23 @@ class AramAssistantService {
     GeminiKeyPool? pool,
     TvEventsMatchService? matches,
     AssistantCinemaFinder? cinemaFinder,
+    AssistantSportsFacts? sportsFacts,
     Future<bool> Function(String url)? streamProbe,
     List<Channel> Function()? channelCatalog,
   })  : _pool = pool ?? GeminiKeyPool.instance,
         _matches = matches ?? TvEventsMatchService(),
         _cinemaFinder = cinemaFinder ?? AssistantCinemaFinder(),
+        _facts = sportsFacts ??
+            AssistantSportsFacts(matches: matches ?? TvEventsMatchService()),
         _streamProbe = streamProbe ?? probeStreamUrl,
         _channelCatalogOverride = channelCatalog;
 
   final GeminiKeyPool _pool;
   final TvEventsMatchService _matches;
   final AssistantCinemaFinder _cinemaFinder;
+  final AssistantSportsFacts _facts;
+  final AssistantIntentClassifier _classifier =
+      const AssistantIntentClassifier();
 
   /// تحقق فعلي سريع من بث قناة قبل إرفاق زرها: لا قناة تالفة.
   final Future<bool> Function(String url) _streamProbe;
@@ -96,20 +120,15 @@ class AramAssistantService {
   final List<_Turn> _history = <_Turn>[];
   final Map<String, int> _variantCursor = <String, int>{};
   Channel? _lastChannel;
+
+  /// سياق قصد للمتابعة: آخر فريق وقصد رياضي («والقناة؟» «وترتيبه؟»).
+  AssistantTeam? _lastTeam;
+  AssistantIntent? _lastIntent;
   CinemaWork? _lastCinemaWork;
   int? _lastCinemaSeason;
   int? _lastCinemaEpisode;
 
-  static const _catalog = '''
-مطوّر التطبيق: Aram Aoyal. أنت Aram المساعد داخل التطبيق، ولست المطوّر.
-أقسام تطبيق Aram TV:
-- رياضة: داخله البث المباشر (قنوات آرام مقفلة مؤقتاً للصيانة، القنوات المفتوحة، beIN SPORTS، VIP2، Flash، قنوات رياضية عربية، VIP3)، وجدول المباريات، والأخبار.
-- سينما: أفلام ومسلسلات وأنمي وكرتون ودراما آسيوية، مع اختيار الموسم والحلقة، وتنزيلات ومكتبة.
-- المساعد: هذه المحادثة.
-- الإعلانات، والإعدادات.
-قنوات beIN SPORTS داخل التطبيق: beIN SPORTS 1 إلى 9، وMAX 1 إلى 4، وXtra 1 و2، وbeIN Sports News.
-Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا تعليق صوتي FoX FM داخل مشغل القنوات.
-''';
+  static const _catalog = _AssistantAppKnowledge.appCatalog;
 
   /// تنويع صياغات محلي بالتناوب: نفس السؤال لا يأخذ نفس الرد المنسوخ.
   String _pick(String key, List<String> options) {
@@ -263,13 +282,20 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
       );
     }
 
+    // معرفة التطبيق الشاملة: تلفاز/ربط/تواصل مع المطوّر/تنزيلات...
+    // جواب مباشر من الكتالوج دون هروب، بعد حارس الأسرار أعلاه.
+    final knowledge = _appKnowledgeReply(norm);
+    if (knowledge != null) return knowledge;
+
     // آخر الأخبار من قسم الأخبار نفسه، مترجمة كما تظهر للمستخدم.
+    // (أخبار فريق بعينه تذهب لتصنيف القصد أدناه لتصفيتها باسمه.)
     if (_containsAny(norm, const [
-      'اخر الاخبار',
-      'اخر اخبار',
-      'جديد الاخبار',
-      'latest news',
-    ])) {
+          'اخر الاخبار',
+          'اخر اخبار',
+          'جديد الاخبار',
+          'latest news',
+        ]) &&
+        _classifier.findTeam(norm) == null) {
       final items = FootballNewsService.instance.items
           .where((e) => e.isTranslated)
           .take(5)
@@ -302,12 +328,40 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
     final followUp = await _followUpReply(norm);
     if (followUp != null) return followUp;
 
-    // أي قناة تنقل مباراة فريق؟ قبل بحث القناة العام حتى لا يخطفه.
-    final team = _findTeam(lower);
-    if (team != null &&
-        _containsAny(norm,
-            const ['تنقل', 'ينقل', 'مباراه', 'الليله', 'اليوم', 'channel'])) {
-      return _matchChannelReply(team, norm);
+    // تصنيف قصد حقيقي بسياق: «اين اجد قناة ريال مدريد القادمة» =
+    // مباراته القادمة وقناتها، لا بحث قناة اسمها ريال مدريد.
+    var intent = _classifier.classify(
+      norm,
+      contextTeam: _lastTeam,
+      contextIntent: _lastIntent,
+    );
+    if (intent.ambiguous && _pool.hasKeys) {
+      intent = await _geminiClassify(q, intent) ?? intent;
+    }
+    if (intent.team != null) _lastTeam = intent.team;
+    _lastIntent = intent.intent;
+
+    switch (intent.intent) {
+      case AssistantIntent.nextMatch:
+        if (intent.team != null) {
+          return _maybeRephrase(await _matchChannelReply(intent.team!, norm));
+        }
+        if (_containsAny(norm, const ['مباريات', 'مباراه'])) {
+          return _todayMatchesReply(norm);
+        }
+      case AssistantIntent.matchResult:
+        return _maybeRephrase(await _resultReply(intent, norm));
+      case AssistantIntent.statistics:
+        return _maybeRephrase(await _statisticsReply(intent, norm));
+      case AssistantIntent.news:
+        if (intent.team != null) return _teamNewsReply(intent.team!, norm);
+      case AssistantIntent.image:
+        return _imageReply(q, norm, intent);
+      case AssistantIntent.channel:
+      case AssistantIntent.cinema:
+      case AssistantIntent.section:
+      case AssistantIntent.chat:
+        break;
     }
 
     // بحث قناة حقيقي في كتالوجات التطبيق (شاهد/Shahid وأمثاله).
@@ -318,19 +372,6 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
     final cinemaRequest = _cinemaFinder.parse(q);
     if (cinemaRequest != null) {
       return _cinemaReply(cinemaRequest, norm);
-    }
-
-    // طلب صورة: بطاقة مرسومة داخل المحادثة.
-    if (_containsAny(
-        lower, const ['صورة', 'ارسم', 'image', 'poster', 'ملصق'])) {
-      return AssistantReply(
-        text: _pick('image', const <String>[
-          'جهّزت لك بطاقة صورة داخل المحادثة 👇',
-          'هذه بطاقتك، رسمتها لك هنا 👇',
-          'تمام، صنعت لك بطاقة من وصفك 👇',
-        ]),
-        imagePrompt: q,
-      );
     }
 
     // إرشاد لقسم طلبه المستخدم نفسه: زر ذلك القسم وحده.
@@ -549,6 +590,7 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
         actions: <AssistantAction>[
           AssistantAction(label: 'فتح ${channel.name}', channel: channel),
         ],
+        channelCard: _channelCardFor(channel),
       );
     }
     final work = _lastCinemaWork;
@@ -571,87 +613,6 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
   Future<bool> _probe(String url) => _streamProbe(url)
       .timeout(const Duration(seconds: 7), onTimeout: () => false)
       .catchError((_) => false);
-
-  Future<AssistantReply> _matchChannelReply(String team, String norm) async {
-    final extra = _explicitSectionActions(norm);
-    try {
-      final feed = await _matches.load();
-      final now = DateTime.now().toUtc();
-      final candidates = feed.matches.where((match) {
-        final text = '${match.homeTeam} ${match.awayTeam}'.toLowerCase();
-        return text.contains(team) &&
-            match.kickoffUtc.isAfter(now.subtract(const Duration(hours: 3)));
-      }).toList()
-        ..sort((a, b) => a.kickoffUtc.compareTo(b.kickoffUtc));
-      if (candidates.isEmpty) {
-        return AssistantReply(
-          text: _pick('matchNone', <String>[
-            'لا توجد مباراة قادمة لـ${_teamAr(team)} في جدول مباريات '
-                'التطبيق حالياً. إن ظهرت مباراة جديدة سأجد قناتها لك.',
-            'بحثت في الجدول: ${_teamAr(team)} بلا مباراة قادمة مسجلة '
-                'حالياً، فلا قناة أرشحها لك بلا مباراة.',
-          ]),
-          actions: extra,
-        );
-      }
-      final match = candidates.first;
-      final available = TvEventsChannelMatcher.availableChannelsFor(
-          match.tvChannels, _channelCatalog());
-      final time = match.kickoffUtc.toLocal();
-      final when =
-          '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
-      if (available.isEmpty) {
-        return AssistantReply(
-          text: 'مباراة ${match.homeTeam} × ${match.awayTeam} '
-              '(${match.league}) الساعة $when، لكن لا توجد قناة ناقلة لها '
-              'ضمن قنوات التطبيق حالياً.',
-          actions: extra,
-        );
-      }
-      Channel? working;
-      for (final candidate in available.take(4)) {
-        if (await _probe(candidate.streamUrl)) {
-          working = candidate;
-          break;
-        }
-      }
-      if (working == null) {
-        return AssistantReply(
-          text: 'مباراة ${match.homeTeam} × ${match.awayTeam} '
-              '(${match.league}) الساعة $when، وقناتها في التطبيق '
-              '${available.first.name}، لكن بثها لم يستجب عند فحصه الآن '
-              'فلم أرفق زراً لا يعمل.',
-          actions: extra,
-        );
-      }
-      _lastChannel = working;
-      _lastCinemaWork = null;
-      return AssistantReply(
-        text: _pick('matchFound', <String>[
-          'مباراة ${match.homeTeam} × ${match.awayTeam} (${match.league}) '
-              'الساعة $when، وتنقلها داخل التطبيق قناة ${working.name} '
-              '(تحققت من بثها الآن).',
-          'وجدتها لك: ${match.homeTeam} × ${match.awayTeam} (${match.league}) '
-              'الساعة $when على ${working.name} داخل التطبيق، وبثها يعمل '
-              'بعد فحصي الآن.',
-        ]),
-        actions: <AssistantAction>[
-          AssistantAction(label: 'فتح ${working.name}', channel: working),
-          ...extra,
-        ],
-      );
-    } catch (_) {
-      return AssistantReply(
-        text: _pick('matchError', const <String>[
-          'تعذّر جلب جدول المباريات الآن، فلا أريد أخمّن قناة. اسألني '
-              'بعد قليل وسأتحقق من جديد.',
-          'الجدول لم يستجب عندي الآن. جرّب بعد لحظات وسأجلب قناة '
-              'المباراة بتحقق فعلي.',
-        ]),
-        actions: extra,
-      );
-    }
-  }
 
   Future<AssistantReply> _cinemaReply(
       CinemaRequest request, String norm) async {
@@ -997,6 +958,7 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
           AssistantAction(label: 'فتح ${channel.name}', channel: channel),
           ..._explicitSectionActions(norm),
         ],
+        channelCard: _channelCardFor(channel, subtitle: where),
       );
     }
 
@@ -1256,34 +1218,6 @@ Shahid 1 وShahid 2 ليستا قناتين مستقلتين؛ هما مسارا
         .take(3)
         .toList();
   }
-
-  String? _findTeam(String lower) {
-    const teams = <String, List<String>>{
-      'real madrid': ['ريال مدريد', 'الملكي', 'real madrid', 'madrid'],
-      'barcelona': ['برشلونة', 'برشا', 'barcelona', 'barca'],
-      'manchester city': ['مانشستر سيتي', 'السيتي', 'manchester city'],
-      'manchester united': ['مانشستر يونايتد', 'manchester united'],
-      'liverpool': ['ليفربول', 'liverpool'],
-      'arsenal': ['ارسنال', 'أرسنال', 'arsenal'],
-      'chelsea': ['تشيلسي', 'chelsea'],
-      'bayern': ['بايرن', 'bayern'],
-      'paris saint': ['باريس', 'psg', 'paris'],
-      'inter': ['انتر', 'إنتر', 'inter'],
-      'milan': ['ميلان', 'milan'],
-      'juventus': ['يوفنتوس', 'juventus'],
-      'atlético': ['اتلتيكو', 'أتلتيكو', 'atletico'],
-    };
-    for (final entry in teams.entries) {
-      if (entry.value.any(lower.contains)) return entry.key;
-    }
-    return null;
-  }
-
-  String _teamAr(String team) => switch (team) {
-        'real madrid' => 'ريال مدريد',
-        'barcelona' => 'برشلونة',
-        _ => team,
-      };
 
   bool _containsAny(String text, List<String> keys) => keys.any(text.contains);
 

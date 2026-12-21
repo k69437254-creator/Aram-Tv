@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// مجمّع مفاتيح Gemini: مفتاح نشط واحد وبقية المفاتيح احتياط.
 /// المفاتيح تُحقن وقت البناء من GitHub Actions secrets بأسماء
@@ -15,9 +16,11 @@ class GeminiKeyPool {
   factory GeminiKeyPool.forTest(
     List<String> keys, {
     required Future<GeminiReply> Function(String key, String prompt) transport,
+    Future<Uint8List?> Function(String key, String prompt)? imageTransport,
   }) {
     final pool = GeminiKeyPool._(keys);
     pool._transportOverride = transport;
+    pool._imageTransportOverride = imageTransport;
     return pool;
   }
 
@@ -38,6 +41,8 @@ class GeminiKeyPool {
   final Map<int, DateTime> _cooldownUntil = <int, DateTime>{};
   int _activeIndex = 0;
   Future<GeminiReply> Function(String key, String prompt)? _transportOverride;
+  Future<Uint8List?> Function(String key, String prompt)?
+      _imageTransportOverride;
 
   bool get hasKeys => _keys.isNotEmpty;
   int get keyCount => _keys.length;
@@ -73,6 +78,91 @@ class GeminiKeyPool {
     }
     throw StateError(
         'تعذّر الوصول إلى Gemini بكل المفاتيح المتاحة: $lastError');
+  }
+
+  /// نموذج توليد الصور الرسمي في Gemini API؛ إن لم يدعمه المفتاح/الحساب
+  /// يفشل الطلب صراحة ويعود null ليُستخدم البديل المحلي بصدق.
+  static const _imageModel = 'gemini-2.5-flash-image';
+
+  /// توليد صورة فعلية بالمفاتيح المحقونة مع تبديل عند الفشل.
+  /// يعيد بايتات الصورة أو null إن تعذر التوليد بأي مفتاح.
+  Future<Uint8List?> generateImage(String prompt) async {
+    if (!hasKeys) return null;
+    for (var attempt = 0; attempt < _keys.length; attempt++) {
+      final index = _nextAvailableIndex();
+      if (index == null) break;
+      try {
+        final bytes = await _sendImage(_keys[index], prompt)
+            .timeout(const Duration(seconds: 45));
+        if (bytes != null && bytes.isNotEmpty) {
+          _activeIndex = index;
+          return bytes;
+        }
+        _coolDown(index, const Duration(minutes: 1));
+      } catch (error) {
+        _coolDown(index, _cooldownFor(error));
+      }
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _sendImage(String key, String prompt) async {
+    final override = _imageTransportOverride;
+    if (override != null) return override(key, prompt);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final uri = Uri.https(
+        'generativelanguage.googleapis.com',
+        '/v1beta/models/$_imageModel:generateContent',
+      );
+      final request = await client.postUrl(uri);
+      request.headers.contentType = ContentType.json;
+      request.headers.set('x-goog-api-key', key);
+      request.write(jsonEncode(<String, dynamic>{
+        'contents': <dynamic>[
+          <String, dynamic>{
+            'parts': <dynamic>[
+              <String, String>{'text': prompt},
+            ],
+          },
+        ],
+        'generationConfig': <String, dynamic>{
+          'responseModalities': <String>['IMAGE'],
+        },
+      }));
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+            'Gemini image HTTP ${response.statusCode}: ${_short(body)}');
+      }
+      return extractImageBytes(jsonDecode(body));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// استخراج بايتات الصورة من candidates[].content.parts[].inlineData.
+  static Uint8List? extractImageBytes(dynamic decoded) {
+    if (decoded is! Map) return null;
+    final candidates = decoded['candidates'];
+    if (candidates is! List || candidates.isEmpty) return null;
+    final content = (candidates.first as Map?)?['content'];
+    final parts = (content as Map?)?['parts'];
+    if (parts is! List) return null;
+    for (final part in parts) {
+      if (part is! Map) continue;
+      final inline = part['inlineData'] ?? part['inline_data'];
+      if (inline is Map && inline['data'] is String) {
+        try {
+          final bytes = base64Decode(inline['data'] as String);
+          if (bytes.isNotEmpty) return bytes;
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   int? _nextAvailableIndex() {

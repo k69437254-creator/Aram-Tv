@@ -21,6 +21,19 @@ class _TvShellState extends State<TvShell> {
   int _index = 0;
   bool _railExpanded = false;
 
+  /// Sections are built lazily on first visit and then kept alive, with
+  /// [TickerMode] off while hidden, instead of building all seven
+  /// sections (cinema catalog, assistant, EPG, pairing, announcements)
+  /// at startup and letting hidden ones keep animating/working.
+  final Set<int> _visitedTabs = <int>{0};
+
+  void _selectTab(int index) {
+    setState(() {
+      _visitedTabs.add(index);
+      _index = index;
+    });
+  }
+
   static const _items = [
     (icon: Icons.sports_soccer_rounded, label: 'رياضة'),
     (icon: Icons.movie_filter_rounded, label: 'سينما'),
@@ -33,40 +46,48 @@ class _TvShellState extends State<TvShell> {
 
   @override
   Widget build(BuildContext context) {
+    Widget tab(int index, Widget Function() build) => TickerMode(
+          enabled: _index == index,
+          child:
+              _visitedTabs.contains(index) ? build() : const SizedBox.shrink(),
+        );
     final screens = <Widget>[
-      SportsHubScreen(isTv: true, isActive: _index == 0),
-      const CinemaScreen(isTv: true),
-      AramAssistantScreen(
-        isTv: true,
-        onNavigate: (destination) {
-          switch (destination) {
-            case AssistantDestination.sportsLive:
-              SportsHubScreen.requestSection(0);
-              setState(() => _index = 0);
-            case AssistantDestination.matchSchedule:
-              SportsHubScreen.requestSection(1);
-              setState(() => _index = 0);
-            case AssistantDestination.footballNews:
-              SportsHubScreen.requestSection(2);
-              setState(() => _index = 0);
-            case AssistantDestination.cinema:
-              setState(() => _index = 1);
-            case AssistantDestination.announcements:
-              setState(() => _index = 5);
-            case AssistantDestination.settings:
-              setState(() => _index = 6);
-          }
-        },
+      tab(0, () => SportsHubScreen(isTv: true, isActive: _index == 0)),
+      tab(1, () => CinemaScreen(isTv: true, isActive: _index == 1)),
+      tab(
+        2,
+        () => AramAssistantScreen(
+          isTv: true,
+          onNavigate: (destination) {
+            switch (destination) {
+              case AssistantDestination.sportsLive:
+                SportsHubScreen.requestSection(0);
+                _selectTab(0);
+              case AssistantDestination.matchSchedule:
+                SportsHubScreen.requestSection(1);
+                _selectTab(0);
+              case AssistantDestination.footballNews:
+                SportsHubScreen.requestSection(2);
+                _selectTab(0);
+              case AssistantDestination.cinema:
+                _selectTab(1);
+              case AssistantDestination.announcements:
+                _selectTab(5);
+              case AssistantDestination.settings:
+                _selectTab(6);
+            }
+          },
+        ),
       ),
-      const TvEpgScreen(),
-      const TvPairingScreen(),
-      const AnnouncementsScreen(),
-      const TvSettingsScreen(),
+      tab(3, () => const TvEpgScreen()),
+      tab(4, () => const TvPairingScreen()),
+      tab(5, () => AnnouncementsScreen(isActive: _index == 5)),
+      tab(6, () => const TvSettingsScreen()),
     ];
     return PopScope(
       canPop: _index != 2,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _index == 2) setState(() => _index = 0);
+        if (!didPop && _index == 2) _selectTab(0);
       },
       child: Scaffold(
         backgroundColor: AppColors.backgroundDeep,
@@ -129,7 +150,7 @@ class _TvShellState extends State<TvShell> {
       child: Builder(
         builder: (ctx) {
           return InkWell(
-            onTap: () => setState(() => _index = i),
+            onTap: () => _selectTab(i),
             child: Container(
               margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),

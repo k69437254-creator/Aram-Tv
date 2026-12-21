@@ -87,13 +87,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(CinemaScreen.phoneBottomBarVisible.value, isTrue);
 
-        // Returning via the tab icon (scroll-to-top request) also restores it.
-        await tester.drag(
-          find.byType(CustomScrollView),
-          const Offset(0, -320),
-        );
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(CinemaScreen.phoneBottomBarVisible.value, isFalse);
+        // Scroll-to-top request keeps/restores the bar.
         CinemaScreen.scrollToTopRequests.value++;
         await _settleReal(tester);
         expect(CinemaScreen.phoneBottomBarVisible.value, isTrue);

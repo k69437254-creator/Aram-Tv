@@ -12,12 +12,12 @@ void main() {
       expect(phone, contains("labelKey: 'cinema'"));
       expect(
         phone.indexOf('const LiveBroadcastScreen(isTv: false)'),
-        lessThan(phone.indexOf('const CinemaScreen(isTv: false)')),
+        lessThan(phone.indexOf('CinemaScreen(isTv: false')),
       );
       expect(tv, contains("label: 'سينما'"));
       expect(
         tv.indexOf('const LiveBroadcastScreen(isTv: true)'),
-        lessThan(tv.indexOf('const CinemaScreen(isTv: true)')),
+        lessThan(tv.indexOf('CinemaScreen(isTv: true')),
       );
     },
   );

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/news/football_news_service.dart';
 import 'news_reader_screen.dart';
 
@@ -372,7 +373,7 @@ class _NewsPost extends StatelessWidget {
               child: Row(
                 children: <Widget>[
                   TextButton.icon(
-                    // قراءة الخبر داخل التطبيق مترجماً، لا متصفح خارجي.
+                    // قراءة الخبر العربي داخل التطبيق، لا متصفح خارجي.
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => NewsReaderScreen(item: item),
@@ -409,19 +410,9 @@ class NewsSourceLogo extends StatelessWidget {
   final String source;
   final double size;
 
-  static const _domains = <String, String>{
-    'ماركا': 'marca.com',
-    'موندو ديبورتيفو': 'mundodeportivo.com',
-    'سبورت': 'sport.es',
-    'سكاي سبورتس': 'skysports.com',
-    'الغارديان': 'theguardian.com',
-    'بي بي سي سبورت': 'bbc.com',
-    'ESPN': 'espn.com',
-  };
-
   @override
   Widget build(BuildContext context) {
-    final domain = _domains[source];
+    final domain = FootballNewsService.logoDomainFor(source);
     return Container(
       width: size,
       height: size,
@@ -437,6 +428,7 @@ class NewsSourceLogo extends StatelessWidget {
           : Image.network(
               'https://www.google.com/s2/favicons?domain=$domain&sz=128',
               fit: BoxFit.cover,
+              cacheWidth: imageCacheWidthFor(context, size),
               errorBuilder: (_, __, ___) => const Icon(
                 Icons.newspaper_rounded,
                 color: Golden.goldDeep,
@@ -480,6 +472,7 @@ class _NewsImageState extends State<NewsImage> {
         child: Image.network(
           urls[_candidate],
           fit: BoxFit.cover,
+          cacheWidth: imageCacheWidthFor(context, MediaQuery.sizeOf(context).width),
           headers: const <String, String>{
             'User-Agent':
                 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',

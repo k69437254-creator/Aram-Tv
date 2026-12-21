@@ -1,5 +1,6 @@
-/// تنقية نص الخبر العربي: أسماء الفرق والأشخاص بالعربية دائماً،
-/// وحذف الكلمات الأجنبية المبعثرة التي تتسرب من الترجمة الآلية.
+/// تنقية نص الخبر العربي كما نشره المصدر العربي: أسماء الفرق
+/// والأشخاص بالعربية، وحذف أي كلمات أجنبية مبعثرة متسربة،
+/// وبوابات نظافة ترفض الكود وقوائم واجهة الموقع.
 class NewsArabicText {
   NewsArabicText._();
 
@@ -132,7 +133,7 @@ class NewsArabicText {
     'camp nou': 'كامب نو',
   };
 
-  /// كلمات أجنبية وظيفية تتسرب من الترجمة الآلية وتحذف.
+  /// كلمات أجنبية وظيفية متسربة تحذف.
   static const _stray = <String>{
     'the',
     'a',
@@ -195,7 +196,7 @@ class NewsArabicText {
       (m) => _stray.contains(m.group(0)!.toLowerCase()) ? '' : '',
     );
     // حذف روابط ورموز برمجية متسربة حتى لا تظهر في أي نص معروض؛
-    // بوابة الجودة أدناه ترفض النص الملوث أصلاً قبل العرض أو الترجمة.
+    // بوابة الجودة أدناه ترفض النص الملوث أصلاً قبل العرض.
     text = text
         .replaceAll(RegExp(r'https?://\S+'), ' ')
         .replaceAll(RegExp(r'&(?:lt|gt|amp|quot|#\d+|#x[0-9a-fA-F]+);'), ' ')
@@ -208,7 +209,7 @@ class NewsArabicText {
         .trim();
   }
 
-  /// نسبة الحروف العربية من مجموع الحروف؛ بوابة جودة للترجمة.
+  /// نسبة الحروف العربية من مجموع الحروف؛ بوابة جودة عربية.
   static double arabicRatio(String text) {
     final arabic = RegExp(r'[\u0600-\u06FF]').allMatches(text).length;
     final latin = RegExp(r'[A-Za-zÀ-ÿ]').allMatches(text).length;
@@ -216,9 +217,15 @@ class NewsArabicText {
     return arabic / (arabic + latin);
   }
 
+  /// هل النص عربي فعلاً؟ حروف عربية كافية ونسبة غالبة.
+  static bool isArabic(String text) {
+    final arabic = RegExp(r'[\u0600-\u06FF]').allMatches(text).length;
+    return arabic >= 3 && arabicRatio(text) >= 0.5;
+  }
+
   // ---------------------------------------------------------------------------
   // بوابات جودة صارمة: متن فيه كود أو قوائم موقع أو رموز برمجية كثيرة
-  // يُرفض كاملاً فلا يُعرض ولا يُترجم، ويُستعاض عنه بمقتطف الخلاصة النظيف.
+  // يُرفض كاملاً فلا يُعرض، ويُستعاض عنه بمقتطف الخلاصة النظيف.
   // ---------------------------------------------------------------------------
 
   /// أنماط كود JavaScript/CSS/HTML لا تظهر أبداً في متن خبر حقيقي.
@@ -407,81 +414,44 @@ class NewsArabicText {
     return true;
   }
 
-  static String _normalizeDigits(String text) {
-    const arabicIndic = '٠١٢٣٤٥٦٧٨٩';
-    var result = text;
-    for (var i = 0; i < arabicIndic.length; i++) {
-      result = result.replaceAll(arabicIndic[i], '$i');
-    }
-    return result;
-  }
-
-  /// بوابة ناتج الترجمة: عربية نظيفة فقط — لا كود ولا رموز ولا كلمات
-  /// أجنبية كثيفة، والأرقام/النتائج محفوظة، ولا مخاطبة مؤنثة لمذكر.
-  static bool passesTranslationGate(
+  /// بوابة النص العربي الجاهز: عربية نظيفة فقط — لا كود ولا رموز
+  /// ولا كلمات أجنبية كثيفة تفرّغ المعنى عند التنقية.
+  static bool passesArabicGate(
     String raw, {
-    String? source,
     int minLength = 0,
   }) {
     if (raw.trim().isEmpty || containsCode(raw)) return false;
     final cleaned = clean(raw);
     if (cleaned.length < minLength || cleaned.isEmpty) return false;
-    if (cleaned.contains('جارٍ ترجمة')) return false;
     if (!isCleanArticleText(cleaned, allowSingleChromeMarker: true)) {
       return false;
     }
     final arabic = RegExp(r'[\u0600-\u06FF]').allMatches(cleaned).length;
     if (arabic < 3 || arabicRatio(cleaned) < 0.85) return false;
-    // كلمات أجنبية كثيفة في الخام تعني أن التنقية ستفرّغ المعنى.
+    // كلمات أجنبية كثيفة في الخام تعني أن النص ليس خبراً عربياً جاهزاً.
     final rawWords = raw.trim().split(RegExp(r'\s+'));
     final latinWords =
         rawWords.where((word) => RegExp(r'[A-Za-zÀ-ÿ]').hasMatch(word)).length;
     if (rawWords.isNotEmpty && latinWords / rawWords.length > 0.25) {
       return false;
     }
-    if (source != null && source.isNotEmpty) {
-      final normalizedSource = _normalizeDigits(source);
-      final normalizedCleaned = _normalizeDigits(cleaned);
-      // نتيجة مباراة في المصدر يجب أن تبقى كما هي في الترجمة.
-      for (final match
-          in RegExp(r'(\d+)\s*[-–—]\s*(\d+)').allMatches(normalizedSource)) {
-        final score = RegExp('${match.group(1)}\\s*[-–—]\\s*${match.group(2)}');
-        if (!score.hasMatch(normalizedCleaned)) return false;
-      }
-      // أغلب الأرقام الأخرى (سنوات/دقائق/مبالغ) محفوظة أيضاً.
-      final numbers = RegExp(r'\d+')
-          .allMatches(normalizedSource)
-          .map((match) => match.group(0)!)
-          .toSet();
-      if (numbers.length >= 2) {
-        final kept = numbers.where(normalizedCleaned.contains).length;
-        if (kept / numbers.length < 0.5) return false;
-      }
-      // مذكر في المصدر لا يُخاطب بصيغة المؤنث في العربية.
-      final lowerSource = source.toLowerCase();
-      final male = RegExp(r'\b(he|his|him|himself)\b').hasMatch(lowerSource) ||
-          lowerSource.contains(' él ');
-      final female =
-          RegExp(r'\b(she|her|hers|herself)\b').hasMatch(lowerSource) ||
-              lowerSource.contains(' ella ');
-      if (male &&
-          !female &&
-          (cleaned.contains('أنتِ') || cleaned.contains('إنكِ'))) {
-        return false;
-      }
-      if (female && !male && cleaned.contains('أنتَ')) return false;
+    // مذكر لا يُخاطب بصيغة المؤنث في سياق رياضي مذكر صريح.
+    if (cleaned.contains('أنتِ') &&
+        RegExp(r'(المدرب|اللاعب|الحارس|المهاجم|قال له|للاعب)')
+            .hasMatch(cleaned)) {
+      return false;
     }
     return true;
   }
 
-  /// النص العربي المنقّى إن مرّ ببوابة الترجمة، وإلا null فلا يُعرض.
+  /// النص العربي المنقّى إن مرّ ببوابة العربية والنظافة، وإلا null
+  /// فلا يُعرض.
   static String? cleanIfPasses(
     String? raw, {
-    String? source,
     int minLength = 0,
   }) {
     if (raw == null) return null;
-    if (!passesTranslationGate(raw, source: source, minLength: minLength)) {
+    if (!passesArabicGate(raw, minLength: minLength)) {
       return null;
     }
     return clean(raw);

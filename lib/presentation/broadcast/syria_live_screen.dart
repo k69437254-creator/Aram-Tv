@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/live/live_source_player.dart';
 import '../../services/live/syria_live_service.dart';
 import '../widgets/web_stream_resolver_screen.dart';
@@ -473,6 +474,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
               )
             : Image.network(
                 imageUrl,
+                cacheWidth: imageCacheWidthFor(context, size),
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.medium,
                 errorBuilder: (_, __, ___) => const Icon(

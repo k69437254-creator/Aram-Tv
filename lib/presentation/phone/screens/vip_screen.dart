@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/golden_design.dart';
+import '../../../core/utils/image_cache_sizing.dart';
 import '../../../data/models/models.dart';
 import '../../../services/vip/vip_stream_headers.dart';
 import '../../../services/vip/yacine_tv_service.dart';
@@ -569,6 +570,10 @@ class _VipScreenState extends ConsumerState<VipScreen> {
                 ? fallback
                 : Image.network(
                     logo,
+                    cacheWidth: imageCacheWidthFor(
+                      context,
+                      widget.isTv ? 64 : 50,
+                    ),
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => fallback,
                   ),

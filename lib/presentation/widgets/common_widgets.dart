@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../core/utils/tv_focus.dart';
 import '../../data/models/models.dart';
 
@@ -57,6 +58,10 @@ class ChannelCard extends StatelessWidget {
                   child: channel.logoUrl != null
                       ? Image.network(
                           channel.logoUrl!,
+                          cacheWidth: imageCacheWidthFor(
+                            context,
+                            width - 24,
+                          ),
                           fit: BoxFit.contain,
                           errorBuilder: (_, __, ___) => _fallbackIcon(),
                         )
