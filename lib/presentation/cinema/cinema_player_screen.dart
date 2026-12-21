@@ -23,6 +23,10 @@ class CinemaPlayerScreen extends StatefulWidget {
     this.fallbackSources = const <CinemaStreamSource>[],
     this.file,
     this.resumeKey,
+    this.externalSubtitleUrl,
+    this.externalSubtitleHeaders = const <String, String>{},
+    this.skipIntroStartMilliseconds,
+    this.skipIntroEndMilliseconds,
     this.onPlaybackFailure,
   }) : assert(streamUrl != null || file != null);
 
@@ -35,6 +39,14 @@ class CinemaPlayerScreen extends StatefulWidget {
   final List<CinemaStreamSource> fallbackSources;
   final File? file;
   final String? resumeKey;
+
+  /// Optional VTT/SRT track supplied by an integrated provider.
+  /// Existing Cinema sources remain unchanged when this is null.
+  final String? externalSubtitleUrl;
+  final Map<String, String> externalSubtitleHeaders;
+  /// Intro boundaries are only used when explicitly exposed by the source page.
+  final int? skipIntroStartMilliseconds;
+  final int? skipIntroEndMilliseconds;
 
   /// Reopens the independent extraction paths after every candidate failed
   /// real player initialization. Returns every recovered source so the
@@ -57,7 +69,13 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
   bool _landscapeMode = false;
   bool? _initialLandscape;
   Timer? _positionTimer;
+  Timer? _externalSubtitleTimer;
+  Timer? _skipIntroTimer;
+  bool _skipIntroPerformed = false;
   Timer? _hideTimer;
+  List<_ExternalSubtitleCue> _externalSubtitleCues =
+      const <_ExternalSubtitleCue>[];
+  String _currentExternalSubtitle = '';
   Timer? _seekIndicatorTimer;
   List<_CinemaPlaybackCandidate> _candidates =
       const <_CinemaPlaybackCandidate>[];
@@ -457,6 +475,156 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
       unawaited(_persistPosition());
     });
     _scheduleHideControls();
+    unawaited(_loadExternalSubtitle());
+    _startIntroSkipMonitoring();
+  }
+
+  void _startIntroSkipMonitoring() {
+    final startMs = widget.skipIntroStartMilliseconds;
+    final endMs = widget.skipIntroEndMilliseconds;
+    if (startMs == null || endMs == null || startMs < 0 || endMs <= startMs) {
+      return;
+    }
+    _skipIntroTimer?.cancel();
+    _skipIntroPerformed = false;
+    _skipIntroTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) async {
+      final controller = _controller;
+      if (!mounted || controller == null || !controller.value.isInitialized) return;
+      final position = controller.value.position.inMilliseconds;
+      if (position >= endMs) {
+        _skipIntroPerformed = true;
+        timer.cancel();
+        return;
+      }
+      if (!_skipIntroPerformed && position >= startMs && position < endMs) {
+        _skipIntroPerformed = true;
+        timer.cancel();
+        try {
+          await controller.seekTo(Duration(milliseconds: endMs));
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('تم تجاوز المقدمة'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+        } catch (error) {
+          debugPrint('Aram intro skip failed: $error');
+        }
+      }
+    });
+  }
+
+  Future<void> _loadExternalSubtitle() async {
+    final rawUrl = widget.externalSubtitleUrl;
+    if (rawUrl == null || rawUrl.trim().isEmpty) return;
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client.getUrl(uri).timeout(
+        const Duration(seconds: 6),
+      );
+      widget.externalSubtitleHeaders.forEach((key, value) {
+        final lower = key.toLowerCase();
+        if (lower == 'host' || lower == 'content-length') return;
+        request.headers.set(key, value);
+      });
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>().catchError((_) {});
+        return;
+      }
+      final rawText = await response.transform(utf8.decoder).join().timeout(
+        const Duration(seconds: 12),
+      );
+      final cues = _parseExternalSubtitleCues(rawText);
+      if (!mounted || cues.isEmpty) return;
+      _externalSubtitleTimer?.cancel();
+      setState(() {
+        _externalSubtitleCues = cues;
+        _currentExternalSubtitle = '';
+      });
+      _externalSubtitleTimer = Timer.periodic(
+        const Duration(milliseconds: 130),
+        (_) => _updateExternalSubtitleAtPosition(),
+      );
+    } catch (error) {
+      debugPrint('Aram external subtitle load failed: $error');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  List<_ExternalSubtitleCue> _parseExternalSubtitleCues(String rawText) {
+    final normalized = rawText
+        .replaceFirst('﻿', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    final cues = <_ExternalSubtitleCue>[];
+    for (final block in normalized.split(RegExp(r'\n[ \t]*\n'))) {
+      final lines = block.split('\n');
+      final timeIndex = lines.indexWhere((line) => line.contains('-->'));
+      if (timeIndex < 0 || timeIndex + 1 >= lines.length) continue;
+      final parts = lines[timeIndex].split('-->');
+      if (parts.length < 2) continue;
+      final start = _parseExternalSubtitleTime(parts[0].trim());
+      final endToken = parts[1].trim().split(RegExp(r'\s+')).first;
+      final end = _parseExternalSubtitleTime(endToken);
+      if (start == null || end == null || end <= start) continue;
+      final text = lines
+          .skip(timeIndex + 1)
+          .join('\n')
+          .replaceAll(RegExp(r'<[^>]*>'), '')
+          .replaceAll(RegExp(r'\{\\.*?\}'), '')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&nbsp;', ' ')
+          .trim();
+      if (text.isEmpty) continue;
+      cues.add(_ExternalSubtitleCue(start: start, end: end, text: text));
+    }
+    cues.sort((a, b) => a.start.compareTo(b.start));
+    return cues;
+  }
+
+  Duration? _parseExternalSubtitleTime(String raw) {
+    final match = RegExp(
+      r'^(?:(\d+):)?(\d{2}):(\d{2})[,.](\d{1,3})$',
+    ).firstMatch(raw.trim());
+    if (match == null) return null;
+    final hours = int.tryParse(match.group(1) ?? '0') ?? 0;
+    final minutes = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final seconds = int.tryParse(match.group(3) ?? '0') ?? 0;
+    final millisText = (match.group(4) ?? '0').padRight(3, '0');
+    final milliseconds = int.tryParse(millisText) ?? 0;
+    return Duration(
+      hours: hours,
+      minutes: minutes,
+      seconds: seconds,
+      milliseconds: milliseconds,
+    );
+  }
+
+  void _updateExternalSubtitleAtPosition() {
+    final controller = _controller;
+    if (!mounted || controller == null || _externalSubtitleCues.isEmpty) return;
+    final position = controller.value.position;
+    var nextText = '';
+    for (final cue in _externalSubtitleCues) {
+      if (position >= cue.start && position < cue.end) {
+        nextText = cue.text;
+        break;
+      }
+      if (cue.start > position) break;
+    }
+    if (nextText != _currentExternalSubtitle) {
+      setState(() => _currentExternalSubtitle = nextText);
+    }
   }
 
   Future<void> _persistPosition() async {
@@ -674,6 +842,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     _seekIndicatorTimer?.cancel();
     _hideTimer?.cancel();
     _positionTimer?.cancel();
+    _externalSubtitleTimer?.cancel();
+    _skipIntroTimer?.cancel();
     unawaited(_persistPosition());
     unawaited(_controller?.dispose());
     unawaited(_restorePlaybackOrientation());
@@ -739,6 +909,45 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                           child: VideoPlayer(controller),
                         )
                       : VideoPlayer(controller),
+                ),
+              ),
+            if (_currentExternalSubtitle.isNotEmpty)
+              Positioned(
+                left: 22,
+                right: 22,
+                bottom: _controlsVisible ? 96 : 28,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.72),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        _currentExternalSubtitle,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        textDirection: RegExp(r'[\u0600-\u06FF]')
+                                .hasMatch(_currentExternalSubtitle)
+                            ? TextDirection.rtl
+                            : TextDirection.ltr,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          height: 1.24,
+                          fontWeight: FontWeight.w500,
+                          shadows: <Shadow>[
+                            Shadow(color: Colors.black, blurRadius: 3),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             if (_doubleTapSeekSeconds != 0)
@@ -1004,4 +1213,16 @@ class _PlayerError extends StatelessWidget {
           ),
         ),
       );
+}
+
+class _ExternalSubtitleCue {
+  const _ExternalSubtitleCue({
+    required this.start,
+    required this.end,
+    required this.text,
+  });
+
+  final Duration start;
+  final Duration end;
+  final String text;
 }

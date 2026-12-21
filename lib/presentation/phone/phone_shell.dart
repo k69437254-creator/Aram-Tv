@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/utils/constants.dart';
 import '../assistant/aram_assistant_screen.dart';
 import '../cinema/cinema_screen.dart';
+import '../shabakaty/shabakaty_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../news/news_reader_screen.dart';
 import '../sports/sports_hub_screen.dart';
@@ -32,6 +33,7 @@ class _PhoneShellState extends State<PhoneShell> {
   /// Cinema browsing and the entered news section fade the bottom bar out.
   late final Listenable _bottomBarSignals = Listenable.merge(<Listenable>[
     CinemaScreen.phoneBottomBarVisible,
+    ShabakatyScreen.phoneBottomBarVisible,
     SportsHubScreen.phoneBottomBarHidden,
   ]);
   int? _swipePointer;
@@ -42,6 +44,7 @@ class _PhoneShellState extends State<PhoneShell> {
   static const _items = [
     (icon: Icons.sports_soccer_rounded, labelKey: 'sports'),
     (icon: Icons.weekend_rounded, labelKey: 'cinema'),
+    (icon: Icons.movie_filter_rounded, labelKey: 'shabakaty'),
     (icon: Icons.smart_toy_rounded, labelKey: 'assistant'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
@@ -134,9 +137,9 @@ class _PhoneShellState extends State<PhoneShell> {
       case AssistantDestination.cinema:
         _selectTab(1);
       case AssistantDestination.announcements:
-        _selectTab(3);
-      case AssistantDestination.settings:
         _selectTab(4);
+      case AssistantDestination.settings:
+        _selectTab(5);
     }
   }
 
@@ -182,10 +185,11 @@ class _PhoneShellState extends State<PhoneShell> {
 
   /// Tab swipe, decided only on release from a clearly horizontal travel,
   /// so it can never steal or block a vertical scroll drag in a tab.
-  /// Disabled inside cinema (tab 1): horizontal drags there belong to
-  /// the catalog's own rows and must never switch app sections.
+  /// Disabled inside cinema (tab 1) and Shabakaty (tab 2): horizontal
+  /// drags there belong to the section's own content and must not switch tabs.
   void _onHorizontalDragEnd(Offset delta, double velocityX) {
     if (_index == 1) return;
+    if (_index == 2) return;
     // Search inputs keep full control of horizontal drags while the keyboard is active.
     if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
       return;
@@ -207,15 +211,16 @@ class _PhoneShellState extends State<PhoneShell> {
     final screens = <Widget>[
       tab(0, () => SportsHubScreen(isTv: false, isActive: _index == 0)),
       tab(1, () => CinemaScreen(isTv: false, isActive: _index == 1)),
+      tab(2, () => const ShabakatyScreen(isTv: false)),
       tab(
-        2,
+        3,
         () => AramAssistantScreen(
           isTv: false,
           onNavigate: _navigateFromAssistant,
         ),
       ),
-      tab(3, () => AnnouncementsScreen(isActive: _index == 3)),
-      tab(4, () => const PhoneSettingsScreen()),
+      tab(4, () => AnnouncementsScreen(isActive: _index == 4)),
+      tab(5, () => const PhoneSettingsScreen()),
     ];
     // System back: a pushed page above the shell pops normally. In cinema
     // with the bottom bar faded out, back first restores the bar (staying
@@ -242,7 +247,7 @@ class _PhoneShellState extends State<PhoneShell> {
         // داخل المساعد تختفي القوائم السفلية حتى لا تحجب مكان الكتابة؛
         // رجوع الهاتف يعيد لتبويب رياضة وتظهر القوائم من جديد. وفي السينما
         // عند النزول وفي قسم الأخبار المختار تتلاشى دون حجب اللمس.
-        bottomNavigationBar: _index == 2
+        bottomNavigationBar: _index == 3
             ? null
             : AnimatedBuilder(
                 animation: _bottomBarSignals,
@@ -250,7 +255,9 @@ class _PhoneShellState extends State<PhoneShell> {
                   final hidden = (_index == 1 &&
                           !CinemaScreen.phoneBottomBarVisible.value) ||
                       (_index == 0 &&
-                          SportsHubScreen.phoneBottomBarHidden.value);
+                          SportsHubScreen.phoneBottomBarHidden.value) ||
+                      (_index == 2 &&
+                          !ShabakatyScreen.phoneBottomBarVisible.value);
                   return IgnorePointer(
                     key: const ValueKey<String>('phone-bottom-navigation'),
                     ignoring: hidden,

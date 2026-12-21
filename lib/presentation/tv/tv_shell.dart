@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../assistant/aram_assistant_screen.dart';
 import '../cinema/cinema_screen.dart';
+import '../shabakaty/shabakaty_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../sports/sports_hub_screen.dart';
 import '../../services/assistant/aram_assistant_service.dart';
@@ -22,8 +23,8 @@ class _TvShellState extends State<TvShell> {
   bool _railExpanded = false;
 
   /// Sections are built lazily on first visit and then kept alive, with
-  /// [TickerMode] off while hidden, instead of building all seven
-  /// sections (cinema catalog, assistant, EPG, pairing, announcements)
+  /// [TickerMode] off while hidden, instead of building all eight
+  /// sections (cinema, Shabakaty, assistant, EPG, pairing, announcements)
   /// at startup and letting hidden ones keep animating/working.
   final Set<int> _visitedTabs = <int>{0};
 
@@ -37,6 +38,7 @@ class _TvShellState extends State<TvShell> {
   static const _items = [
     (icon: Icons.sports_soccer_rounded, label: 'رياضة'),
     (icon: Icons.movie_filter_rounded, label: 'سينما'),
+    (icon: Icons.video_library_rounded, label: 'شبكتي'),
     (icon: Icons.smart_toy_rounded, label: 'المساعد'),
     (icon: Icons.calendar_view_week_rounded, label: 'دليل البرامج'),
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
@@ -54,8 +56,9 @@ class _TvShellState extends State<TvShell> {
     final screens = <Widget>[
       tab(0, () => SportsHubScreen(isTv: true, isActive: _index == 0)),
       tab(1, () => CinemaScreen(isTv: true, isActive: _index == 1)),
+      tab(2, () => const ShabakatyScreen(isTv: true)),
       tab(
-        2,
+        3,
         () => AramAssistantScreen(
           isTv: true,
           onNavigate: (destination) {
@@ -72,32 +75,34 @@ class _TvShellState extends State<TvShell> {
               case AssistantDestination.cinema:
                 _selectTab(1);
               case AssistantDestination.announcements:
-                _selectTab(5);
-              case AssistantDestination.settings:
                 _selectTab(6);
+              case AssistantDestination.settings:
+                _selectTab(7);
             }
           },
         ),
       ),
-      tab(3, () => const TvEpgScreen()),
-      tab(4, () => const TvPairingScreen()),
-      tab(5, () => AnnouncementsScreen(isActive: _index == 5)),
-      tab(6, () => const TvSettingsScreen()),
+      tab(4, () => const TvEpgScreen()),
+      tab(5, () => const TvPairingScreen()),
+      tab(6, () => AnnouncementsScreen(isActive: _index == 6)),
+      tab(7, () => const TvSettingsScreen()),
     ];
     return PopScope(
-      canPop: _index != 2,
+      canPop: _index != 3,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _index == 2) _selectTab(0);
+        if (!didPop && _index == 3) _selectTab(0);
       },
       child: Scaffold(
         backgroundColor: AppColors.backgroundDeep,
         body: FocusTraversalGroup(
           policy: ReadingOrderTraversalPolicy(),
-          child: Row(
-            children: [
+          child: ValueListenableBuilder<bool>(
+            valueListenable: ShabakatyScreen.tvRailVisible,
+            builder: (context, railVisible, _) => Row(
+              children: [
               // داخل المساعد يختفي شريط التنقل الجانبي أيضاً. يبقى ظاهراً في
               // السينما والأخبار حتى لا يفقد الريموت طريقه للتنقل.
-              if (_index != 2)
+              if (_index != 3 && railVisible)
                 MouseRegion(
                   onEnter: (_) => setState(() => _railExpanded = true),
                   onExit: (_) => setState(() => _railExpanded = false),
@@ -135,7 +140,8 @@ class _TvShellState extends State<TvShell> {
               Expanded(
                 child: IndexedStack(index: _index, children: screens),
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

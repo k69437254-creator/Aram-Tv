@@ -62,7 +62,7 @@ void main() {
     expect(cinema, contains('phoneBottomBarVisible'));
   });
 
-  test('shell tab swipe is disabled inside cinema only', () {
+  test('shell tab swipe is disabled inside cinema and Shabakaty', () {
     final shell = _read('lib/presentation/phone/phone_shell.dart');
     final handler = shell.substring(
       shell.indexOf('void _onHorizontalDragEnd'),
@@ -70,6 +70,7 @@ void main() {
     );
     // Cinema (tab 1) returns before any tab switch is considered...
     expect(handler, contains('if (_index == 1) return;'));
+    expect(handler, contains('if (_index == 2) return;'));
     expect(
       handler.indexOf('if (_index == 1) return;'),
       lessThan(handler.indexOf('_selectTab(target)')),
