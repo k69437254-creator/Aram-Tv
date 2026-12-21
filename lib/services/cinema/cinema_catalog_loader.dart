@@ -90,7 +90,29 @@ class CinemaCatalogLoader {
 
   /// نسخة مشتركة: الكاش يبقى عند التنقل بين الأقسام والتبويبات
   /// وإعادة بناء الشاشة، فلا إعادة جلب عند العودة.
-  static final CinemaCatalogLoader shared = CinemaCatalogLoader();
+  static final Map<String, CinemaCatalogLoader> _scoped =
+      <String, CinemaCatalogLoader>{};
+
+  static CinemaCatalogLoader forProviderIds(Iterable<String> providerIds) {
+    final ids = providerIds.toSet().toList()..sort();
+    final key = ids.join('|');
+    return _scoped.putIfAbsent(
+      key,
+      () => CinemaCatalogLoader(
+        maxConcurrent: ids.any(isExperimentalCinemaProvider) ? 3 : 6,
+        connectorTimeout: ids.any(isExperimentalCinemaProvider)
+            ? const Duration(seconds: 100)
+            : const Duration(seconds: 8),
+        connectorsFor: (category) => CinemaCatalogConnectors.forCategory(
+          category, providerIds: ids.toSet(),
+        ),
+      ),
+    );
+  }
+
+  /// Production Cinema cache: never includes the experimental «جديدي» providers.
+  static final CinemaCatalogLoader shared =
+      CinemaCatalogLoader.forProviderIds(cinemaStandardProviderIds);
 
   final CinemaConnectorsFor _connectorsFor;
   final DateTime Function() _now;

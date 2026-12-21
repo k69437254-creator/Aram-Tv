@@ -1025,7 +1025,10 @@ class AssistantCinemaFinder {
   ) async {
     // حد تزامن: عشرات البحوث دفعة واحدة تخنق اتصالاً بطيئاً
     // وتؤخر النتائج السريعة نفسها؛ دفعات من 8 بمهلة لكل موصّل.
-    final connectors = CinemaCatalogConnectors.forCategory(category);
+    final connectors = CinemaCatalogConnectors.forCategory(
+      category,
+      providerIds: cinemaStandardProviderIds.toSet(),
+    );
     final output = <CinemaWork>[];
     for (var start = 0; start < connectors.length; start += 8) {
       final batch = connectors.skip(start).take(8);

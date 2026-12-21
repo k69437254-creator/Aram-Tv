@@ -24,6 +24,7 @@ class Strings {
     'sports': {'ar': 'رياضة', 'en': 'Sports'},
     'assistant': {'ar': 'المساعد', 'en': 'Assistant'},
     'cinema': {'ar': 'سينما', 'en': 'Cinema'},
+    'new_section': {'ar': 'جديدي', 'en': 'New'},
     'open_channels': {'ar': 'القنوات المفتوحة', 'en': 'Open Channels'},
     'match_schedule': {'ar': 'جدول المباريات', 'en': 'Match Schedule'},
     'vip': {'ar': 'VIP', 'en': 'VIP'},

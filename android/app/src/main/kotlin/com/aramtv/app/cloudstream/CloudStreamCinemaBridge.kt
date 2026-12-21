@@ -18,7 +18,7 @@ class CloudStreamCinemaBridge(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun handle(call: MethodCall, result: MethodChannel.Result, activity: Activity) {
-        if (call.method != "resolve" && call.method != "details") {
+        if (call.method !in setOf("resolve", "details", "browse", "search")) {
             result.notImplemented()
             return
         }
@@ -30,23 +30,31 @@ class CloudStreamCinemaBridge(context: Context) {
         val seasonNumber = call.argument<Number>("seasonNumber")?.toInt()
         val episodeNumber = call.argument<Number>("episodeNumber")?.toInt()
         val episodeData = call.argument<String>("episodeData")?.trim().orEmpty()
+        val category = call.argument<String>("category")?.trim().orEmpty()
+        val query = call.argument<String>("query")?.trim().orEmpty()
+        val page = call.argument<Number>("page")?.toInt() ?: 1
+        val catalogRequest = call.method == "browse" || call.method == "search"
 
-        if (providerId.isBlank() || title.isBlank() || !isHttpUrl(pageUrl)) {
+        if (providerId.isBlank() || page < 1 ||
+            (catalogRequest && category !in setOf("movie", "series", "anime", "cartoon", "asianDrama")) ||
+            (!catalogRequest && (title.isBlank() || !isAllowedPluginPageUrl(providerId, pageUrl))) ||
+            (call.method == "search" && query.isBlank())) {
             result.error("INVALID_ARGUMENT", "بيانات مصدر السينما غير مكتملة.", null)
             return
         }
 
         worker.execute {
             try {
-                val payload = if (call.method == "details") {
-                    runtime.details(
+                val payload = when (call.method) {
+                    "browse" -> runtime.browse(activity, providerId, category, page)
+                    "search" -> runtime.search(activity, providerId, category, query, page)
+                    "details" -> runtime.details(
                         activity = activity,
                         providerId = providerId,
                         title = title,
                         pageUrl = pageUrl,
                     )
-                } else {
-                    runtime.resolve(
+                    else -> runtime.resolve(
                         activity = activity,
                         providerId = providerId,
                         title = title,
@@ -71,12 +79,27 @@ class CloudStreamCinemaBridge(context: Context) {
         }
     }
 
+    private fun isAllowedPluginPageUrl(providerId: String, value: String): Boolean {
+        if (isHttpUrl(value)) return true
+        if (providerId.lowercase() !in EXPERIMENTAL_PROVIDER_IDS) return false
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (!scheme.matches(Regex("[a-z][a-z0-9+.-]*"))) return false
+        if (scheme in setOf("javascript", "data", "file", "content", "intent", "ftp", "ws", "wss")) return false
+        return !uri.rawAuthority.isNullOrBlank() || !uri.path.isNullOrBlank()
+    }
+
     private fun isHttpUrl(value: String): Boolean {
         val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
         return (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()
     }
 
     private companion object {
+        val EXPERIMENTAL_PROVIDER_IDS = setOf(
+            "cinemabox", "meowtv", "cinemaplus", "cartoondub", "cimacloud",
+            "moviebox", "stardima", "animeslayer", "arabseed", "viola",
+            "streamplay", "animeday", "dramaworld",
+        )
         const val TAG = "AramCloudStreamBridge"
     }
 }

@@ -73,13 +73,13 @@ class _ProviderFakeTransport implements CinemaTransport, CinemaPostTransport {
 
 void main() {
   group('re-3arabi cinema connector integration', () {
-    test('registers all 39 catalogue IDs exactly once with no duplicate Akwam or Dima connector', () {
-      expect(CinemaCatalogConnectors.all, hasLength(39));
+    test('registers all 52 catalogue IDs exactly once with no duplicate Akwam or Dima connector', () {
+      expect(CinemaCatalogConnectors.all, hasLength(52));
       final ids = CinemaCatalogConnectors.all
           .map((connector) => connector.id)
           .toList();
-      expect(ids, hasLength(39));
-      expect(ids.toSet(), hasLength(39));
+      expect(ids, hasLength(52));
+      expect(ids.toSet(), hasLength(52));
       expect(
         ids.toSet(),
         equals(cinemaProviders.map((provider) => provider.id).toSet()),
@@ -91,7 +91,7 @@ void main() {
     test('every added non-native provider has a profile', () {
       final expected = cinemaProviders
           .map((provider) => provider.id)
-          .where((id) => id != 'akwam' && id != 'dima-toon')
+          .where((id) => id != 'akwam' && id != 'dima-toon' && !isExperimentalCinemaProvider(id))
           .toSet();
       expect(cinemaProviderProfiles.keys.toSet(), equals(expected));
       expect(cinemaProviderProfiles, hasLength(37));

@@ -5,11 +5,11 @@ import 'package:aram_tv/services/cinema/cinema_source_registry.dart';
 
 void main() {
   group('Cinema source registry', () {
-    test('registers all 39 catalog entries with unique stable identifiers', () {
-      expect(CinemaSourceRegistry.all, hasLength(39));
+    test('registers all 52 catalog entries with unique stable identifiers', () {
+      expect(CinemaSourceRegistry.all, hasLength(52));
       expect(
         CinemaSourceRegistry.all.map((entry) => entry.id).toSet(),
-        hasLength(39),
+        hasLength(52),
       );
       expect(
         CinemaSourceRegistry.all.map((entry) => entry.id),
@@ -25,7 +25,7 @@ void main() {
               source.status == CinemaSourceStatus.supported,
           reason: 'Capability mismatch for ' + source.id,
         );
-        // All 39 providers must have exactly one registered connector.
+        // All 52 providers must have exactly one registered connector.
         // `incomplete` means upstream auth/region/anti-bot limitations remain,
         // not that the source name was left without an implementation.
         expect(source.connector, isNotNull, reason: source.id);
@@ -36,10 +36,10 @@ void main() {
     });
 
     test('every catalogue provider has exactly one Dart connector', () {
-      expect(CinemaCatalogConnectors.all, hasLength(39));
+      expect(CinemaCatalogConnectors.all, hasLength(52));
       expect(
         CinemaCatalogConnectors.all.map((entry) => entry.id).toSet(),
-        hasLength(39),
+        hasLength(52),
       );
       expect(
         CinemaCatalogConnectors.all.map((entry) => entry.id).toSet(),

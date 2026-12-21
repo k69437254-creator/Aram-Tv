@@ -9,10 +9,28 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:path_provider/path_provider.dart';
 
 import 'cinema_cover_identity.dart';
+import 'cloudstream_cinema_bridge.dart';
 import 'cinema_models.dart';
 import 'cinema_provider_profiles.dart';
 
 enum CinemaStreamFormat { progressive, hls, dash }
+
+/// CloudStream providers may expose provider-defined page identifiers (for example
+/// `meowtv://movie/123`). These identifiers are sent only to the matching .cs3 MainAPI;
+/// they are never opened in a browser or treated as media streams.
+bool isAllowedCinemaWorkUrl(String rawUrl, String providerId) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null) return false;
+  if ((uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
+    return true;
+  }
+  if (!isExperimentalCinemaProvider(providerId)) return false;
+  final scheme = uri.scheme.toLowerCase();
+  if (!RegExp(r'^[a-z][a-z0-9+.-]*$').hasMatch(scheme)) return false;
+  const blocked = <String>{'javascript', 'data', 'file', 'content', 'intent', 'ftp', 'ws', 'wss'};
+  if (blocked.contains(scheme)) return false;
+  return uri.host.isNotEmpty || uri.path.isNotEmpty;
+}
 
 class CinemaWork {
   const CinemaWork({
@@ -76,11 +94,10 @@ class CinemaWork {
     final title = (value['title'] ?? '').toString().trim();
     final rawUrl = (value['url'] ?? '').toString().trim();
     final category = CinemaCategoryLabel.parse(value['category']);
-    final uri = Uri.tryParse(rawUrl);
+    final providerId = (value['providerId'] ?? 'akwam').toString();
     if (title.isEmpty ||
         category == null ||
-        uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https')) {
+        !isAllowedCinemaWorkUrl(rawUrl, providerId)) {
       return null;
     }
     final rawGenres = value['genres'];
@@ -88,7 +105,7 @@ class CinemaWork {
       title: title,
       url: rawUrl,
       category: category,
-      providerId: (value['providerId'] ?? 'akwam').toString(),
+      providerId: providerId,
       posterUrl: (value['posterUrl'] ?? '').toString().trim().isEmpty
           ? null
           : value['posterUrl'].toString(),
@@ -5037,14 +5054,16 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
 class CinemaCatalogConnectors {
   static final List<CinemaCatalogConnector> all =
       List<CinemaCatalogConnector>.unmodifiable(<CinemaCatalogConnector>[
-    CinemaAkwamConnector.instance,
-    CinemaDimaToonConnector.instance,
-    ...cinemaProviders
-        .where(
-          (provider) => provider.id != 'akwam' && provider.id != 'dima-toon',
-        )
-        .map((provider) => CinemaConfiguredProviderConnector(provider)),
-  ]);
+        CinemaAkwamConnector.instance,
+        CinemaDimaToonConnector.instance,
+        ...cinemaProviders
+            .where((provider) =>
+                provider.id != 'akwam' &&
+                provider.id != 'dima-toon' &&
+                !isExperimentalCinemaProvider(provider.id))
+            .map((provider) => CinemaConfiguredProviderConnector(provider)),
+        ...CloudStreamCinemaCatalogConnector.all,
+      ]);
 
   static CinemaCatalogConnector? forWork(CinemaWork work) {
     for (final connector in all) {
@@ -5055,9 +5074,13 @@ class CinemaCatalogConnectors {
 
   /// Connectors for a category with Shabakaty first, so its catalogue is
   /// fetched and searched before the other sources.
-  static List<CinemaCatalogConnector> forCategory(CinemaCategory category) {
-    final connectors =
-        all.where((connector) => connector.supports(category)).toList();
+  static List<CinemaCatalogConnector> forCategory(
+    CinemaCategory category, {
+    Set<String>? providerIds,
+  }) {
+    final connectors = all.where((connector) =>
+        connector.supports(category) &&
+        (providerIds == null || providerIds.contains(connector.id))).toList();
     connectors.sort((a, b) {
       final aFirst = a.id == shabakatyProviderId ? 0 : 1;
       final bFirst = b.id == shabakatyProviderId ? 0 : 1;

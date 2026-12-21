@@ -71,12 +71,10 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         .toList(growable: false);
   }
 
-  List<CinemaCatalogConnector> _connectorsFor(CinemaCategory category) =>
-      CinemaCatalogConnectors.forCategory(category)
-          .where((connector) =>
-              widget.providerIds == null ||
-              widget.providerIds!.contains(connector.id))
-          .toList(growable: false);
+  List<CinemaCatalogConnector> _connectorsFor(CinemaCategory category) {
+    final allowed = (widget.providerIds ?? cinemaStandardProviderIds).toSet();
+    return CinemaCatalogConnectors.forCategory(category, providerIds: allowed);
+  }
 
   Future<List<CinemaWork>> _fetchPage(String term, int page) async {
     final jobs = <Future<List<CinemaWork>>>[];

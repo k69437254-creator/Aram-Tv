@@ -32,7 +32,7 @@ String cinemaProviderLabel(String providerId) {
     case 'dima-toon':
       return 'Dima Toon';
     default:
-      return providerId;
+      return cinemaProviderById(providerId)?.name ?? providerId;
   }
 }
 
@@ -456,6 +456,74 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     homeUrl: 'https://witanime.site',
     categories: {CinemaCategory.anime},
   ),
+  // CloudStream .cs3 experimental providers. These are intentionally isolated
+  // from the production Cinema catalogue until each provider passes device tests.
+  CinemaProvider(
+    id: 'cinemabox', name: 'Cinema Box', homeUrl: 'https://cinema.albox.co',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime, CinemaCategory.cartoon}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'meowtv', name: 'MeowTV', homeUrl: 'https://meowtv.ru',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime, CinemaCategory.cartoon}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'cinemaplus', name: 'Cinema Plus',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'cartoondub', name: 'CartoonDub',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime, CinemaCategory.cartoon}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'cimacloud', name: 'Cima Cloud', homeUrl: 'https://cima-cloud.com',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'moviebox', name: 'MovieBox',
+    categories: {CinemaCategory.movie, CinemaCategory.series}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'stardima', name: 'StarDima', homeUrl: 'https://stardima.app',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime, CinemaCategory.cartoon}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'animeslayer', name: 'Anime Slayer', homeUrl: 'https://anslayer.com',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'arabseed', name: 'ArabSeed', homeUrl: 'https://m.myseed.pics',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime, CinemaCategory.asianDrama}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'viola', name: 'Vio-La', homeUrl: 'https://hq.vio-la.com',
+    categories: {CinemaCategory.movie, CinemaCategory.series}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'streamplay', name: 'StreamPlay',
+    categories: {CinemaCategory.movie, CinemaCategory.series}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'animeday', name: 'AnimeDay', homeUrl: 'https://www.anime-day.com',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime, CinemaCategory.cartoon}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+  CinemaProvider(
+    id: 'dramaworld', name: 'DramaWorld',
+    categories: {CinemaCategory.movie, CinemaCategory.series}, apiOnly: true,
+    sourceUrl: 'https://github.com/mo7AmMeD64/cs-ar',
+  ),
+
   CinemaProvider(
     id: 'youtube',
     name: 'YouTube',
@@ -465,6 +533,23 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
         'مصدر فيديو عام؛ التصنيف السينمائي يعتمد على نتائج YouTube وليس كل الفيديوهات أفلامًا.',
   ),
 ];
+
+/// Experimental cinema sources shown only inside the dedicated «جديدي» section.
+const List<String> cinemaExperimentalProviderIds = <String>[
+  'cinemabox', 'meowtv', 'cinemaplus', 'cartoondub', 'cimacloud',
+  'moviebox', 'stardima', 'animeslayer', 'arabseed', 'viola',
+  'streamplay', 'animeday', 'dramaworld',
+];
+
+bool isExperimentalCinemaProvider(String id) =>
+    cinemaExperimentalProviderIds.contains(id);
+
+/// The original Cinema section deliberately excludes experimental sources.
+final List<String> cinemaStandardProviderIds = List<String>.unmodifiable(
+  cinemaProviders
+      .where((provider) => !isExperimentalCinemaProvider(provider.id))
+      .map((provider) => provider.id),
+);
 
 CinemaProvider? cinemaProviderById(String? id) {
   if (id == null) return null;

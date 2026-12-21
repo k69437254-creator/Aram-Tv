@@ -167,8 +167,11 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   /// of overwriting the current category or appending wrong pages.
   int _requestGeneration = 0;
 
+  List<String> get _visibleProviderIds =>
+      widget.providerIds ?? cinemaStandardProviderIds;
+
   CinemaCatalogLoader get _loader =>
-      widget.catalogLoader ?? CinemaCatalogLoader.shared;
+      widget.catalogLoader ?? CinemaCatalogLoader.forProviderIds(_visibleProviderIds);
 
   List<CinemaCategory> get _visibleCategories =>
       widget.allowedCategories ?? CinemaCategory.values;
@@ -350,7 +353,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   /// واحداً بعد واحد وبأولوية أدنى، فالتنقل إليها فوري من
   /// الكاش دون إعادة جلب، ودون مزاحمة القسم المعروض.
   void _prefetchOtherCategories(CinemaCategory current) {
-    if (_prefetchStarted) return;
+    if (_prefetchStarted || widget.providerIds != null) return;
     _prefetchStarted = true;
     final order = _visibleCategories
         .where((category) => category != current)
@@ -383,8 +386,11 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       if (isStale()) return;
       setState(() {
         _page = nextPage;
-        _works = cleanCinemaWorks(<CinemaWork>[...baseWorks, ...additions]);
-        _hasMore = additions.isNotEmpty;
+        final merged = cleanCinemaWorks(<CinemaWork>[...baseWorks, ...additions]);
+        _works = merged;
+        _hasMore = widget.providerIds != null
+            ? merged.length > baseWorks.length
+            : additions.isNotEmpty;
         _loadingMore = false;
       });
     } catch (error) {
@@ -441,8 +447,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         .map((map) {
           final work = CinemaWork.tryFromMap(map);
           if (work == null) return null;
-          if (widget.providerIds != null &&
-              !widget.providerIds!.contains(work.providerId)) return null;
+          if (!_visibleProviderIds.contains(work.providerId)) return null;
           final resumeKey =
               (map['lastEpisodeUrl'] ?? map['url'] ?? '').toString();
           return _HistoryEntry(work: work, resumeKey: resumeKey);
@@ -579,7 +584,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                                         initialCategory: _category,
                                         isTv: widget.isTv,
                                         availableCategories: _visibleCategories,
-                                        providerIds: widget.providerIds,
+                                        providerIds: _visibleProviderIds,
                                       ),
                                     ),
                                   );

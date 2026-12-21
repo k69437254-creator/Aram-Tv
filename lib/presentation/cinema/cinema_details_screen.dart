@@ -97,6 +97,11 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           details = null;
         }
       }
+      if (details == null && isExperimentalCinemaProvider(widget.work.providerId)) {
+        throw StateError(
+          'لم تُرجع إضافة CloudStream تفاصيل لهذا المصدر. لم نفتح متصفحًا بديلًا لأن «جديدي» يعمل بالمشغّل الأصلي فقط.',
+        );
+      }
       if (details == null) {
         if (connector == null) {
           throw StateError(
@@ -327,7 +332,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
         );
         return resolved;
           },
-      sourceConnector: connector == null
+      sourceConnector: isExperimentalCinemaProvider(details.work.providerId) || connector == null
           ? null
           : () => connector.resolve(connectorPageUrl).timeout(
                 const Duration(seconds: 35),
@@ -335,7 +340,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                   'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
                 ),
               ),
-      concealedWebView: details.work.providerId == 'cinemana'
+      concealedWebView: details.work.providerId == 'cinemana' ||
+              isExperimentalCinemaProvider(details.work.providerId)
           ? () async => const <CinemaStreamSource>[]
           : () async {
               final media = await _resolveInsideAram(connectorPageUrl, title);
@@ -446,7 +452,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 (playerContext, requestHeaders, attemptedUrls) async {
               final recovered = <CinemaStreamSource>[];
               final fallbackConnector = _connector;
-              if (fallbackConnector != null) {
+              if (fallbackConnector != null && !isExperimentalCinemaProvider(details.work.providerId)) {
                 try {
                   final connectorSources =
                       await fallbackConnector.resolve(connectorPageUrl).timeout(
@@ -468,7 +474,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
               }
               if (recovered.isNotEmpty) return recovered;
               if (!playerContext.mounted ||
-                  details.work.providerId == 'cinemana') return recovered;
+                  details.work.providerId == 'cinemana' ||
+                  isExperimentalCinemaProvider(details.work.providerId)) return recovered;
               final media = await _resolveInsideAram(
                 connectorPageUrl,
                 title,

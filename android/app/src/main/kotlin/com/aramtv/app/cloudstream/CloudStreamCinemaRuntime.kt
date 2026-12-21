@@ -11,6 +11,11 @@ import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.MovieSearchResponse
+import com.lagradost.cloudstream3.TvSeriesSearchResponse
+import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.plugins.Plugin
@@ -65,6 +70,25 @@ internal class CloudStreamCinemaRuntime(context: Context) {
     private val loadMutex = Mutex()
     private val loadedPlugins = LinkedHashMap<String, LoadedPlugin>()
     @Volatile private var pluginCatalog: List<PluginDescriptor>? = null
+    // Jadidi providers are parsed from a commit-pinned catalog locally; they do not
+    // wait for the legacy re-3arabi manifest network request on first use.
+    private val pinnedExperimentalCatalog: List<PluginDescriptor> by lazy {
+        val array = JSONArray(EXPERIMENTAL_PLUGIN_CATALOG)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val name = item.optString("name").trim()
+                val internalName = item.optString("internalName").trim()
+                val url = item.optString("url").trim()
+                val hash = item.optString("fileHash").removePrefix("sha256-").lowercase(Locale.ROOT)
+                val size = item.optLong("fileSize", -1L)
+                if (name.isBlank() || internalName.isBlank() || !isTrustedPluginUrl(url)) continue
+                if (item.optInt("status", 1) != 1 || !hash.matches(Regex("[a-f0-9]{64}"))) continue
+                if (size <= 0L || size > MAX_PLUGIN_BYTES) continue
+                add(PluginDescriptor(name, internalName, url, item.optInt("version", 0), size, hash))
+            }
+        }
+    }
     @Volatile private var externalExtractorWarmupAttempted = false
 
     init {
@@ -285,10 +309,157 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         }
     }
 
+    /** Browse the extension's native CloudStream main-page API. */
+    fun browse(activity: Activity, providerId: String, category: String, page: Int): Map<String, Any> = runBlocking {
+        withTimeout(70_000L) {
+            CloudStreamRuntimeBootstrap.initialize(appContext, activity)
+            val descriptor = findDescriptor(providerId)
+                ?: throw IllegalStateException("لم يُعثر على إضافة CloudStream للمصدر: $providerId")
+            val loaded = loadPlugin(descriptor, activity)
+            val api = selectCatalogApi(loaded.apis, category)
+                ?: throw IllegalStateException("تعذر اختيار MainAPI متوافق مع قسم $category في ${descriptor.name}.")
+            val declaredRequests = api.mainPage
+                .filter { it.name.isNotBlank() || it.data.isNotBlank() }
+                .map { MainPageRequest(it.name, it.data, it.horizontalImages) }
+            // بعض الإضافات تنفذ getMainPage مباشرة ولا تعلن mainPage (StarDima / AnimeDay / DramaWorld).
+            // مرر طلبًا افتراضيًا مرة واحدة؛ إن لم يدعم المصدر التصفح فسيرجع خطأه الطبيعي أدناه.
+            val requests = declaredRequests.ifEmpty {
+                listOf(MainPageRequest("الرئيسية", "", false))
+            }
+            val rows = mutableListOf<SearchResponse>()
+            var hasNext = false
+            val failures = mutableListOf<String>()
+            for (request in requests.take(6)) {
+                try {
+                    val response = withTimeout(api.getMainPageTimeoutMs ?: 18_000L) {
+                        api.getMainPage(page, request)
+                    }
+                    if (response != null) {
+                        response.items.forEach { section -> rows.addAll(section.list) }
+                        hasNext = hasNext || response.hasNext
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    failures += "${request.name.ifBlank { "القائمة" }}: ${error.javaClass.simpleName}"
+                    Log.w(TAG, "${api.name}.getMainPage failed: ${error.message}", error)
+                }
+            }
+            val items = rows.distinctBy { it.url }
+                .mapNotNull { searchResponseToWork(it, providerId, category) }
+                .take(100)
+            if (items.isEmpty() && failures.isNotEmpty()) {
+                throw IllegalStateException("فشل تصفح ${descriptor.name}: ${failures.take(3).joinToString("؛ ")}")
+            }
+            mapOf("items" to items, "hasNext" to hasNext, "provider" to descriptor.name, "pluginId" to descriptor.internalName)
+        }
+    }
+
+    /** Search delegates to the extension's MainAPI.search/quickSearch implementation. */
+    fun search(activity: Activity, providerId: String, category: String, query: String, page: Int): Map<String, Any> = runBlocking {
+        withTimeout(55_000L) {
+            CloudStreamRuntimeBootstrap.initialize(appContext, activity)
+            val descriptor = findDescriptor(providerId)
+                ?: throw IllegalStateException("لم يُعثر على إضافة CloudStream للمصدر: $providerId")
+            val loaded = loadPlugin(descriptor, activity)
+            val api = selectCatalogApi(loaded.apis, category)
+                ?: throw IllegalStateException("تعذر اختيار MainAPI متوافق مع قسم $category في ${descriptor.name}.")
+            var items: List<SearchResponse> = emptyList()
+            var hasNext = false
+            try {
+                val result = withTimeout(api.searchTimeoutMs ?: 20_000L) { api.search(query, page) }
+                if (result != null) {
+                    items = result.items
+                    hasNext = result.hasNext
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                Log.w(TAG, "${api.name}.search failed: ${error.message}", error)
+            }
+            if (items.isEmpty() && page == 1) {
+                try {
+                    items = withTimeout(api.quickSearchTimeoutMs ?: 16_000L) { api.quickSearch(query) }.orEmpty()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    Log.w(TAG, "${api.name}.quickSearch failed: ${error.message}", error)
+                }
+            }
+            val mapped = items.distinctBy { it.url }
+                .mapNotNull { searchResponseToWork(it, providerId, category) }
+                .take(100)
+            mapOf("items" to mapped, "hasNext" to hasNext, "provider" to descriptor.name, "pluginId" to descriptor.internalName)
+        }
+    }
+
+    private fun selectCatalogApi(apis: List<MainAPI>, category: String): MainAPI? {
+        if (apis.isEmpty()) return null
+        fun categoryFor(typeName: String): String? = when (typeName.lowercase(Locale.ROOT)) {
+            "movie" -> "movie"
+            "tvseries" -> "series"
+            "anime", "animemovie", "ova" -> "anime"
+            "cartoon" -> "cartoon"
+            "asiandrama" -> "asianDrama"
+            else -> null
+        }
+        val matching = apis.filter { api ->
+            api.supportedTypes.any { type -> categoryFor(type.name) == category }
+        }
+        if (matching.size == 1) return matching.single()
+        val usable = matching.filter { api ->
+            api.hasMainPage || api.hasQuickSearch || api.mainPage.any { it.name.isNotBlank() || it.data.isNotBlank() }
+        }
+        if (usable.size == 1) return usable.single()
+        return if (apis.size == 1) apis.single() else null
+    }
+
+    private fun isAllowedPluginPageUrl(providerId: String, value: String): Boolean {
+        if (isHttpUrl(value)) return true
+        if (normalise(providerId) !in EXPERIMENTAL_PROVIDER_IDS) return false
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+        if (!scheme.matches(Regex("[a-z][a-z0-9+.-]*"))) return false
+        if (scheme in setOf("javascript", "data", "file", "content", "intent", "ftp", "ws", "wss")) return false
+        return !uri.rawAuthority.isNullOrBlank() || !uri.path.isNullOrBlank()
+    }
+
+    private fun searchResponseToWork(item: SearchResponse, providerId: String, requestedCategory: String): Map<String, Any>? {
+        if (item.name.isBlank() || !isAllowedPluginPageUrl(providerId, item.url)) return null
+        val typeName = item.type?.name.orEmpty()
+        val actualCategory = when (typeName.lowercase(Locale.ROOT)) {
+            "movie" -> "movie"
+            "tvseries" -> "series"
+            "anime", "animemovie", "ova" -> "anime"
+            "cartoon" -> "cartoon"
+            "asiandrama" -> "asianDrama"
+            else -> requestedCategory.takeIf { typeName.isBlank() }
+        } ?: return null
+        if (actualCategory != requestedCategory) return null
+        val year = when (item) {
+            is MovieSearchResponse -> item.year
+            is TvSeriesSearchResponse -> item.year
+            is AnimeSearchResponse -> item.year
+            else -> null
+        }
+        return buildMap {
+            put("title", item.name)
+            put("url", item.url)
+            put("providerId", providerId)
+            put("category", actualCategory)
+            put("posterUrl", item.posterUrl.orEmpty())
+            if (year != null) put("year", year)
+            put("description", "")
+        }
+    }
+
     private suspend fun findDescriptor(providerId: String): PluginDescriptor? {
-        val all = catalog()
         val expected = providerAliases[normalise(providerId)] ?: providerId
         val key = normalise(expected)
+        pinnedExperimentalCatalog.firstOrNull {
+            normalise(it.internalName) == key || normalise(it.name) == key
+        }?.let { return it }
+        val all = catalog()
         return all.firstOrNull { normalise(it.internalName) == key }
             ?: all.firstOrNull { normalise(it.name) == key }
             ?: all.firstOrNull { normalise(it.internalName) == normalise(providerId) }
@@ -299,41 +470,38 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         pluginCatalog?.let { return it }
         return withContext(Dispatchers.IO) {
             pluginCatalog?.let { return@withContext it }
-            val request = Request.Builder()
-                .url(PLUGIN_LIST_URL)
-                .header("User-Agent", USER_AGENT)
-                .header("Cache-Control", "no-cache")
-                .build()
-            val json = http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("تعذّر جلب قائمة إضافات re-3arabi (HTTP ${response.code}).")
+            val externalJson = runCatching {
+                val request = Request.Builder()
+                    .url(PLUGIN_LIST_URL)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Cache-Control", "no-cache")
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+                    response.body?.string().orEmpty()
                 }
-                response.body?.string() ?: throw IllegalStateException("قائمة إضافات re-3arabi فارغة.")
+            }.getOrElse { error ->
+                Log.w(TAG, "re-3arabi plugin manifest unavailable; using pinned catalog: ${error.message}")
+                "[]"
             }
-            val array = JSONArray(json)
-            val entries = buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val name = item.optString("name").trim()
-                    val internalName = item.optString("internalName").trim()
-                    val url = item.optString("url").trim()
-                    val hash = item.optString("fileHash").removePrefix("sha256-").lowercase(Locale.ROOT)
-                    val size = item.optLong("fileSize", -1L)
-                    if (name.isBlank() || internalName.isBlank() || !isTrustedPluginUrl(url)) continue
-                    if (item.optInt("status", 1) != 1) continue
-                    if (!hash.matches(Regex("[a-f0-9]{64}")) || size <= 0L || size > MAX_PLUGIN_BYTES) continue
-                    add(
-                        PluginDescriptor(
-                            name = name,
-                            internalName = internalName,
-                            url = url,
-                            version = item.optInt("version", 0),
-                            expectedSize = size,
-                            sha256 = hash,
-                        ),
-                    )
+            val arrays = listOf(JSONArray(externalJson), JSONArray(EXPERIMENTAL_PLUGIN_CATALOG))
+            val parsed = buildList {
+                for (array in arrays) {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val name = item.optString("name").trim()
+                        val internalName = item.optString("internalName").trim()
+                        val url = item.optString("url").trim()
+                        val hash = item.optString("fileHash").removePrefix("sha256-").lowercase(Locale.ROOT)
+                        val size = item.optLong("fileSize", -1L)
+                        if (name.isBlank() || internalName.isBlank() || !isTrustedPluginUrl(url)) continue
+                        if (item.optInt("status", 1) != 1) continue
+                        if (!hash.matches(Regex("[a-f0-9]{64}")) || size <= 0L || size > MAX_PLUGIN_BYTES) continue
+                        add(PluginDescriptor(name, internalName, url, item.optInt("version", 0), size, hash))
+                    }
                 }
             }
+            val entries = parsed.distinctBy { normalise(it.internalName) }
             if (entries.isEmpty()) throw IllegalStateException("قائمة الإضافات لا تحتوي عناصر صالحة.")
             pluginCatalog = entries
             entries
@@ -817,7 +985,8 @@ internal class CloudStreamCinemaRuntime(context: Context) {
         val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
         return uri.scheme == "https" &&
             uri.host.equals("raw.githubusercontent.com", ignoreCase = true) &&
-            uri.path.startsWith("/Abodabodd/re-3arabi/builds/")
+            (uri.path.startsWith("/Abodabodd/re-3arabi/builds/") ||
+             uri.path.startsWith("/mo7AmMeD64/cs-ar/$CS_AR_COMMIT/repo/"))
     }
 
     private fun sha256(file: File): String {
@@ -877,6 +1046,23 @@ internal class CloudStreamCinemaRuntime(context: Context) {
     private companion object {
         const val TAG = "AramCloudStreamRuntime"
         const val PLUGIN_LIST_URL = "https://raw.githubusercontent.com/Abodabodd/re-3arabi/builds/plugins.json"
+        const val CS_AR_COMMIT = "5688491841ebc2799ec4fdea0a9ac19efa0ff21c"
+        val EXPERIMENTAL_PROVIDER_IDS = setOf("cinemabox", "meowtv", "cinemaplus", "cartoondub", "cimacloud", "moviebox", "stardima", "animeslayer", "arabseed", "viola", "streamplay", "animeday", "dramaworld")
+        private const val EXPERIMENTAL_PLUGIN_CATALOG = """[
+          {"name":"Cinema Box","internalName":"CinemaBox","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/CinemaBox.cs3","version":2,"fileSize":35501,"fileHash":"sha256-61180c5caf5948d064cf11e200aefae22b8cd154d4114814fadef9496a238828","status":1},
+          {"name":"MeowTV","internalName":"MeowTv","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/MeowTv.cs3","version":4,"fileSize":25396,"fileHash":"sha256-144213b2c737c51282ce84586ce90557eab6f6705efb769687cb5c8bc32405e4","status":1},
+          {"name":"Cinema Plus","internalName":"CinemaPlus","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/CinemaPlus.cs3","version":4,"fileSize":36313,"fileHash":"sha256-a5de552c58efb456122f1706e65fb0600603a78277bd93b0dc4f0b92f9a391db","status":1},
+          {"name":"CartoonDub","internalName":"CartoonDub","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/CartoonDub.cs3","version":7,"fileSize":27725,"fileHash":"sha256-772cf7fcb3872f71b0bf22c7e3d0aa2abbadef91049073a3562518e28fe3087a","status":1},
+          {"name":"Cima Cloud","internalName":"CimaCloud","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/CimaCloud.cs3","version":2,"fileSize":45258,"fileHash":"sha256-fa9513048cbbbd571659efc8477fd06a5533fd4d9aea6a8cb5a1ce87f2fe01de","status":1},
+          {"name":"MovieBox","internalName":"MovieBoxProvider","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/MovieBoxProvider.cs3","version":52,"fileSize":92416,"fileHash":"sha256-7c517a8c4f92358b62278d8c3b0111b703da8334ef03d6e201ffbdf11de2e6be","status":1},
+          {"name":"StarDima","internalName":"StarDima","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/StarDima.cs3","version":15,"fileSize":56581,"fileHash":"sha256-27c76c5b41c05c538e4995fe5b69bc75a41ca4c7c165277d57221ac087cc02d1","status":1},
+          {"name":"Anime Slayer","internalName":"AnimeSlayer","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/AnimeSlayer.cs3","version":3,"fileSize":29381,"fileHash":"sha256-4efd4de6cd082e4ee8eac9317effd7ba6548e5404b171b5afd6ac7c454d54587","status":1},
+          {"name":"ArabSeed","internalName":"ArabSeed","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/ArabSeed.cs3","version":3,"fileSize":18068,"fileHash":"sha256-44543ff0ad91211eec3386df5f2928bda8b2b19e7a60c8fefd788b5484a11877","status":1},
+          {"name":"Vio-La","internalName":"VioLa","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/VioLa.cs3","version":2,"fileSize":32236,"fileHash":"sha256-a4985d77af37520e5063070cb4c16f0b1398a90088fff842e8a0fcf898576ef8","status":1},
+          {"name":"StreamPlay","internalName":"StreamPlay","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/StreamPlay.cs3","version":687,"fileSize":1934385,"fileHash":"sha256-ff6b6a670319c01dabfeec78d61d209cc4311f50884d38bb0c7b5037ba5f7242","status":1},
+          {"name":"AnimeDay","internalName":"AnimeDay","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/AnimeDay.cs3","version":25,"fileSize":3291884,"fileHash":"sha256-cd5170000050df2e7ea62deda0a41297f27ebfaf2366e6489fe75f520cf0ab7f","status":1},
+          {"name":"DramaWorld","internalName":"DramaWorld","url":"https://raw.githubusercontent.com/mo7AmMeD64/cs-ar/5688491841ebc2799ec4fdea0a9ac19efa0ff21c/repo/DramaWorld.cs3","version":3,"fileSize":45586,"fileHash":"sha256-d04d3969e1c4fbfff089c0e815aaec0cedff2847826b106de9dd523763b84efd","status":1}
+        ]"""
         const val USER_AGENT = "AramTV-CloudStreamRuntime/1.0"
         const val MAX_PLUGIN_BYTES = 12L * 1024L * 1024L
         const val MAX_SERVER_TARGETS = 12
@@ -903,6 +1089,19 @@ internal class CloudStreamCinemaRuntime(context: Context) {
             "faselhd" to "Faselhd",
             "cimalight" to "Cimalight",
             "cinemana" to "cinemana",
+            "cinemabox" to "CinemaBox",
+            "meowtv" to "MeowTv",
+            "cinemaplus" to "CinemaPlus",
+            "cartoondub" to "CartoonDub",
+            "cimacloud" to "CimaCloud",
+            "moviebox" to "MovieBoxProvider",
+            "stardima" to "StarDima",
+            "animeslayer" to "AnimeSlayer",
+            "arabseed" to "ArabSeed",
+            "viola" to "VioLa",
+            "streamplay" to "StreamPlay",
+            "animeday" to "AnimeDay",
+            "dramaworld" to "DramaWorld",
         )
     }
 }

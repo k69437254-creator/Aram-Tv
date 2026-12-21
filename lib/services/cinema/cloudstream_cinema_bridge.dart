@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'cinema_catalog_connectors.dart';
+import 'cinema_models.dart';
 
 class CloudStreamCinemaException implements Exception {
   const CloudStreamCinemaException(this.message);
@@ -18,6 +19,45 @@ class CloudStreamCinemaBridge {
   CloudStreamCinemaBridge._();
 
   static const MethodChannel _channel = MethodChannel('aramtv/cloudstream');
+
+  static Future<List<CinemaWork>> browse({
+    required String providerId,
+    required CinemaCategory category,
+    int page = 1,
+  }) async => _loadWorks('browse', <String, dynamic>{
+    'providerId': providerId, 'category': category.name, 'page': page,
+  });
+
+  static Future<List<CinemaWork>> search({
+    required String providerId,
+    required CinemaCategory category,
+    required String query,
+    int page = 1,
+  }) async => _loadWorks('search', <String, dynamic>{
+    'providerId': providerId, 'category': category.name,
+    'query': query, 'page': page,
+  });
+
+  static Future<List<CinemaWork>> _loadWorks(
+    String method,
+    Map<String, dynamic> arguments,
+  ) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(method, arguments);
+      final rawItems = result?['items'];
+      if (rawItems is! List) return const <CinemaWork>[];
+      return rawItems.whereType<Map>().map((raw) {
+        final map = raw.map((key, value) => MapEntry(key.toString(), value));
+        return CinemaWork.tryFromMap(map);
+      }).whereType<CinemaWork>().toList(growable: false);
+    } on PlatformException catch (error) {
+      throw CloudStreamCinemaException(
+        'CloudStream ${arguments['providerId']} [$method] failed: ${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      throw const CloudStreamCinemaException('جسر CloudStream غير متاح في هذا البناء.');
+    }
+  }
 
   /// Fetch metadata and episode data from the original CloudStream provider plugin.
   /// Returns null when that provider isn't present or its metadata request fails.
@@ -218,4 +258,59 @@ class CloudStreamCinemaBridge {
       throw CloudStreamCinemaException('تعذّر تحليل استجابة CloudStream: $error');
     }
   }
+}
+
+/// Native .cs3 catalog connector for the isolated «جديدي» section.
+/// It uses CloudStream MainAPI and Aram's native player; never WebView.
+class CloudStreamCinemaCatalogConnector implements CinemaCatalogConnector {
+  CloudStreamCinemaCatalogConnector(this.id);
+
+  static final List<CloudStreamCinemaCatalogConnector> all =
+      cinemaExperimentalProviderIds
+          .map(CloudStreamCinemaCatalogConnector.new)
+          .toList(growable: false);
+
+  @override
+  final String id;
+
+  @override
+  String get name => cinemaProviderById(id)?.name ?? id;
+
+  @override
+  bool supports(CinemaCategory category) =>
+      cinemaProviderById(id)?.categories.contains(category) ?? false;
+
+  @override
+  Future<List<CinemaWork>> browse(CinemaCategory category, {int page = 1}) =>
+      CloudStreamCinemaBridge.browse(providerId: id, category: category, page: page);
+
+  @override
+  Future<List<CinemaWork>> catalog(CinemaCategory category, {int page = 1}) =>
+      browse(category, page: page);
+
+  @override
+  Future<List<CinemaWork>> search(String query, CinemaCategory category, {int page = 1}) =>
+      CloudStreamCinemaBridge.search(providerId: id, category: category, query: query, page: page);
+
+  @override
+  Future<CinemaDetails> details(CinemaWork work) async =>
+      await CloudStreamCinemaBridge.loadDetails(work: work) ??
+      (throw CloudStreamCinemaException('لم تُرجع إضافة $name تفاصيل صالحة لهذا العمل.'));
+
+  @override
+  Future<List<CinemaSeason>> seasons(CinemaWork work) async =>
+      (await details(work)).seasons;
+
+  @override
+  Future<List<CinemaEpisode>> episodes(CinemaWork work, {int? seasonNumber}) async =>
+      (await details(work)).seasons
+          .where((season) => seasonNumber == null || season.number == seasonNumber)
+          .expand((season) => season.episodes)
+          .toList(growable: false);
+
+  @override
+  Future<List<CinemaStreamSource>> resolve(String mediaPageUrl) async =>
+      throw CloudStreamCinemaException(
+        'تشغيل «جديدي» يتطلب بيانات الحلقة الأصلية التي يمررها CinemaDetailsScreen؛ لا نعيد تحميل صفحة المسلسل لتجنب تشغيل حلقة مختلفة.',
+      );
 }
