@@ -1008,7 +1008,11 @@ class AssistantAnalysis {
     final facts = <String>[];
     final sources = <String>[];
     final stats = await _playerStats(player);
-    if (stats != null && stats.hasNumericCore) {
+    if (stats != null &&
+        (stats.hasNumericCore ||
+            stats.club != null ||
+            stats.age != null ||
+            stats.position != null)) {
       facts.add(_playerStatsFactLine(player, stats));
     }
     final wiki = await _wikipediaSummary(player.arabicName);
@@ -1053,7 +1057,22 @@ class AssistantAnalysis {
   String _playerStatsFactLine(AssistantPlayer player, _PlayerStats stats) {
     final parts = <String>[];
     final club = stats.club == null ? null : _arabicClubName(stats.club!);
-    parts.add('${player.arabicName}${club == null ? '' : ' ($club)'}');
+    // هوية اللاعب الحالية بعناوين صريحة (ناديه/عمره/مركزه) حتى
+    // تُجاب أسئلة المجال المعرفية من الأرقام المفتوحة نفسها، لا
+    // من ذاكرة النموذج، وحتى يتحقق المستدعي أن الحقيقة تجيب
+    // السؤال المطلوب بعينه قبل عرضها.
+    final bio = <String>[
+      if (club != null) 'ناديه الحالي: $club',
+      if (stats.age != null) 'عمره: ${stats.age} سنة',
+      if (stats.position != null && stats.position!.trim().isNotEmpty)
+        'مركزه: ${_arabicPosition(stats.position!)}',
+      if (stats.nationalTeam != null && stats.nationalTeam!.trim().isNotEmpty)
+        'منتخبه: ${_arabicNationalName(stats.nationalTeam!)}',
+      if (stats.height != null && stats.height!.trim().isNotEmpty)
+        'طوله: ${stats.height}',
+    ];
+    parts.add(
+        '${player.arabicName}${bio.isEmpty ? '' : ' — ${bio.join('، ')}'}');
     if (stats.hasSeasonCore) {
       parts.add('هذا الموسم ${stats.seasonApps} مباراة'
           '${stats.seasonMinutes == null ? '' : ' و${stats.seasonMinutes} دقيقة'}، '
@@ -1088,7 +1107,12 @@ class AssistantAnalysis {
       stats = cached.$2;
     } else {
       stats = await _futbalyStats(player);
-      if (stats == null || !stats.hasSeasonCore || stats.club == null) {
+      // العمر/الطول من infobox حتى لو اكتملت أرقام الموسم، حتى
+      // تُجاب أسئلة «كم عمره؟» من بيانات مفتوحة لا من بحث مدفوع الحصة.
+      if (stats == null ||
+          !stats.hasSeasonCore ||
+          stats.club == null ||
+          stats.age == null) {
         final wiki = await _wikipediaInfoboxStats(player);
         if (wiki != null) {
           if (stats == null) {

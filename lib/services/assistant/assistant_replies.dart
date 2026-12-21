@@ -588,6 +588,31 @@ extension _AssistantReplies on AramAssistantService {
 
     final subject = _classifier.subjectWords(norm).join(' ');
     final leagueKey = intent.leagueKey ?? team?.leagueKey;
+    // بطولات لا جدول ترتيب لها بالتطبيق (أبطال أوروبا/الدوري
+    // الأوروبي/كأس العالم): ترتيبها من بحث مُسند باسمها الصحيح،
+    // لا طلب جدول بمفتاح غير مدعوم ولا صدارة دوري آخر بدلها.
+    const unsupportedLeagueLabels = <String, String>{
+      'championsleague': 'دوري أبطال أوروبا',
+      'europaleague': 'الدوري الأوروبي',
+      'worldcup': 'كأس العالم',
+    };
+    final unsupportedLabel =
+        leagueKey == null ? null : unsupportedLeagueLabels[leagueKey];
+    if (unsupportedLabel != null) {
+      final label = team?.arabicName ?? unsupportedLabel;
+      final internet = await _standingsInternetFallback(
+        subjectLabel: label,
+        cacheKey: 'standings|${team?.key ?? leagueKey}|$leagueKey',
+        leagueLabel: team == null ? null : unsupportedLabel,
+      );
+      if (internet != null) return internet;
+      return AssistantReply(
+        text: 'دوّرت عن ترتيب $label في $unsupportedLabel وما ثبت '
+            'عندي رقم مؤكد هسه، فما راح أعرض مراكز من ذاكرتي ولا '
+            'ترتيب بطولة ثانية بدلها. جرّب بعد شوية.',
+        actions: extra,
+      );
+    }
     if (leagueKey == null) {
       // فريق خارج دوريات جدول التطبيق (منتخب/نادياً آخر) أو موضوع
       // صريح لم يُعرف: ترتيبه هو من بحث إنترنت مُسند.

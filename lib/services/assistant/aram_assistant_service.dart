@@ -32,6 +32,7 @@ export 'assistant_news_finder.dart'
 
 part 'assistant_app_knowledge.dart';
 part 'assistant_context.dart';
+part 'assistant_domain.dart';
 part 'assistant_news_reply.dart';
 part 'assistant_replies.dart';
 
@@ -233,6 +234,13 @@ class AramAssistantService {
   /// آخر موضوع تطبيق تحدثنا عنه (ربط التلفاز/التفعيل/التنزيلات...):
   /// «كيف اربطه علمني ارسل صورة» تُحل منه، لا من نص الرسالة.
   String? _lastAppTopic;
+
+  /// آخر موضوع مجال (رياضة/سينما) تحدثنا عنه بلا قصد صريح:
+  /// نوعه ووصفه ودوريه، لحل متابعات مثل «ومنو هدافه؟» بعد دوري
+  /// و«وكم سجل؟» بعد لاعب و«ومنو مخرجه؟» بعد عمل.
+  String? _lastDomainKind;
+  String? _lastDomainLabel;
+  String? _lastLeagueKey;
 
   /// ترشيحات سابقة حتى لا يتكرر نفس العمل عند «غيره/واحد ثاني».
   final Set<String> _recommendedTitles = <String>{};
@@ -756,7 +764,11 @@ class AramAssistantService {
 
     // تحليل/مقارنة كرة قدم أوروبية أو سينما بحقائق حقيقية من
     // مصادر مجانية وربط بمحتوى التطبيق، لا من ذاكرة النموذج.
-    final analysisRequest = _analysis.detect(norm);
+    // تشكيلة متوقعة سؤال مجال للموجّه أدناه، لا تحليل مباراة:
+    // إشارة «توقع» داخل «المتوقعة» كانت تسرقه لتحليل فريق عام.
+    final analysisRequest = _containsAny(norm, const ['تشكيله', 'تشكيلت'])
+        ? null
+        : _analysis.detect(norm);
     if (analysisRequest != null &&
         (analysisRequest.teams.isNotEmpty ||
             analysisRequest.players.isNotEmpty ||
@@ -790,6 +802,14 @@ class AramAssistantService {
     // من مصدره الحقيقي في رد واحد، لا إسقاط نصف السؤال.
     final compound = await _compoundReply(norm);
     if (compound != null) return compound;
+
+    // موجّه المجال: سؤال رياضة/سينما/تطبيق بلا قصد صريح (عمر
+    // لاعب، هداف دوري، تشكيلة، قانون تسلل، مخرج عمل، أفضل أفلام
+    // السنة، صياغة قسم جديدة) يُربط بمصدره الحقيقي هنا، قبل أن
+    // يسقط لمحادثة عامة أو هروب محلي. الأقصد الصريحة أعلاه
+    // (نتيجة/ترتيب/خبر/قناة/عمل/ترشيح/صورة) لا يسرقها أبداً.
+    final domain = await _domainReply(q, norm);
+    if (domain != null) return domain;
 
     // تصنيف قصد حقيقي بسياق: «اين اجد قناة ريال مدريد القادمة» =
     // مباراته القادمة وقناتها، لا بحث قناة اسمها ريال مدريد.

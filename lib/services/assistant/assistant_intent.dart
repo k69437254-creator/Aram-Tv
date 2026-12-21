@@ -118,7 +118,14 @@ class AssistantIntentClassifier {
     AssistantPlayer(
         arabicName: 'فينيسيوس',
         englishName: 'Vinicius Junior',
-        aliases: ['فينيسيوس', 'فينيسيوس جونيور', 'vinicius', 'vini']),
+        aliases: [
+          'فينيسيوس',
+          'فينيسيوس جونيور',
+          'فينسيوس',
+          'فيني',
+          'vinicius',
+          'vini'
+        ]),
     AssistantPlayer(
         arabicName: 'بيلينغهام',
         englishName: 'Jude Bellingham',
@@ -130,7 +137,7 @@ class AssistantIntentClassifier {
     AssistantPlayer(
         arabicName: 'هالاند',
         englishName: 'Erling Haaland',
-        aliases: ['هالاند', 'هالاندو', 'haaland']),
+        aliases: ['هالاند', 'هالاندو', 'هلاند', 'هالند', 'haaland']),
     AssistantPlayer(
         arabicName: 'محمد صلاح',
         englishName: 'Mohamed Salah',
@@ -148,11 +155,11 @@ class AssistantIntentClassifier {
     AssistantPlayer(
         arabicName: 'ميسي',
         englishName: 'Lionel Messi',
-        aliases: ['ميسي', 'ليونيل ميسي', 'messi']),
+        aliases: ['ميسي', 'ليونيل ميسي', 'ليو ميسي', 'messi']),
     AssistantPlayer(
         arabicName: 'ليفاندوفسكي',
         englishName: 'Robert Lewandowski',
-        aliases: ['ليفاندوفسكي', 'lewandowski']),
+        aliases: ['ليفاندوفسكي', 'ليفا', 'lewandowski']),
     AssistantPlayer(
         arabicName: 'رافينيا',
         englishName: 'Raphinha',
@@ -195,6 +202,104 @@ class AssistantIntentClassifier {
         aliases: ['بالمر', 'palmer']),
     AssistantPlayer(
         arabicName: 'رودري', englishName: 'Rodri', aliases: ['رودري', 'rodri']),
+    // لاعبون يُسأل عنهم معرفياً كثيراً (عمر/نادي/أهداف)؛ التعرف
+    // عليهم يربط السؤال بأرقامهم المفتوحة وبحث مُسند، لا بمحادثة عامة.
+    AssistantPlayer(
+        arabicName: 'هاري كين',
+        englishName: 'Harry Kane',
+        aliases: ['هاري كين', 'harry kane', 'kane']),
+    AssistantPlayer(
+        arabicName: 'سون هيونغ مين',
+        englishName: 'Son Heung-min',
+        aliases: ['سون هيونغ مين', 'سون', 'son heung min', 'son']),
+    AssistantPlayer(
+        arabicName: 'جمال موسيالا',
+        englishName: 'Jamal Musiala',
+        aliases: ['موسيالا', 'جمال موسيالا', 'musiala']),
+    AssistantPlayer(
+        arabicName: 'فلوريان فيرتز',
+        englishName: 'Florian Wirtz',
+        aliases: ['فيرتز', 'فلوريان فيرتز', 'wirtz']),
+    AssistantPlayer(
+        arabicName: 'عثمان ديمبيلي',
+        englishName: 'Ousmane Dembele',
+        aliases: ['ديمبيلي', 'عثمان ديمبيلي', 'dembele']),
+    AssistantPlayer(
+        arabicName: 'أشرف حكيمي',
+        englishName: 'Achraf Hakimi',
+        aliases: ['حكيمي', 'اشرف حكيمي', 'hakimi']),
+    AssistantPlayer(
+        arabicName: 'بيدري', englishName: 'Pedri', aliases: ['بيدري', 'pedri']),
+    AssistantPlayer(
+        arabicName: 'غافي', englishName: 'Gavi', aliases: ['غافي', 'gavi']),
+    AssistantPlayer(
+        arabicName: 'ديكلان رايس',
+        englishName: 'Declan Rice',
+        aliases: ['ديكلان رايس', 'رايس', 'declan rice']),
+    AssistantPlayer(
+        arabicName: 'برونو فرنانديز',
+        englishName: 'Bruno Fernandes',
+        aliases: ['برونو فرنانديز', 'برونو', 'bruno fernandes']),
+    AssistantPlayer(
+        arabicName: 'فيرجيل فان دايك',
+        englishName: 'Virgil van Dijk',
+        aliases: ['فان دايك', 'فيرجيل فان دايك', 'van dijk']),
+    AssistantPlayer(
+        arabicName: 'أليسون بيكر',
+        englishName: 'Alisson Becker',
+        aliases: ['اليسون', 'اليسون بيكر', 'alisson']),
+    AssistantPlayer(
+        arabicName: 'لويس دياز',
+        englishName: 'Luis Diaz',
+        aliases: ['لويس دياز', 'luis diaz']),
+    AssistantPlayer(
+        arabicName: 'ألكسندر إيزاك',
+        englishName: 'Alexander Isak',
+        aliases: ['ايزاك', 'الكسندر ايزاك', 'isak']),
+    AssistantPlayer(
+        arabicName: 'مارتن أوديغارد',
+        englishName: 'Martin Odegaard',
+        aliases: ['اوديغارد', 'مارتن اوديغارد', 'odegaard']),
+    AssistantPlayer(
+        arabicName: 'لاوتارو مارتينيز',
+        englishName: 'Lautaro Martinez',
+        aliases: ['لاوتارو', 'لاوتارو مارتينيز', 'lautaro']),
+    AssistantPlayer(
+        arabicName: 'فيكتور أوسيمين',
+        englishName: 'Victor Osimhen',
+        aliases: ['اوسيمين', 'فيكتور اوسيمين', 'osimhen']),
+    AssistantPlayer(
+        arabicName: 'أنطوان غريزمان',
+        englishName: 'Antoine Griezmann',
+        aliases: ['غريزمان', 'انطوان غريزمان', 'griezmann']),
+    AssistantPlayer(
+        arabicName: 'خفيتشا كفاراتسخيليا',
+        englishName: 'Khvicha Kvaratskhelia',
+        aliases: ['كفاراتسخيليا', 'كفارا', 'kvaratskhelia']),
+    AssistantPlayer(
+        arabicName: 'جيانلويجي دوناروما',
+        englishName: 'Gianluigi Donnarumma',
+        aliases: ['دوناروما', 'donnarumma']),
+    AssistantPlayer(
+        arabicName: 'أردا غولر',
+        englishName: 'Arda Guler',
+        aliases: ['اردا غولر', 'غولر', 'arda guler']),
+    AssistantPlayer(
+        arabicName: 'إندريك',
+        englishName: 'Endrick',
+        aliases: ['اندريك', 'endrick']),
+    AssistantPlayer(
+        arabicName: 'داني أولمو',
+        englishName: 'Dani Olmo',
+        aliases: ['اولمو', 'داني اولمو', 'olmo']),
+    AssistantPlayer(
+        arabicName: 'كاسيميرو',
+        englishName: 'Casemiro',
+        aliases: ['كاسيميرو', 'casemiro']),
+    AssistantPlayer(
+        arabicName: 'ويليام صاليبا',
+        englishName: 'William Saliba',
+        aliases: ['صاليبا', 'ويليام صاليبا', 'saliba']),
   ];
 
   /// دوريات مذكورة بالعربية → مفتاح جدول الترتيب.
@@ -222,7 +327,6 @@ class AssistantIntentClassifier {
     'الدوري الاسباني الممتاز': 'laliga',
     'la liga': 'laliga',
     'الدوري الانكليزي': 'premierleague',
-    'الدوري الانجليزي الممتاز': 'premierleague',
     'الدوري الالماني الممتاز': 'bundesliga',
     'الدوري الايطالي الممتاز': 'seriea',
     'الدوري الفرنسي الممتاز': 'ligue1',
@@ -230,6 +334,18 @@ class AssistantIntentClassifier {
     'الدوري الهولندي الممتاز': 'eredivisie',
     'eredivisie': 'eredivisie',
     'roshn': 'roshnleague',
+    'البريمرليغ': 'premierleague',
+    'البريمير ليغ': 'premierleague',
+    'الدوري الانجليزي الممتاز': 'premierleague',
+    'الليغا الاسبانيه': 'laliga',
+    'دوري الابطال': 'championsleague',
+    'دوري ابطال اوروبا': 'championsleague',
+    'ابطال اوروبا': 'championsleague',
+    'champions league': 'championsleague',
+    'الدوري الاوروبي': 'europaleague',
+    'europa league': 'europaleague',
+    'كاس العالم': 'worldcup',
+    'world cup': 'worldcup',
     'iraqi league': 'iraqleague',
   };
 

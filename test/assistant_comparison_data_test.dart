@@ -203,8 +203,9 @@ AssistantComparisonRow rowOf(AssistantComparisonCardData card, String label) =>
 
 void main() {
   group('englishName', () {
-    test('all twenty known players carry an english name', () {
-      expect(AssistantIntentClassifier.players.length, 20);
+    test('all known players carry an english name', () {
+      expect(
+          AssistantIntentClassifier.players.length, greaterThanOrEqualTo(45));
       for (final player in AssistantIntentClassifier.players) {
         expect(player.englishName, isNotNull, reason: player.arabicName);
         expect(player.englishName!.trim(), isNotEmpty);
