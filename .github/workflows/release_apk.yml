@@ -153,6 +153,16 @@ jobs:
       - name: Build signed APK
         env:
           ARAM_LICENSE_SHORT_SECRET: ${{ secrets.ARAM_LICENSE_SHORT_SECRET }}
+          GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+          GEMINI_API_KEY_4: ${{ secrets.GEMINI_API_KEY_4 }}
+          GEMINI_API_KEY_5: ${{ secrets.GEMINI_API_KEY_5 }}
+          GEMINI_API_KEY_6: ${{ secrets.GEMINI_API_KEY_6 }}
+          GEMINI_API_KEY_7: ${{ secrets.GEMINI_API_KEY_7 }}
+          GEMINI_API_KEY_8: ${{ secrets.GEMINI_API_KEY_8 }}
+          GEMINI_API_KEY_9: ${{ secrets.GEMINI_API_KEY_9 }}
+          GEMINI_API_KEY_10: ${{ secrets.GEMINI_API_KEY_10 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -166,7 +176,7 @@ jobs:
           if len(secret) != 32:
               raise SystemExit("ARAM_LICENSE_SHORT_SECRET must decode to exactly 32 bytes")
           PYSECRET
-          flutter build apk --release --android-skip-build-dependency-validation --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET"
+          flutter build apk --release --android-skip-build-dependency-validation --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET" --dart-define=GEMINI_API_KEY_1="$GEMINI_API_KEY_1" --dart-define=GEMINI_API_KEY_2="$GEMINI_API_KEY_2" --dart-define=GEMINI_API_KEY_3="$GEMINI_API_KEY_3" --dart-define=GEMINI_API_KEY_4="$GEMINI_API_KEY_4" --dart-define=GEMINI_API_KEY_5="$GEMINI_API_KEY_5" --dart-define=GEMINI_API_KEY_6="$GEMINI_API_KEY_6" --dart-define=GEMINI_API_KEY_7="$GEMINI_API_KEY_7" --dart-define=GEMINI_API_KEY_8="$GEMINI_API_KEY_8" --dart-define=GEMINI_API_KEY_9="$GEMINI_API_KEY_9" --dart-define=GEMINI_API_KEY_10="$GEMINI_API_KEY_10"
 
       - name: Prepare APK and SHA-256 file
         shell: bash
