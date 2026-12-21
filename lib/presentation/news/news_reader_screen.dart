@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../core/theme/golden_design.dart';
 import '../../services/news/football_news_service.dart';
-import 'football_news_screen.dart' show NewsSourceLogo;
+import 'football_news_screen.dart'
+    show NewsImage, NewsLikeButton, NewsSourceLogo;
 
 /// قارئ خبر داخلي: الخبر يُقرأ داخل التطبيق مترجماً للعربية،
 /// دون فتح أي متصفح خارجي.
@@ -90,40 +90,17 @@ class _NewsReaderScreenState extends State<NewsReaderScreen> {
                           ],
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'مشاركة',
-                        onPressed: () => Share.share(
-                          '${_item.displayTitle}\n${_item.source}',
-                        ),
-                        icon: const Icon(Icons.share_rounded,
-                            color: Golden.muted, size: 20),
-                      ),
+                      NewsLikeButton(item: _item),
                     ],
                   ),
                 ),
               ),
-              if (_item.imageUrl != null && _item.imageUrl!.startsWith('http'))
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: AspectRatio(
-                        aspectRatio: 16 / 9,
-                        child: Image.network(
-                          _item.imageUrl!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) =>
-                              Container(color: Golden.panelLight),
-                          loadingBuilder: (context, child, progress) =>
-                              progress == null
-                                  ? child
-                                  : Container(color: Golden.panelLight),
-                        ),
-                      ),
-                    ),
-                  ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: NewsImage(item: _item, radius: 20),
                 ),
+              ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),

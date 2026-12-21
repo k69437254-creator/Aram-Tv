@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../core/theme/golden_design.dart';
 import '../../services/news/football_news_service.dart';
@@ -341,18 +340,7 @@ class _NewsPost extends StatelessWidget {
                 ],
               ),
             ),
-            if (item.imageUrl != null && item.imageUrl!.startsWith('http'))
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Image.network(
-                  item.imageUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                  loadingBuilder: (context, child, progress) => progress == null
-                      ? child
-                      : Container(color: Golden.panelLight),
-                ),
-              ),
+            NewsImage(item: item),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 13, 16, 6),
               child: Text(
@@ -370,7 +358,7 @@ class _NewsPost extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
                   item.displaySummary,
-                  maxLines: 4,
+                  maxLines: 7,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.cairo(
                     color: Golden.muted,
@@ -395,14 +383,7 @@ class _NewsPost extends StatelessWidget {
                     style: TextButton.styleFrom(foregroundColor: Golden.gold),
                   ),
                   const Spacer(),
-                  IconButton(
-                    tooltip: 'مشاركة',
-                    onPressed: () => Share.share(
-                      '${item.displayTitle}\n${item.source}',
-                    ),
-                    icon: const Icon(Icons.share_rounded,
-                        color: Golden.muted, size: 19),
-                  ),
+                  NewsLikeButton(item: item),
                 ],
               ),
             ),
@@ -462,6 +443,100 @@ class NewsSourceLogo extends StatelessWidget {
                 size: 21,
               ),
             ),
+    );
+  }
+}
+
+/// صورة الخبر مع تجربة كل المرشحات؛ إن فشلت كلها تنطوي المساحة
+/// بدل ترك مربع بني فارغ.
+class NewsImage extends StatefulWidget {
+  const NewsImage({super.key, required this.item, this.radius = 0});
+
+  final FootballNewsItem item;
+  final double radius;
+
+  @override
+  State<NewsImage> createState() => _NewsImageState();
+}
+
+class _NewsImageState extends State<NewsImage> {
+  int _candidate = 0;
+
+  List<String> get _urls => <String>{
+        ...widget.item.imageUrls,
+        if (widget.item.imageUrl != null) widget.item.imageUrl!,
+      }.where((u) => u.startsWith('http')).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = _urls;
+    if (urls.isEmpty || _candidate >= urls.length) {
+      return const SizedBox.shrink();
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(widget.radius),
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Image.network(
+          urls[_candidate],
+          fit: BoxFit.cover,
+          headers: const <String, String>{
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+          },
+          errorBuilder: (_, __, ___) {
+            // جرّب المرشح التالي بعد الإطار الحالي.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() => _candidate++);
+            });
+            return Container(color: Golden.panelLight);
+          },
+          loadingBuilder: (context, child, progress) => progress == null
+              ? child
+              : Container(
+                  color: Golden.panelLight,
+                  child: const Center(
+                    child: CircularProgressIndicator(
+                        color: Golden.gold, strokeWidth: 2.2),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// زر قلب للإعجاب بالخبر، حالته محفوظة محلياً.
+class NewsLikeButton extends StatefulWidget {
+  const NewsLikeButton({super.key, required this.item});
+
+  final FootballNewsItem item;
+
+  @override
+  State<NewsLikeButton> createState() => _NewsLikeButtonState();
+}
+
+class _NewsLikeButtonState extends State<NewsLikeButton> {
+  late bool _liked = FootballNewsService.instance.isLiked(widget.item);
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: _liked ? 'إلغاء الإعجاب' : 'أعجبني',
+      onPressed: () async {
+        final now = await FootballNewsService.instance.toggleLike(widget.item);
+        if (mounted) setState(() => _liked = now);
+      },
+      icon: AnimatedScale(
+        scale: _liked ? 1.18 : 1.0,
+        duration: const Duration(milliseconds: 180),
+        child: Icon(
+          _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          color: _liked ? const Color(0xFFF16D78) : Golden.muted,
+          size: 22,
+        ),
+      ),
     );
   }
 }

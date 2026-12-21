@@ -63,50 +63,58 @@ class _TvShellState extends State<TvShell> {
       const AnnouncementsScreen(),
       const TvSettingsScreen(),
     ];
-    return Scaffold(
-      backgroundColor: AppColors.backgroundDeep,
-      body: FocusTraversalGroup(
-        policy: ReadingOrderTraversalPolicy(),
-        child: Row(
-          children: [
-            MouseRegion(
-              onEnter: (_) => setState(() => _railExpanded = true),
-              onExit: (_) => setState(() => _railExpanded = false),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                width: _railExpanded ? 220 : 84,
-                color: AppColors.backgroundPanel,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 28),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 20),
-                      child: Icon(
-                        Icons.satellite_alt,
-                        color: AppColors.accentPrimary,
-                        size: 30,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < _items.length; i++)
-                              _railItem(i),
-                          ],
+    return PopScope(
+      canPop: _index != 2,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _index == 2) setState(() => _index = 0);
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.backgroundDeep,
+        body: FocusTraversalGroup(
+          policy: ReadingOrderTraversalPolicy(),
+          child: Row(
+            children: [
+              // داخل المساعد يختفي شريط التنقل الجانبي أيضاً.
+              if (_index != 2)
+                MouseRegion(
+                  onEnter: (_) => setState(() => _railExpanded = true),
+                  onExit: (_) => setState(() => _railExpanded = false),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    width: _railExpanded ? 220 : 84,
+                    color: AppColors.backgroundPanel,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 28),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 20),
+                          child: Icon(
+                            Icons.satellite_alt,
+                            color: AppColors.accentPrimary,
+                            size: 30,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 18),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < _items.length; i++)
+                                  _railItem(i),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
+              Expanded(
+                child: IndexedStack(index: _index, children: screens),
               ),
-            ),
-            Expanded(
-              child: IndexedStack(index: _index, children: screens),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

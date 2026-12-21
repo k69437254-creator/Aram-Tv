@@ -115,129 +115,135 @@ class _PhoneShellState extends State<PhoneShell> {
           onHorizontalDragEnd: _onHorizontalDragEnd,
           child: IndexedStack(index: _index, children: screens),
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
-                ),
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(
-                  color: const Color(0xFFC99635).withOpacity(0.55),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.38),
-                    blurRadius: 25,
-                    offset: const Offset(0, 8),
-                  ),
-                  BoxShadow(
-                    color: const Color(0xFFF0C96A).withOpacity(0.10),
-                    blurRadius: 18,
-                    spreadRadius: 1,
-                  ),
-                ],
-              ),
-              child: Row(
-                children: List.generate(_items.length, (i) {
-                  final item = _items[i];
-                  final active = i == _index;
-                  return Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Semantics(
-                        button: true,
-                        selected: active,
-                        label: Strings.of(item.labelKey),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: () => _selectTab(i),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutCubic,
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 8,
-                                horizontal: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                gradient: active
-                                    ? const LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: <Color>[
-                                          Color(0xFF4A3512),
-                                          Color(0xFF241806),
-                                        ],
-                                      )
-                                    : null,
-                                color: active ? null : Colors.transparent,
-                                borderRadius: BorderRadius.circular(19),
-                                border: Border.all(
-                                  color: active
-                                      ? const Color(0xFFF0C96A)
-                                          .withOpacity(0.85)
-                                      : Colors.transparent,
-                                ),
-                                boxShadow: active
-                                    ? <BoxShadow>[
-                                        BoxShadow(
-                                          color: const Color(0xFFF0C96A)
-                                              .withOpacity(0.22),
-                                          blurRadius: 16,
+        // داخل المساعد تختفي القوائم السفلية حتى لا تحجب مكان الكتابة؛
+        // رجوع الهاتف يعيد لتبويب رياضة وتظهر القوائم من جديد.
+        bottomNavigationBar: _index == 2
+            ? null
+            : SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
+                      ),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(
+                        color: const Color(0xFFC99635).withOpacity(0.55),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.38),
+                          blurRadius: 25,
+                          offset: const Offset(0, 8),
+                        ),
+                        BoxShadow(
+                          color: const Color(0xFFF0C96A).withOpacity(0.10),
+                          blurRadius: 18,
+                          spreadRadius: 1,
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: List.generate(_items.length, (i) {
+                        final item = _items[i];
+                        final active = i == _index;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: Semantics(
+                              button: true,
+                              selected: active,
+                              label: Strings.of(item.labelKey),
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () => _selectTab(i),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                      horizontal: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: active
+                                          ? const LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              colors: <Color>[
+                                                Color(0xFF4A3512),
+                                                Color(0xFF241806),
+                                              ],
+                                            )
+                                          : null,
+                                      color: active ? null : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(19),
+                                      border: Border.all(
+                                        color: active
+                                            ? const Color(0xFFF0C96A)
+                                                .withOpacity(0.85)
+                                            : Colors.transparent,
+                                      ),
+                                      boxShadow: active
+                                          ? <BoxShadow>[
+                                              BoxShadow(
+                                                color: const Color(0xFFF0C96A)
+                                                    .withOpacity(0.22),
+                                                blurRadius: 16,
+                                              ),
+                                            ]
+                                          : const <BoxShadow>[],
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        AnimatedScale(
+                                          scale: active ? 1.05 : 1.0,
+                                          duration:
+                                              const Duration(milliseconds: 180),
+                                          child: Icon(
+                                            item.icon,
+                                            color: active
+                                                ? const Color(0xFFFFD98A)
+                                                : const Color(0xFFC9B99A),
+                                            size: 23,
+                                          ),
                                         ),
-                                      ]
-                                    : const <BoxShadow>[],
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AnimatedScale(
-                                    scale: active ? 1.05 : 1.0,
-                                    duration: const Duration(milliseconds: 180),
-                                    child: Icon(
-                                      item.icon,
-                                      color: active
-                                          ? const Color(0xFFFFD98A)
-                                          : const Color(0xFFC9B99A),
-                                      size: 23,
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          Strings.of(item.labelKey),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: active
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color: active
+                                                ? const Color(0xFFFFD98A)
+                                                : const Color(0xFFC9B99A),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    Strings.of(item.labelKey),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: active
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: active
-                                          ? const Color(0xFFFFD98A)
-                                          : const Color(0xFFC9B99A),
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      }),
                     ),
-                  );
-                }),
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }

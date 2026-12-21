@@ -81,9 +81,14 @@ class _SportsHubScreenState extends State<SportsHubScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const GoldenHeader(
+                    GoldenHeader(
                       title: 'رياضة',
-                      subtitle: 'البث المباشر وجدول المباريات والأخبار',
+                      // العنوان الفرعي يتبع القسم المختار داخل رياضة.
+                      subtitle: switch (_section) {
+                        1 => 'جدول المباريات',
+                        2 => 'قسم الأخبار',
+                        _ => 'قسم البث المباشر',
+                      },
                       icon: Icons.sports_soccer_rounded,
                     ),
                     AnimatedSize(

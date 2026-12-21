@@ -21,13 +21,15 @@ class MatchGuideScreen extends StatefulWidget {
 class _MatchGuideScreenState extends State<MatchGuideScreen>
     with WidgetsBindingObserver {
   // White on translucent black palette.
-  static const Color _bg = Color(0xFF060606);
+  static const Color _bg = Color(0xFF0D0905);
+  static const Color _gold = Color(0xFFF0C96A);
+  static const Color _goldDeep = Color(0xFFC99635);
   static const Color _text = Colors.white;
   static const Color _muted = Color(0xB3FFFFFF);
   static const Color _faint = Color(0x80FFFFFF);
-  static Color get _card => Colors.black.withOpacity(0.55);
+  static Color get _card => const Color(0xFF1D1408).withOpacity(0.82);
   static Color get _cardSoft => Colors.black.withOpacity(0.38);
-  static Color get _border => Colors.white.withOpacity(0.16);
+  static Color get _border => _goldDeep.withOpacity(0.45);
 
   final TvEventsMatchService _service = TvEventsMatchService();
   final LeagueStandingsService _standingsService = LeagueStandingsService();
@@ -351,14 +353,14 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: <Color>[Color(0xFF141414), _bg, Color(0xFF000000)],
+            colors: <Color>[Color(0xFF241B0E), _bg, Color(0xFF000000)],
           ),
         ),
         child: SafeArea(
           bottom: false,
           child: Column(
             children: [
-              _header(),
+              const SizedBox(height: 10),
               _toolbar(),
               _statusSelector(),
               if (_error != null) _errorBanner(_error!),
@@ -374,62 +376,6 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   }
 
   double get _horizontal => widget.isTv ? 30.0 : 16.0;
-
-  Widget _header() {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        _horizontal,
-        widget.isTv ? 22 : 14,
-        _horizontal,
-        10,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: _card,
-              shape: BoxShape.circle,
-              border: Border.all(color: _border),
-            ),
-            child: const Icon(
-              Icons.sports_soccer_rounded,
-              color: _text,
-              size: 27,
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'جدول المباريات',
-                  style: TextStyle(
-                    color: _text,
-                    fontSize: 23,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                SizedBox(height: 3),
-                Text(
-                  '9 دوريات • ترتيب ومواعيد ونتائج',
-                  style: TextStyle(color: _muted, fontSize: 11.5),
-                ),
-              ],
-            ),
-          ),
-          _iconButton(
-            icon: Icons.refresh_rounded,
-            tooltip: 'تحديث المباريات',
-            onTap:
-                _loading ? null : () => unawaited(_loadMatches(refresh: true)),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _iconButton({
     required IconData icon,
@@ -524,6 +470,14 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
             ),
             const SizedBox(width: 9),
           ],
+          _iconButton(
+            icon: Icons.refresh_rounded,
+            tooltip: 'تحديث المباريات',
+            size: 38,
+            onTap:
+                _loading ? null : () => unawaited(_loadMatches(refresh: true)),
+          ),
+          const SizedBox(width: 9),
           InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: _goToday,
@@ -1008,9 +962,20 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
   }
 
   BoxDecoration _tableDecoration() => BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0xF2241B0E), Color(0xF20D0905)],
+        ),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: _border),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: _gold.withOpacity(0.10),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
       );
 
   Widget _rowDivider() => Divider(
@@ -1048,7 +1013,6 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
           cell('فاز', 32),
           cell('تعادل', 38),
           cell('خسر', 32),
-          cell('+/-', 36),
           cell('نقاط', 38),
         ],
       ),
@@ -1069,7 +1033,6 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
             ),
           ),
         );
-    final diff = entry.goalDifference;
     return Container(
       color: alternate ? Colors.white.withOpacity(0.03) : Colors.transparent,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1118,18 +1081,16 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      TvEventsTeamNames.arabicName(entry.teamName),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: const TextStyle(
-                        color: _text,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                      ),
+                  // حجم موحّد لكل أسماء الفرق، كاملة دون اقتطاف أو تصغير.
+                  child: Text(
+                    TvEventsTeamNames.arabicName(entry.teamName),
+                    maxLines: 2,
+                    softWrap: true,
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 13.5,
+                      height: 1.25,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
@@ -1140,19 +1101,6 @@ class _MatchGuideScreenState extends State<MatchGuideScreen>
           number(entry.wins),
           SizedBox(width: 38, child: number(entry.draws)),
           number(entry.losses),
-          SizedBox(
-            width: 36,
-            child: Text(
-              diff > 0 ? '+$diff' : '$diff',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: _muted,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
           SizedBox(width: 38, child: number(entry.points, bold: true)),
         ],
       ),
