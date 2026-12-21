@@ -37,6 +37,29 @@ class MainActivity : FlutterActivity() {
     }
 
     private val channelName = "aramtv/platform"
+
+    /** قناة إشعارات الأخبار: ضغط الإشعار يصل الواجهة عبرها. */
+    private var newsNotificationsChannel: MethodChannel? = null
+
+    /** خبر مضغوط قبل جاهزية الواجهة (إقلاع بارد): يُستهلك مرة واحدة. */
+    private var pendingNewsOpen: Map<String, String>? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val news = newsOpenFrom(intent) ?: return
+        // التطبيق يعمل: افتح الخبر فوراً؛ إن لم تجهز الواجهة بعد
+        // يبقى معلّقاً حتى تستهلكه عند بدئها.
+        pendingNewsOpen = news
+        newsNotificationsChannel?.invokeMethod("openNews", news)
+    }
+
+    private fun newsOpenFrom(intent: Intent?): Map<String, String>? {
+        val id = intent?.getStringExtra(LuxuryNotifications.EXTRA_NEWS_ID)
+        val link = intent?.getStringExtra(LuxuryNotifications.EXTRA_NEWS_LINK)
+        if (id.isNullOrBlank() && link.isNullOrBlank()) return null
+        return mapOf("newsId" to (id ?: ""), "newsLink" to (link ?: ""))
+    }
     private val oscarLiveBridge by lazy { OscarLiveBridge(applicationContext) }
     private val cloudStreamCinemaBridge by lazy { CloudStreamCinemaBridge(applicationContext) }
     private val cinemaDownloadManager by lazy { CinemaDownloadManager(applicationContext) }
@@ -68,25 +91,40 @@ class MainActivity : FlutterActivity() {
 
     /** إشعارات أخبار كرة القدم المحلية عند وصول خبر جديد مطابق لتفضيل المستخدم. */
     private fun configureNewsNotificationsChannel(flutterEngine: FlutterEngine) {
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/news_notifications")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "showNewsNotification" -> {
-                        // الشكل الفخم والصورة الكبيرة في LuxuryNotifications؛
-                        // تنزيل الصورة في الخلفية وفشله لا يعطّل الإشعار.
-                        LuxuryNotifications.showNews(
-                            this,
-                            call.argument<Int>("id") ?: 7001,
-                            call.argument<String>("title") ?: "✦ خبر: كرة القدم",
-                            call.argument<String>("body") ?: "",
-                            call.argument<String>("summary") ?: "Aram TV ✦ أخبار كرة القدم",
-                            call.argument<String>("imageUrl")
-                        )
-                        result.success(true)
-                    }
-                    else -> result.notImplemented()
+        // إقلاع بارد من ضغط إشعار خبر: يُحفظ ليُستهلك مرة واحدة.
+        pendingNewsOpen = newsOpenFrom(intent)
+        val channel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "aramtv/news_notifications"
+        )
+        newsNotificationsChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "showNewsNotification" -> {
+                    // العنوان الرئيسي فقط والصورة الكبيرة في
+                    // LuxuryNotifications؛ تنزيل الصورة في الخلفية
+                    // وفشله لا يعطّل الإشعار.
+                    LuxuryNotifications.showNews(
+                        this,
+                        call.argument<Int>("id") ?: 7001,
+                        call.argument<String>("title") ?: "✦ خبر: كرة القدم",
+                        call.argument<String>("body") ?: "",
+                        call.argument<String>("summary") ?: "",
+                        call.argument<String>("imageUrl"),
+                        call.argument<String>("newsId"),
+                        call.argument<String>("newsLink")
+                    )
+                    result.success(true)
                 }
+                "consumePendingNewsOpen" -> {
+                    val pending = pendingNewsOpen
+                    pendingNewsOpen = null
+                    intent?.removeExtra(LuxuryNotifications.EXTRA_NEWS_ID)
+                    intent?.removeExtra(LuxuryNotifications.EXTRA_NEWS_LINK)
+                    result.success(pending)
+                }
+                else -> result.notImplemented()
             }
+        }
     }
 
     /** إشعارات المباريات الفورية وجدولة فحصها في الخلفية. */

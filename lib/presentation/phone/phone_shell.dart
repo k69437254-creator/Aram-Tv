@@ -5,6 +5,7 @@ import '../../core/utils/constants.dart';
 import '../assistant/aram_assistant_screen.dart';
 import '../cinema/cinema_screen.dart';
 import '../announcements/announcements_screen.dart';
+import '../news/news_reader_screen.dart';
 import '../sports/sports_hub_screen.dart';
 import '../../services/assistant/aram_assistant_service.dart';
 import '../../services/news/football_news_service.dart';
@@ -46,13 +47,77 @@ class _PhoneShellState extends State<PhoneShell> {
     (icon: Icons.settings_rounded, labelKey: 'settings'),
   ];
 
+  static const _newsNotificationsChannel =
+      MethodChannel('aramtv/news_notifications');
+
   @override
   void initState() {
     super.initState();
     // تحديث الأخبار كل دقيقة ما دام التطبيق يعمل، للإشعارات والقسم معاً.
     FootballNewsService.instance.start();
+    // ضغط إشعار خبر يفتح قارئ الخبر نفسه داخل التطبيق: أثناء
+    // التشغيل عبر openNews، وعند الإقلاع البارد باستهلاك المعلّق.
+    _newsNotificationsChannel.setMethodCallHandler((call) async {
+      if (call.method == 'openNews') {
+        await _openNewsFromNotification(call.arguments);
+        // مسح المعلّق الأصلي حتى لا يُفتح الخبر مرة ثانية لاحقاً.
+        try {
+          await _newsNotificationsChannel
+              .invokeMethod<dynamic>('consumePendingNewsOpen');
+        } catch (_) {}
+      }
+      return null;
+    });
+    _consumePendingNewsOpen();
     // إشعارات المباريات الفورية: فحص واجهة متكيّف + جدولة خلفية.
     MatchNotificationsService.instance.start();
+  }
+
+  Future<void> _consumePendingNewsOpen() async {
+    try {
+      final pending = await _newsNotificationsChannel
+          .invokeMethod<dynamic>('consumePendingNewsOpen');
+      if (pending != null) await _openNewsFromNotification(pending);
+    } catch (_) {
+      // منصة بلا القناة (اختبار): لا خبر معلّقاً يُفتح.
+    }
+  }
+
+  Future<void> _openNewsFromNotification(dynamic arguments) async {
+    final map = arguments is Map ? arguments : const <dynamic, dynamic>{};
+    final newsId = (map['newsId'] ?? '').toString();
+    final newsLink = (map['newsLink'] ?? '').toString();
+    if (newsId.isEmpty && newsLink.isEmpty) return;
+    FootballNewsItem? find() {
+      for (final item in FootballNewsService.instance.items) {
+        if ((newsId.isNotEmpty && item.id == newsId) ||
+            (newsLink.isNotEmpty && item.link == newsLink)) {
+          return item;
+        }
+      }
+      return null;
+    }
+
+    var item = find();
+    if (item == null) {
+      // خبر الإشعار قد لا يكون في الكاش بعد: جلب واحد ثم بحث.
+      try {
+        await FootballNewsService.instance.refresh();
+      } catch (_) {}
+      item = find();
+    }
+    if (!mounted) return;
+    if (item == null) {
+      // لم يعد الخبر في القائمة: قسم الأخبار نفسه، لا صفحة فارغة.
+      SportsHubScreen.requestSection(2);
+      _selectTab(0, fromAssistant: true);
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => NewsReaderScreen(item: item!),
+      ),
+    );
   }
 
   void _navigateFromAssistant(AssistantDestination destination) {

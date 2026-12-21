@@ -194,8 +194,9 @@ void main() {
       expect(text.title, '✦ خبر: برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
       expect(text.title, isNot(contains('المنتخب')));
       expect(text.body, isNot(contains('المنتخب')));
-      // الشكل الفخم: متن موسّع من ملخص الخبر نفسه دون اسم مصدره.
-      expect(text.body, contains('Aram TV'));
+      // العنوان الرئيسي فقط: لا متن ولا عبارة إضافية.
+      expect(text.body, isEmpty);
+      expect(text.summary, isEmpty);
     });
 
     test('selection caps, dedupes titles and skips old news', () {

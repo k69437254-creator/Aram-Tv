@@ -541,11 +541,11 @@ class FootballNewsPrefs {
   }
 }
 
-/// صياغة إشعار الخبر بشكل فخم مميز: عنوان «✦ خبر: نص الخبر»،
-/// ومتن موسّع من ملخص الخبر الحقيقي نفسه (لا نص مختلق)، وصورة
-/// الخبر الحقيقية الأولى إن صلحت للعرض الكبير. لا يُذكر اسم مصدر
-/// الخبر أبداً: يُنزع من الملخص إن ورد فيه، كما يُنزع أي ذكر
-/// لمصدر النتائج. فشل الصورة لاحقاً لا يعطّل الإشعار.
+/// صياغة إشعار الخبر: العنوان الرئيسي المهم فقط «✦ خبر: العنوان»
+/// مع صورة الخبر الحقيقية الأولى إن صلحت للعرض الكبير، دون متن
+/// موسّع ودون أي عبارة إضافية. لا يُذكر اسم مصدر الخبر أبداً،
+/// والضغط على الإشعار يفتح الخبر نفسه داخل التطبيق. فشل الصورة
+/// لاحقاً لا يعطّل الإشعار.
 ({String title, String body, String summary, String? imageUrl})
     formatNewsNotification(FootballNewsItem item) {
   var headline = item.displayTitle.trim();
@@ -553,30 +553,10 @@ class FootballNewsPrefs {
     headline = headline.replaceFirst(
         RegExp('^${RegExp.escape(item.source.trim())}\\s*[-–—:|]\\s*'), '');
   }
-  var detail = item.displaySummary.trim();
-  // الملخص المكرر للعنوان لا يضيف شيئاً في المتن الموسّع.
-  if (detail == headline) detail = '';
-  if (item.source.trim().isNotEmpty) {
-    // نسبة المصدر فقط تُنزع (بادئة «المصدر -» أو «نقلاً عن
-    // المصدر»)، لا الكلمة نفسها حين تعني شيئاً آخر في الخبر
-    // كـ«المنتخب الوطني» حتى لا ينكسر المعنى.
-    final source = RegExp.escape(item.source.trim());
-    detail = detail
-        .replaceFirst(RegExp('^$source\\s*[-–—:|]\\s*'), '')
-        .replaceAll(
-            RegExp('(نقلاً عن|نقلا عن|بحسب|وفقاً ل|وفقا ل|عن صحيفة|عن موقع)'
-                '\\s*$source'),
-            '');
-    if (detail.trim() == item.source.trim()) detail = '';
-  }
-  detail = detail
+  headline = headline
       .replaceAll(RegExp(r'\bESPN\b', caseSensitive: false), '')
       .replaceAll(RegExp(r'\s+'), ' ')
-      .replaceAll(RegExp(r'^[\s\-–—:،.]+'), '')
       .trim();
-  final body = detail.isEmpty
-      ? 'تفاصيل الخبر كاملة بانتظارك داخل Aram TV ✦'
-      : '$detail\n\n✦ اقرأ التفاصيل كاملة في Aram TV';
   String? imageUrl;
   for (final candidate in item.imageCandidates) {
     final uri = Uri.tryParse(candidate);
@@ -598,8 +578,8 @@ class FootballNewsPrefs {
   }
   return (
     title: '✦ خبر: $headline',
-    body: body,
-    summary: 'Aram TV ✦ أخبار كرة القدم',
+    body: '',
+    summary: '',
     imageUrl: imageUrl,
   );
 }
@@ -1651,6 +1631,10 @@ class FootballNewsService {
           'body': text.body,
           'summary': text.summary,
           'imageUrl': text.imageUrl,
+          // معرّف الخبر ورابطه للضغط فقط: يفتحان قارئ الخبر داخل
+          // التطبيق ولا يظهران نصاً في الإشعار.
+          'newsId': item.id,
+          'newsLink': item.link,
         });
       } catch (_) {
         // المنصة قد لا تدعم القناة (تلفاز/اختبار)؛ الخبر يبقى في القسم.

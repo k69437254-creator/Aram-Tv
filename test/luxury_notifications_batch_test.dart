@@ -4,10 +4,10 @@ import 'package:aram_tv/services/news/football_news_service.dart';
 import 'package:aram_tv/services/sports/match_notifications_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// البند 4: شكل ظهور الإشعارات ونصها فخم جداً ومميز — عنوان
-/// مزيّن، متن موسّع، صورة خبر حقيقية كبيرة، أيقونة/لون ذهبي،
-/// اهتزاز مميز، بلا مصدر خبر ولا مصدر نتائج، وبلا كسر منع
-/// التكرار أو الفلترة أو الافتراضيات.
+/// إشعارات فخمة: خبر بعنوانه الرئيسي فقط وصورته الحقيقية دون
+/// متن أو عبارات إضافية، ومباراة بمتنها، أيقونة/لون ذهبي واهتزاز
+/// مميز، بلا مصدر خبر ولا مصدر نتائج، وبلا كسر منع التكرار أو
+/// الفلترة أو الافتراضيات. ضغط إشعار الخبر يفتح قارئه.
 void main() {
   FootballNewsItem news({
     String summary = 'حسم برشلونة صفقة جديدة لتدعيم هجومه قبل إغلاق '
@@ -29,13 +29,12 @@ void main() {
       );
 
   group('luxury news notification wording', () {
-    test('decorated خبر title, real summary body, real image', () {
+    test('خبر headline only: no body, no extra phrase, real image', () {
       final text = formatNewsNotification(news());
       expect(text.title, '✦ خبر: برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
-      expect(text.body, contains('حسم برشلونة صفقة جديدة'));
-      expect(text.body, contains('✦ اقرأ التفاصيل كاملة في Aram TV'));
-      expect(text.body, contains('\n'));
-      expect(text.summary, 'Aram TV ✦ أخبار كرة القدم');
+      // العنوان الرئيسي المهم فقط: لا متن موسّع ولا سوالف ثانية.
+      expect(text.body, isEmpty);
+      expect(text.summary, isEmpty);
       expect(text.imageUrl, 'https://example.com/photos/barca-signing.jpg');
       // لا مصدر خبر ولا مصدر نتائج في أي جزء ظاهر.
       final visible = '${text.title} ${text.body} ${text.summary}';
@@ -43,31 +42,21 @@ void main() {
       expect(visible.toUpperCase(), isNot(contains('ESPN')));
     });
 
-    test('source name inside the summary is stripped, never shown', () {
-      final text = formatNewsNotification(news(
-        summary: 'المنتخب - أكد برشلونة إتمام الصفقة رسمياً اليوم '
-            'بعد اجتياز اللاعب الفحص الطبي بنجاح كامل.',
-      ));
-      expect(text.body, isNot(contains('المنتخب')));
-      expect(text.body, contains('أكد برشلونة إتمام الصفقة'));
-
-      // الكلمة نفسها بمعنى آخر في الخبر تبقى ولا ينكسر المعنى.
-      final nationalTeam = formatNewsNotification(news(
-        summary: 'انضم لاعب برشلونة الشاب إلى المنتخب الوطني الأول '
-            'استعداداً لخوض مباريات التصفيات المقبلة هذا الشهر.',
-      ));
-      expect(nationalTeam.body, contains('المنتخب الوطني'));
+    test('summary never reaches the notification, whatever it says', () {
+      for (final summary in <String>[
+        'المنتخب - أكد برشلونة إتمام الصفقة رسمياً اليوم.',
+        'برشلونة يحسم صفقة جديدة قبل إغلاق السوق',
+        '',
+      ]) {
+        final text = formatNewsNotification(news(summary: summary));
+        expect(text.body, isEmpty);
+        expect(text.summary, isEmpty);
+        expect('${text.title} ${text.body} ${text.summary}',
+            isNot(contains('اقرأ التفاصيل')));
+      }
     });
 
-    test('empty or duplicated summary falls back to an elegant line', () {
-      final duplicated = formatNewsNotification(news(
-        summary: 'برشلونة يحسم صفقة جديدة قبل إغلاق السوق',
-      ));
-      expect(duplicated.body, 'تفاصيل الخبر كاملة بانتظارك داخل Aram TV ✦');
-    });
-
-    test('logo, svg and credentialed images are rejected for BigPicture',
-        () {
+    test('logo, svg and credentialed images are rejected for BigPicture', () {
       final logoOnly = formatNewsNotification(news(
         imageUrls: const <String>['https://example.com/site-logo.png'],
       ));
@@ -119,8 +108,8 @@ void main() {
         expect(text.body, contains('الدوري الإسباني'), reason: '$kind');
         expect(text.body, contains('Aram TV'), reason: '$kind');
         expect(text.summary, 'Aram TV ✦ الدوري الإسباني');
-        expect('${text.title} ${text.body}'.toUpperCase(),
-            isNot(contains('ESPN')),
+        expect(
+            '${text.title} ${text.body}'.toUpperCase(), isNot(contains('ESPN')),
             reason: '$kind hides the results source');
       }
     });
@@ -137,12 +126,12 @@ void main() {
     final luxury = File(
             'android/app/src/main/kotlin/com/aramtv/app/LuxuryNotifications.kt')
         .readAsStringSync();
-    final matchNative = File(
-            'android/app/src/main/kotlin/com/aramtv/app/MatchNotifications.kt')
-        .readAsStringSync();
-    final mainActivity = File(
-            'android/app/src/main/kotlin/com/aramtv/app/MainActivity.kt')
-        .readAsStringSync();
+    final matchNative =
+        File('android/app/src/main/kotlin/com/aramtv/app/MatchNotifications.kt')
+            .readAsStringSync();
+    final mainActivity =
+        File('android/app/src/main/kotlin/com/aramtv/app/MainActivity.kt')
+            .readAsStringSync();
 
     test('gold icon/color, BigText, BigPicture, vibration, priority', () {
       expect(luxury, contains('R.drawable.ic_notification_aram'));
@@ -183,10 +172,23 @@ void main() {
       // تمرير الصورة والملخص من Dart إلى الأصلي.
       expect(mainActivity, contains('call.argument<String>("imageUrl")'));
       expect(mainActivity, contains('call.argument<String>("summary")'));
-      final newsService =
-          File('lib/services/news/football_news_service.dart')
-              .readAsStringSync();
+      // ضغط إشعار الخبر يحمل معرّفه ورابطه ويفتح قارئه داخل التطبيق.
+      expect(luxury, contains('EXTRA_NEWS_ID'));
+      expect(luxury, contains('putExtra(EXTRA_NEWS_ID, newsId)'));
+      expect(mainActivity, contains('"consumePendingNewsOpen"'));
+      expect(mainActivity, contains('invokeMethod("openNews", news)'));
+      final shell =
+          File('lib/presentation/phone/phone_shell.dart').readAsStringSync();
+      expect(shell, contains("call.method == 'openNews'"));
+      expect(shell, contains('NewsReaderScreen(item: item!)'));
+      // متن فارغ لا يُعرض: لا سطر إضافي تحت عنوان الخبر.
+      expect(luxury, contains('if (body.isNotBlank())'));
+      expect(luxury, contains('if (summary.isNotBlank())'));
+      final newsService = File('lib/services/news/football_news_service.dart')
+          .readAsStringSync();
       expect(newsService, contains("'imageUrl': text.imageUrl"));
+      expect(newsService, contains("'newsId': item.id"));
+      expect(newsService, contains("'newsLink': item.link"));
       // الافتراضيات والفلترة لم تُمسّ: ريال مدريد وبرشلونة فقط.
       expect(const FootballNewsPrefs().clubKeys,
           <String>{'real madrid', 'barcelona'});

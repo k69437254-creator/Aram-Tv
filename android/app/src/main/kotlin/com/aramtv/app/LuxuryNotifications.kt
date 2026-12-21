@@ -17,9 +17,10 @@ import java.util.concurrent.Executors
 
 /**
  * الشكل الفخم الموحّد لإشعارات Aram TV (أخبار ومباريات): أيقونة
- * نجمة ذهبية خاصة، لون ذهبي، متن موسّع BigText، وصورة كبيرة
- * BigPicture من صورة الخبر الحقيقية إن توفرت، واهتزاز مميز
- * وأولوية مناسبة لكل نوع.
+ * نجمة ذهبية خاصة ولون ذهبي واهتزاز مميز وأولوية مناسبة لكل
+ * نوع. إشعار الخبر عنوانه الرئيسي فقط مع صورته الحقيقية
+ * BigPicture إن توفرت، دون متن موسّع أو عبارات إضافية، وضغطه
+ * يفتح الخبر نفسه داخل التطبيق. إشعار المباراة بمتنه كما هو.
  *
  * حدود أندرويد الصادقة: النظام يتحكم بالتخطيط والخطوط والألوان
  * النهائية بحسب الشركة والمظهر، ولا يمكن فرض خلفية أو خط خاص
@@ -47,10 +48,14 @@ object LuxuryNotifications {
         Thread(runnable, "aram-notification-image").apply { isDaemon = true }
     }
 
+    /** إضافات نية ضغط إشعار الخبر: معرّف الخبر ورابطه لفتح قارئه. */
+    const val EXTRA_NEWS_ID = "aram_news_id"
+    const val EXTRA_NEWS_LINK = "aram_news_link"
+
     /**
-     * إشعار خبر فخم: صورة الخبر الحقيقية تُنزَّل بأمان في الخلفية
-     * (مهلة وحجم أقصى وفحص نوع)؛ فشلها أو بطؤها لا يعطّل الإشعار،
-     * بل يصل بمتن موسّع وأيقونة التطبيق.
+     * إشعار خبر بالعنوان الرئيسي فقط: صورة الخبر الحقيقية تُنزَّل
+     * بأمان في الخلفية (مهلة وحجم أقصى وفحص نوع)؛ فشلها أو بطؤها
+     * لا يعطّل الإشعار، بل يصل بالعنوان وأيقونة التطبيق.
      */
     fun showNews(
         context: Context,
@@ -58,13 +63,15 @@ object LuxuryNotifications {
         title: String,
         body: String,
         summary: String,
-        imageUrl: String?
+        imageUrl: String?,
+        newsId: String? = null,
+        newsLink: String? = null
     ) {
         val appContext = context.applicationContext
-        // يصل الإشعار فوراً بمتنه الموسّع، ثم تُلحق به الصورة
-        // الكبيرة عند اكتمال تنزيلها بتحديث صامت لنفس المعرّف
+        // يصل الإشعار فوراً بعنوانه، ثم تُلحق به الصورة الكبيرة
+        // عند اكتمال تنزيلها بتحديث صامت لنفس المعرّف
         // (onlyAlertOnce) فلا يتأخر الخبر ولا يرنّ مرتين.
-        notifyNews(appContext, id, title, body, summary, null, onlyAlertOnce = false)
+        notifyNews(appContext, id, title, body, summary, null, newsId, newsLink, onlyAlertOnce = false)
         if (imageUrl.isNullOrBlank()) return
         imageExecutor.execute {
             val bitmap = try {
@@ -73,7 +80,7 @@ object LuxuryNotifications {
                 null
             } ?: return@execute
             try {
-                notifyNews(appContext, id, title, body, summary, bitmap, onlyAlertOnce = true)
+                notifyNews(appContext, id, title, body, summary, bitmap, newsId, newsLink, onlyAlertOnce = true)
             } catch (_: Exception) {
                 // تحديث تعذّر (صلاحية ملغاة مثلاً)؛ الإشعار الأول باقٍ.
             }
@@ -87,6 +94,8 @@ object LuxuryNotifications {
         body: String,
         summary: String,
         picture: Bitmap?,
+        newsId: String?,
+        newsLink: String?,
         onlyAlertOnce: Boolean
     ) {
         val manager =
@@ -95,7 +104,7 @@ object LuxuryNotifications {
             manager,
             channelId = "football_news",
             name = "✦ أخبار كرة القدم",
-            description = "أخبار أنديتك المختارة بصورة الخبر وتفاصيله",
+            description = "أخبار أنديتك المختارة بعناوينها وصورها",
             importance = NotificationManager.IMPORTANCE_DEFAULT,
             vibration = NEWS_VIBRATION
         )
@@ -109,7 +118,9 @@ object LuxuryNotifications {
             category = Notification.CATEGORY_SOCIAL,
             priority = Notification.PRIORITY_DEFAULT,
             vibration = NEWS_VIBRATION,
-            onlyAlertOnce = onlyAlertOnce
+            onlyAlertOnce = onlyAlertOnce,
+            newsId = newsId,
+            newsLink = newsLink
         )
         applyPictureOrText(context, builder, title, body, summary, picture)
         manager.notify(id, builder.build())
@@ -187,10 +198,16 @@ object LuxuryNotifications {
         category: String,
         priority: Int,
         vibration: LongArray,
-        onlyAlertOnce: Boolean
+        onlyAlertOnce: Boolean,
+        newsId: String? = null,
+        newsLink: String? = null
     ): Notification.Builder {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            // ضغط إشعار الخبر يحمل معرّفه ورابطه ليُفتح قارئه داخل
+            // التطبيق؛ لا يظهر أيٌّ منهما نصاً في الإشعار.
+            if (!newsId.isNullOrBlank()) putExtra(EXTRA_NEWS_ID, newsId)
+            if (!newsLink.isNullOrBlank()) putExtra(EXTRA_NEWS_LINK, newsLink)
         }
         val pending = PendingIntent.getActivity(
             context,
@@ -207,9 +224,13 @@ object LuxuryNotifications {
         builder
             .setSmallIcon(R.drawable.ic_notification_aram)
             .setContentTitle(title)
-            .setContentText(body.lineSequence().firstOrNull() ?: body)
-            .setSubText(summary.ifBlank { "Aram TV ✦" })
             .setTicker(title)
+        // متن/ملخص فارغان (إشعار خبر بالعنوان فقط) لا يُعرضان أصلاً،
+        // فلا سطر إضافي تحت العنوان الرئيسي.
+        if (body.isNotBlank()) {
+            builder.setContentText(body.lineSequence().firstOrNull() ?: body)
+        }
+        if (summary.isNotBlank()) builder.setSubText(summary)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setCategory(category)
@@ -231,10 +252,9 @@ object LuxuryNotifications {
     }
 
     /**
-     * صورة حقيقية كبيرة بما يكفي: BigPicture بعنوان الإشعار وملخص
-     * متنه. صورة صغيرة: أيقونة جانبية فقط مع BigText. بلا صورة:
-     * أيقونة التطبيق مرسومة (تعمل حتى مع الأيقونة التكيفية) مع
-     * BigText كامل.
+     * صورة حقيقية كبيرة بما يكفي: BigPicture بعنوان الإشعار فقط.
+     * متن فارغ (خبر): لا BigText ولا ملخص، العنوان والصورة فقط.
+     * متن موجود (مباراة): BigText كامل كما هو.
      */
     private fun applyPictureOrText(
         context: Context,
@@ -246,23 +266,25 @@ object LuxuryNotifications {
     ) {
         if (picture != null && picture.width >= 320 && picture.height >= 180) {
             builder.setLargeIcon(picture)
-            builder.setStyle(
-                Notification.BigPictureStyle()
-                    .bigPicture(picture)
-                    .bigLargeIcon(null as Bitmap?)
-                    .setBigContentTitle(title)
-                    .setSummaryText(body.replace('\n', ' ').take(220))
-            )
+            val style = Notification.BigPictureStyle()
+                .bigPicture(picture)
+                .bigLargeIcon(null as Bitmap?)
+                .setBigContentTitle(title)
+            if (body.isNotBlank()) {
+                style.setSummaryText(body.replace('\n', ' ').take(220))
+            }
+            builder.setStyle(style)
             return
         }
         val large = picture ?: appIconBitmap(context)
         if (large != null) builder.setLargeIcon(large)
-        builder.setStyle(
-            Notification.BigTextStyle()
+        if (body.isNotBlank()) {
+            val style = Notification.BigTextStyle()
                 .bigText(body)
                 .setBigContentTitle(title)
-                .setSummaryText(summary.ifBlank { "Aram TV ✦" })
-        )
+            if (summary.isNotBlank()) style.setSummaryText(summary)
+            builder.setStyle(style)
+        }
     }
 
     /** رسم أيقونة التطبيق (تكيفية أو عادية) صورةً جانبية للإشعار. */
