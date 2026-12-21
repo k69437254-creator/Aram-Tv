@@ -60,10 +60,16 @@ class AssistantPlayer {
   const AssistantPlayer({
     required this.arabicName,
     required this.aliases,
+    this.englishName,
   });
 
   final String arabicName;
   final List<String> aliases;
+
+  /// الاسم الإنجليزي الكامل الشائع (بلا علامات تشكيل لاتينية) لبناء
+  /// روابط صفحات إحصائيات اللاعبين المفتوحة والتحقق من هوية الصفحة؛
+  /// null إن لم يُعرف، فلا يُختلق اسم بحث.
+  final String? englishName;
 }
 
 class AssistantIntentResult {
@@ -106,44 +112,89 @@ class AssistantIntentClassifier {
   /// خبرهم يُجلب من أخبار التطبيق/الإنترنت ويُتحقق منه قبل عرضه.
   static const List<AssistantPlayer> players = <AssistantPlayer>[
     AssistantPlayer(
-        arabicName: 'مبابي', aliases: ['مبابي', 'امبابي', 'mbappe', 'mbappé']),
+        arabicName: 'مبابي',
+        englishName: 'Kylian Mbappe',
+        aliases: ['مبابي', 'امبابي', 'mbappe', 'mbappé']),
     AssistantPlayer(
         arabicName: 'فينيسيوس',
+        englishName: 'Vinicius Junior',
         aliases: ['فينيسيوس', 'فينيسيوس جونيور', 'vinicius', 'vini']),
     AssistantPlayer(
         arabicName: 'بيلينغهام',
+        englishName: 'Jude Bellingham',
         aliases: ['بيلينغهام', 'بيلنغهام', 'بلينغهام', 'bellingham']),
     AssistantPlayer(
         arabicName: 'لامين يامال',
+        englishName: 'Lamine Yamal',
         aliases: ['لامين يامال', 'يامال', 'لامين', 'lamine yamal', 'yamal']),
     AssistantPlayer(
-        arabicName: 'هالاند', aliases: ['هالاند', 'هالاندو', 'haaland']),
+        arabicName: 'هالاند',
+        englishName: 'Erling Haaland',
+        aliases: ['هالاند', 'هالاندو', 'haaland']),
     AssistantPlayer(
-        arabicName: 'محمد صلاح', aliases: ['محمد صلاح', 'صلاح', 'salah']),
-    AssistantPlayer(arabicName: 'كريستيانو رونالدو', aliases: [
-      'كريستيانو رونالدو',
-      'رونالدو',
-      'الدون',
-      'ronaldo',
-      'cristiano'
-    ]),
+        arabicName: 'محمد صلاح',
+        englishName: 'Mohamed Salah',
+        aliases: ['محمد صلاح', 'صلاح', 'salah']),
     AssistantPlayer(
-        arabicName: 'ميسي', aliases: ['ميسي', 'ليونيل ميسي', 'messi']),
+        arabicName: 'كريستيانو رونالدو',
+        englishName: 'Cristiano Ronaldo',
+        aliases: [
+          'كريستيانو رونالدو',
+          'رونالدو',
+          'الدون',
+          'ronaldo',
+          'cristiano'
+        ]),
     AssistantPlayer(
-        arabicName: 'ليفاندوفسكي', aliases: ['ليفاندوفسكي', 'lewandowski']),
-    AssistantPlayer(arabicName: 'رافينيا', aliases: ['رافينيا', 'raphinha']),
-    AssistantPlayer(arabicName: 'رودريغو', aliases: ['رودريغو', 'rodrygo']),
-    AssistantPlayer(arabicName: 'فالفيردي', aliases: ['فالفيردي', 'valverde']),
-    AssistantPlayer(arabicName: 'كورتوا', aliases: ['كورتوا', 'courtois']),
+        arabicName: 'ميسي',
+        englishName: 'Lionel Messi',
+        aliases: ['ميسي', 'ليونيل ميسي', 'messi']),
+    AssistantPlayer(
+        arabicName: 'ليفاندوفسكي',
+        englishName: 'Robert Lewandowski',
+        aliases: ['ليفاندوفسكي', 'lewandowski']),
+    AssistantPlayer(
+        arabicName: 'رافينيا',
+        englishName: 'Raphinha',
+        aliases: ['رافينيا', 'raphinha']),
+    AssistantPlayer(
+        arabicName: 'رودريغو',
+        englishName: 'Rodrygo',
+        aliases: ['رودريغو', 'rodrygo']),
+    AssistantPlayer(
+        arabicName: 'فالفيردي',
+        englishName: 'Federico Valverde',
+        aliases: ['فالفيردي', 'valverde']),
+    AssistantPlayer(
+        arabicName: 'كورتوا',
+        englishName: 'Thibaut Courtois',
+        aliases: ['كورتوا', 'courtois']),
     AssistantPlayer(
         arabicName: 'أرنولد',
+        englishName: 'Trent Alexander-Arnold',
         aliases: ['ارنولد', 'أرنولد', 'trent', 'alexander arnold']),
-    AssistantPlayer(arabicName: 'دي بروين', aliases: ['دي بروين', 'de bruyne']),
-    AssistantPlayer(arabicName: 'نيمار', aliases: ['نيمار', 'neymar']),
-    AssistantPlayer(arabicName: 'بنزيما', aliases: ['بنزيما', 'benzema']),
-    AssistantPlayer(arabicName: 'ساكا', aliases: ['ساكا', 'saka']),
-    AssistantPlayer(arabicName: 'بالمر', aliases: ['بالمر', 'palmer']),
-    AssistantPlayer(arabicName: 'رودري', aliases: ['رودري', 'rodri']),
+    AssistantPlayer(
+        arabicName: 'دي بروين',
+        englishName: 'Kevin De Bruyne',
+        aliases: ['دي بروين', 'de bruyne']),
+    AssistantPlayer(
+        arabicName: 'نيمار',
+        englishName: 'Neymar',
+        aliases: ['نيمار', 'neymar']),
+    AssistantPlayer(
+        arabicName: 'بنزيما',
+        englishName: 'Karim Benzema',
+        aliases: ['بنزيما', 'benzema']),
+    AssistantPlayer(
+        arabicName: 'ساكا',
+        englishName: 'Bukayo Saka',
+        aliases: ['ساكا', 'saka']),
+    AssistantPlayer(
+        arabicName: 'بالمر',
+        englishName: 'Cole Palmer',
+        aliases: ['بالمر', 'palmer']),
+    AssistantPlayer(
+        arabicName: 'رودري', englishName: 'Rodri', aliases: ['رودري', 'rodri']),
   ];
 
   /// دوريات مذكورة بالعربية → مفتاح جدول الترتيب.

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../sports/league_standings_service.dart';
+import 'assistant_cards.dart';
 import 'assistant_intent.dart';
 import 'assistant_teams.dart';
 import 'assistant_sports_facts.dart';
@@ -14,7 +15,9 @@ import 'gemini_key_pool.dart';
 /// 1) [AssistantSportsFacts] القائمة: جدول مباريات التطبيق + مصادر
 ///    نتائج عامة بلا مفتاح + جدول الترتيب القائم (نتائج أخيرة/قادمة/
 ///    ترتيب/إحصائيات مباراة/مسجلون/قنوات ناقلة من الجدول).
-/// 2) ويكيبيديا (REST summary، بلا مفتاح) لخلفية لاعب/نادٍ/دوري.
+/// 2) صفحات إحصائيات لاعبين مفتوحة بلا مفتاح (جلب HTML وتحليله:
+///    أرقام الموسم والمسيرة)، وويكيبيديا الإنجليزية (infobox) احتياطاً
+///    لأرقام الدوري/الدولي، والعربية (REST summary) لخلفية لاعب.
 /// 3) بحث إنترنت مُسند عبر [GeminiKeyPool.generateGroundedText] عند
 ///    الحاجة (إحصائيات لاعب هذا الموسم، عمل سينمائي ناقص البيانات)،
 ///    ولا يُقبل إلا بإسناد فعلي كما تضمنه تلك الدالة.
@@ -125,6 +128,7 @@ class AnalysisResult {
     required this.usedModel,
     this.groundedSources = const <String>[],
     this.fromCache = false,
+    this.comparisonCard,
   });
 
   final AnalysisKind kind;
@@ -141,6 +145,91 @@ class AnalysisResult {
   /// أسماء مصادر البحث المُسند إن استُعمل (منقّاة من المصادر الداخلية).
   final List<String> groundedSources;
   final bool fromCache;
+
+  /// بطاقة جدول مقارنة لاعبين/ناديين إن ثبتت أرقام الطرفين؛
+  /// null لأي تحليل آخر أو عند تعذر طرف (لا بطاقة ناقصة مضللة).
+  final AssistantComparisonCardData? comparisonCard;
+}
+
+/// أرقام لاعب مجلوبة فعلاً من صفحة إحصائيات مفتوحة و/أو infobox
+/// ويكيبيديا الإنجليزية و/أو بحث مُسند. كل حقل null يعني «غير مؤكد»
+/// ولا يُعرض ولا يُقارن أبداً.
+class _PlayerStats {
+  String? club;
+  String? position;
+  String? nationalTeam;
+  int? age;
+  String? height;
+
+  /// أرقام هذا الموسم بكل المسابقات (نادي + منتخب).
+  int? seasonApps;
+  int? seasonMinutes;
+  int? seasonGoals;
+  int? seasonAssists;
+  double? rating;
+
+  /// أرقام المسيرة كلها.
+  int? careerApps;
+  int? careerGoals;
+  int? careerAssists;
+  int? caps;
+  int? trophies;
+
+  /// احتياط ويكيبيديا: مجموع مباريات/أهداف الدوري بالمسيرة،
+  /// والمباريات/الأهداف الدولية — نطاق مختلف عن أرقام الموسم
+  /// فلا تُخلط معها في صف واحد.
+  int? leagueApps;
+  int? leagueGoals;
+  int? intlApps;
+  int? intlGoals;
+
+  /// مصادر البحث المُسند إن ساهم (منقّاة لاحقاً قبل العرض).
+  final List<String> groundedSources = <String>[];
+
+  int? get contributions => seasonGoals == null || seasonAssists == null
+      ? null
+      : seasonGoals! + seasonAssists!;
+
+  double? get minutesPerContribution {
+    final total = contributions;
+    if (total == null || total <= 0 || seasonMinutes == null) return null;
+    return seasonMinutes! / total;
+  }
+
+  int? get internationalApps => caps ?? intlApps;
+
+  bool get hasSeasonCore =>
+      seasonApps != null && seasonGoals != null && seasonAssists != null;
+
+  /// حد أدنى لبناء صفوف مقارنة رقمية صادقة لهذا الطرف.
+  bool get hasNumericCore =>
+      hasSeasonCore ||
+      (careerGoals != null && careerAssists != null) ||
+      (leagueApps != null && leagueGoals != null);
+
+  /// يملأ الحقول الناقصة فقط من [other]؛ الموجود لا يُستبدل.
+  void fillFrom(_PlayerStats other) {
+    club ??= other.club;
+    position ??= other.position;
+    nationalTeam ??= other.nationalTeam;
+    age ??= other.age;
+    height ??= other.height;
+    seasonApps ??= other.seasonApps;
+    seasonMinutes ??= other.seasonMinutes;
+    seasonGoals ??= other.seasonGoals;
+    seasonAssists ??= other.seasonAssists;
+    rating ??= other.rating;
+    careerApps ??= other.careerApps;
+    careerGoals ??= other.careerGoals;
+    careerAssists ??= other.careerAssists;
+    caps ??= other.caps;
+    trophies ??= other.trophies;
+    leagueApps ??= other.leagueApps;
+    leagueGoals ??= other.leagueGoals;
+    intlApps ??= other.intlApps;
+    intlGoals ??= other.intlGoals;
+    groundedSources.addAll(other.groundedSources);
+  }
 }
 
 typedef AnalysisResultFn = Future<SportsResultFact?> Function(
@@ -200,6 +289,8 @@ class AssistantAnalysis {
       <String, (DateTime, List<String>, List<String>)>{};
   final Map<String, (DateTime, AnalysisResult)> _resultCache =
       <String, (DateTime, AnalysisResult)>{};
+  final Map<String, (DateTime, _PlayerStats?)> _playerStatsCache =
+      <String, (DateTime, _PlayerStats?)>{};
 
   // ------------------------------------------------------------------
   // كشف الطلب
@@ -405,6 +496,69 @@ class AssistantAnalysis {
     return hits.map((h) => h.$2).take(2).toList(growable: false);
   }
 
+  static const Set<String> _unknownNameStopWords = <String>{
+    'the',
+    'best',
+    'player',
+    'players',
+    'stats',
+    'stat',
+    'football',
+    'season',
+    'career',
+    'goals',
+    'who',
+    'is',
+    'better',
+    'compare',
+    'comparison',
+  };
+
+  /// زوج أسماء لاتينية غير معروفة من صيغة مقارنة صريحة حصراً:
+  /// «قارن بين harry kane و son heung-min» أو «harry kane vs son».
+  /// كل اسم 1-4 كلمات لاتينية؛ غير ذلك null.
+  List<AssistantPlayer>? _unknownEnglishPair(String normalized) {
+    const namePattern = r"([a-z][a-z'\-]+(?: [a-z][a-z'\-]+){0,3})";
+    final patterns = <RegExp>[
+      RegExp('قارن بين $namePattern و $namePattern'),
+      RegExp('مقارنه بين $namePattern و $namePattern'),
+      RegExp('$namePattern vs $namePattern'),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(normalized);
+      if (match == null) continue;
+      final first = _cleanUnknownName(match.group(1)!);
+      final second = _cleanUnknownName(match.group(2)!);
+      if (first == null || second == null || first == second) continue;
+      return <AssistantPlayer>[
+        AssistantPlayer(
+            arabicName: first,
+            englishName: first,
+            aliases: <String>[first.toLowerCase()]),
+        AssistantPlayer(
+            arabicName: second,
+            englishName: second,
+            aliases: <String>[second.toLowerCase()]),
+      ];
+    }
+    return null;
+  }
+
+  String? _cleanUnknownName(String raw) {
+    final words = raw
+        .split(' ')
+        .where((w) => w.isNotEmpty && !_unknownNameStopWords.contains(w))
+        .toList(growable: false);
+    if (words.isEmpty || words.length > 4) return null;
+    if (words.any((w) => w.replaceAll(RegExp(r"['\-]"), '').length < 2)) {
+      return null;
+    }
+    // تكبير أول حرف فقط: «Heung-min» لا «Heung-Min».
+    String titleWord(String word) =>
+        word.isEmpty ? word : '${word[0].toUpperCase()}${word.substring(1)}';
+    return words.map(titleWord).join(' ');
+  }
+
   /// كشف طلب تحليل/مقارنة من نص (مطبّع أو خام). يعيد null إن لم يكن
   /// الطلب تحليلاً صريحاً أو لم يُعرف موضوعه — لا سرقة لقصد آخر.
   AnalysisRequest? detect(
@@ -469,6 +623,16 @@ class AssistantAnalysis {
         teams: teams,
       );
     }
+    // اسمان إنجليزيان غير معروفين بصيغة صريحة «قارن بين X و Y» أو
+    // «X vs Y» فقط، وبعد استبعاد المعروفين/الأندية/الدوريات/السينما
+    // حتى لا تُسرق قصد آخر؛ هوية كل اسم تُتحقق من صفحته قبل أي رقم.
+    final unknownPair = _unknownEnglishPair(normalized);
+    if (unknownPair != null) {
+      return AnalysisRequest(
+          kind: AnalysisKind.playerComparison,
+          rawText: text,
+          players: unknownPair);
+    }
     if (players.length == 1 && teams.isEmpty) {
       return AnalysisRequest(
           kind: AnalysisKind.player, rawText: text, players: players);
@@ -519,7 +683,27 @@ class AssistantAnalysis {
         usedModel: r.usedModel,
         groundedSources: r.groundedSources,
         fromCache: true,
+        comparisonCard: r.comparisonCard,
       );
+    }
+
+    // مقارنتا اللاعبين/الأندية: بطاقة جدول بأرقام مثبتة وخلاصة محلية
+    // محسوبة منها (بلا نموذج وبلا حصة)، أو اعتراف صادق عند تعذر طرف.
+    if (request.kind == AnalysisKind.playerComparison &&
+        request.players.length >= 2) {
+      final result = await _playerComparisonResult(request);
+      _resultCache[cacheKey] = (_now(), result);
+      return result;
+    }
+    if (request.kind == AnalysisKind.teamComparison &&
+        request.teams.length >= 2) {
+      final result = await _teamComparisonResult(request);
+      if (result != null) {
+        _resultCache[cacheKey] = (_now(), result);
+        return result;
+      }
+      // تعذر جدول أحد الناديين: يسقط للتحليل العام بالحقائق المتاحة
+      // أدناه بدل بطاقة ناقصة مضللة.
     }
 
     final (facts, groundedSources) = await _gatherFacts(request);
@@ -697,6 +881,32 @@ class AssistantAnalysis {
     return buffer.toString();
   }
 
+  /// صف الفريق بعينه من جدول دوريه بأفضل مطابقة اسم؛ null إن لم
+  /// يطابق أي صف (لا يُنسب مركز فريق آخر له أبداً).
+  LeagueStandingEntry? _bestStandingEntry(
+      AssistantTeam team, List<LeagueStandingEntry> entries) {
+    LeagueStandingEntry? entry;
+    var bestScore = -1;
+    for (final candidate in entries) {
+      final score = team.standingsMatchScore(candidate.teamName);
+      if (score > bestScore) {
+        bestScore = score;
+        entry = candidate;
+      }
+    }
+    return bestScore >= 0 ? entry : null;
+  }
+
+  /// (صف الترتيب، متصدر الدوري) لفريق من جدول دوريه الحي القائم.
+  Future<(LeagueStandingEntry?, LeagueStandingEntry?)> _standingEntryFor(
+      AssistantTeam team) async {
+    final leagueKey = team.leagueKey;
+    if (leagueKey == null) return (null, null);
+    final entries = await _standingsFor(leagueKey);
+    if (entries.isEmpty) return (null, null);
+    return (_bestStandingEntry(team, entries), entries.first);
+  }
+
   /// حقائق فريق: ترتيبه بعينه، آخر نتيجة، القادمة، إحصائيات آخر مباراة.
   Future<List<String>> _teamFacts(AssistantTeam team,
       {bool includeNext = true}) async {
@@ -711,16 +921,8 @@ class AssistantAnalysis {
     ]);
     final entries = results[0] as List<LeagueStandingEntry>?;
     if (entries != null && entries.isNotEmpty && leagueKey != null) {
-      LeagueStandingEntry? entry;
-      var bestScore = -1;
-      for (final candidate in entries) {
-        final score = team.standingsMatchScore(candidate.teamName);
-        if (score > bestScore) {
-          bestScore = score;
-          entry = candidate;
-        }
-      }
-      if (entry != null && bestScore >= 0) {
+      final entry = _bestStandingEntry(team, entries);
+      if (entry != null) {
         final leader = entries.first;
         final gap = leader.points - entry.points;
         facts.add('${team.arabicName} بالمركز ${entry.rank} في '
@@ -798,21 +1000,29 @@ class AssistantAnalysis {
     return facts;
   }
 
-  /// حقائق لاعب: خلفية ويكيبيديا بلا مفتاح + بحث مُسند للموسم الحالي.
+  /// حقائق لاعب: أرقام صفحات إحصائيات مفتوحة بلا مفتاح أولاً،
+  /// وخلفية ويكيبيديا العربية، وبحث مُسند فقط عند نقص الأرقام
+  /// (ترشيداً لحصة المفاتيح) أو لغياب أي حقيقة.
   Future<(List<String>, List<String>)> _playerFacts(
       AssistantPlayer player) async {
     final facts = <String>[];
     final sources = <String>[];
+    final stats = await _playerStats(player);
+    if (stats != null && stats.hasNumericCore) {
+      facts.add(_playerStatsFactLine(player, stats));
+    }
     final wiki = await _wikipediaSummary(player.arabicName);
     if (wiki != null) facts.add('${player.arabicName}: $wiki');
-    final grounded = await _grounded(
-        'ابحث عن اللاعب ${player.arabicName} هذا الموسم: ناديه الحالي، '
-        'عدد أهدافه وصناعاته ومبارياته إن توفرت بأرقام مؤكدة، وآخر '
-        'أخباره المهمة. أجب بالعربية باختصار، ولا تذكر رقماً غير مؤكد.');
-    if (grounded != null) {
-      facts.add('معلومات بحث مُسند عن ${player.arabicName}: '
-          '${grounded.text.trim()}');
-      sources.addAll(grounded.sourceNames);
+    if (stats == null || !stats.hasNumericCore) {
+      final grounded = await _grounded(
+          'ابحث عن اللاعب ${player.arabicName} هذا الموسم: ناديه الحالي، '
+          'عدد أهدافه وصناعاته ومبارياته إن توفرت بأرقام مؤكدة، وآخر '
+          'أخباره المهمة. أجب بالعربية باختصار، ولا تذكر رقماً غير مؤكد.');
+      if (grounded != null) {
+        facts.add('معلومات بحث مُسند عن ${player.arabicName}: '
+            '${grounded.text.trim()}');
+        sources.addAll(grounded.sourceNames);
+      }
     }
     return (facts, sources);
   }
@@ -837,6 +1047,1026 @@ class AssistantAnalysis {
   }
 
   // ------------------------------------------------------------------
+  // أرقام اللاعبين: صفحات إحصائيات مفتوحة بلا مفتاح + احتياطات
+  // ------------------------------------------------------------------
+
+  String _playerStatsFactLine(AssistantPlayer player, _PlayerStats stats) {
+    final parts = <String>[];
+    final club = stats.club == null ? null : _arabicClubName(stats.club!);
+    parts.add('${player.arabicName}${club == null ? '' : ' ($club)'}');
+    if (stats.hasSeasonCore) {
+      parts.add('هذا الموسم ${stats.seasonApps} مباراة'
+          '${stats.seasonMinutes == null ? '' : ' و${stats.seasonMinutes} دقيقة'}، '
+          '${stats.seasonGoals} هدف و${stats.seasonAssists} صناعة'
+          '${stats.rating == null ? '' : '، تقييمه ${stats.rating!.toStringAsFixed(2)}'}');
+    }
+    if (stats.careerGoals != null && stats.careerAssists != null) {
+      parts.add('بالمسيرة ${stats.careerGoals} هدف و'
+          '${stats.careerAssists} صناعة'
+          '${stats.internationalApps == null ? '' : ' و${stats.internationalApps} مباراة دولية'}'
+          '${stats.trophies == null ? '' : ' و${stats.trophies} لقب'}');
+    } else if (stats.leagueApps != null && stats.leagueGoals != null) {
+      parts.add('بالدوري عبر مسيرته ${stats.leagueApps} مباراة و'
+          '${stats.leagueGoals} هدف'
+          '${stats.internationalApps == null ? '' : '، ودولياً ${stats.internationalApps} مباراة'}'
+          '${stats.intlGoals == null ? '' : ' و${stats.intlGoals} هدف'}');
+    }
+    return parts.join(': ');
+  }
+
+  /// أرقام لاعب من صفحات مفتوحة بلا مفتاح، بكاش قصير ومهلات:
+  /// صفحة إحصائيات موسم/مسيرة أولاً، ثم infobox ويكيبيديا الإنجليزية
+  /// عند النقص، ثم بحث مُسند مقيد بصيغة صارمة إن سُمح ولسّا ناقصاً.
+  Future<_PlayerStats?> _playerStats(
+    AssistantPlayer player, {
+    bool allowGrounded = false,
+  }) async {
+    final key = (player.englishName ?? player.arabicName).toLowerCase();
+    final cached = _playerStatsCache[key];
+    _PlayerStats? stats;
+    if (cached != null && _now().difference(cached.$1) < cacheTtl) {
+      stats = cached.$2;
+    } else {
+      stats = await _futbalyStats(player);
+      if (stats == null || !stats.hasSeasonCore || stats.club == null) {
+        final wiki = await _wikipediaInfoboxStats(player);
+        if (wiki != null) {
+          if (stats == null) {
+            stats = wiki;
+          } else {
+            stats.fillFrom(wiki);
+          }
+        }
+      }
+      _playerStatsCache[key] = (_now(), stats);
+    }
+    if (allowGrounded && (stats == null || !stats.hasNumericCore)) {
+      final grounded = await _groundedPlayerStats(player);
+      if (grounded != null) {
+        if (stats == null) {
+          stats = grounded;
+        } else {
+          stats.fillFrom(grounded);
+        }
+        _playerStatsCache[key] = (_now(), stats);
+      }
+    }
+    return stats;
+  }
+
+  Future<String?> _fetchPage(String host, String path,
+      {Map<String, String>? query}) async {
+    try {
+      final uri = Uri.https(host, path, query);
+      final body = await _fetchJson(uri).timeout(factTimeout);
+      return body.trim().isEmpty ? null : body;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<String> _slugCandidates(String englishName) {
+    final folded = _accentFold(englishName);
+    final tokens = folded.split(' ').where((t) => t.isNotEmpty).toList();
+    if (tokens.isEmpty) return const <String>[];
+    final candidates = <String>[tokens.join('-')];
+    if (tokens.length >= 2) {
+      final last = tokens.last;
+      if (last.length >= 4 && last != 'junior') candidates.add(last);
+      final first = tokens.first;
+      if (tokens.length == 2 && first.length >= 5) candidates.add(first);
+    }
+    return candidates.toSet().toList(growable: false);
+  }
+
+  Future<_PlayerStats?> _futbalyStats(AssistantPlayer player) async {
+    final englishName = player.englishName;
+    if (englishName == null || englishName.trim().isEmpty) return null;
+    for (final slug in _slugCandidates(englishName)) {
+      final body = await _fetchPage('futbaly.com', '/players/$slug');
+      if (body == null) continue;
+      final stats = _parseFutbalyPage(body, englishName);
+      if (stats != null) return stats;
+    }
+    return null;
+  }
+
+  /// تحليل صفحة لاعب منظمة: جملة موسم «made X appearances ... played
+  /// Y minutes ... with G goals and A assists ... average match
+  /// rating» وجملة مسيرة «Across his career he has X appearances,
+  /// G goals and A assists, C caps ... T trophies» ونادٍ/مركز/منتخب.
+  /// تُرفض الصفحة إن لم يظهر اسم اللاعب بمقدمتها أو أرقامها غير معقولة.
+  _PlayerStats? _parseFutbalyPage(String html, String englishName) {
+    final text = _stripHtml(html);
+    if (!_identityInHead(text, englishName)) return null;
+    final stats = _PlayerStats();
+
+    final intro = RegExp(
+      r'\(([^,()]{2,40}),\s*([^()]{2,40})\)\s+plays for\s+(.+?)\s+in the\s+[^.]+\.',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (intro != null) {
+      stats.position = _cleanName(intro.group(1));
+      stats.nationalTeam = _cleanName(intro.group(2));
+      stats.club = _cleanName(intro.group(3));
+    }
+
+    final season = RegExp(
+      r'This season (?:he|she) has made ([\d,]+) appearances?'
+      r'(?:\s*\([\d,]+ starts?\))?\s+and played ([\d,]+) minutes'
+      r'[^.]*?\bwith ([\d,]+) goals? and ([\d,]+) assists?',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (season != null) {
+      stats.seasonApps = _saneInt(_parseIntToken(season.group(1)), 0, 90);
+      stats.seasonMinutes = _saneInt(_parseIntToken(season.group(2)), 0, 10000);
+      stats.seasonGoals = _saneInt(_parseIntToken(season.group(3)), 0, 130);
+      stats.seasonAssists = _saneInt(_parseIntToken(season.group(4)), 0, 130);
+    } else {
+      final alt = RegExp(
+        r'has played ([\d,]+) minutes in ([\d,]+) appearances? this season'
+        r',?\s+with ([\d,]+) goals? and ([\d,]+) assists?',
+        caseSensitive: false,
+      ).firstMatch(text);
+      if (alt != null) {
+        stats.seasonMinutes = _saneInt(_parseIntToken(alt.group(1)), 0, 10000);
+        stats.seasonApps = _saneInt(_parseIntToken(alt.group(2)), 0, 90);
+        stats.seasonGoals = _saneInt(_parseIntToken(alt.group(3)), 0, 130);
+        stats.seasonAssists = _saneInt(_parseIntToken(alt.group(4)), 0, 130);
+      }
+    }
+    final rating = RegExp(r'average match rating is\s*(\d+(?:\.\d+)?)',
+            caseSensitive: false)
+        .firstMatch(text);
+    if (rating != null) {
+      final value = double.tryParse(rating.group(1)!);
+      if (value != null && value >= 4 && value <= 10) stats.rating = value;
+    }
+
+    final career = RegExp(
+      r'Across (?:his|her) career (?:he|she) has ([\d,]+) appearances?,'
+      r'\s*([\d,]+) goals? and ([\d,]+) assists?'
+      r'(?:,\s*([\d,]+) caps? for ([^,.]+?))?'
+      r'(?:\s+and ([\d,]+) troph(?:y|ies))?\.',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (career != null) {
+      stats.careerApps = _saneInt(_parseIntToken(career.group(1)), 0, 1600);
+      stats.careerGoals = _saneInt(_parseIntToken(career.group(2)), 0, 1300);
+      stats.careerAssists = _saneInt(_parseIntToken(career.group(3)), 0, 900);
+      stats.caps = _saneInt(_parseIntToken(career.group(4)), 0, 260);
+      stats.nationalTeam ??= _cleanName(career.group(5));
+      stats.trophies = _saneInt(_parseIntToken(career.group(6)), 0, 80);
+    }
+
+    return stats.hasNumericCore ? stats : null;
+  }
+
+  /// احتياط ويكيبيديا الإنجليزية: infobox (النادي الحالي/المركز/
+  /// العمر/الطول/مباريات وأهداف الدوري والدولي بالمسيرة) عبر API
+  /// عام بلا مفتاح يعيد HTML القسم الأول فقط.
+  Future<_PlayerStats?> _wikipediaInfoboxStats(AssistantPlayer player) async {
+    final englishName = player.englishName;
+    if (englishName == null || englishName.trim().isEmpty) return null;
+    final body = await _fetchPage('en.wikipedia.org', '/w/api.php', query: {
+      'action': 'parse',
+      'page': englishName,
+      'prop': 'text',
+      'section': '0',
+      'format': 'json',
+      'redirects': '1',
+    });
+    if (body == null) return null;
+    var html = body;
+    if (body.trimLeft().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(body);
+        final text = decoded is Map ? decoded['parse'] : null;
+        final inner = text is Map ? text['text'] : null;
+        final value = inner is Map ? inner['*'] : null;
+        if (value is! String || value.isEmpty) return null;
+        html = value;
+      } catch (_) {
+        return null;
+      }
+    }
+    return _parseWikipediaInfobox(html, englishName);
+  }
+
+  _PlayerStats? _parseWikipediaInfobox(String html, String englishName) {
+    final text = _stripHtml(html);
+    if (!_identityInHead(text, englishName, headLength: 9000)) return null;
+    final stats = _PlayerStats();
+    String? section;
+    var leagueApps = 0;
+    var leagueGoals = 0;
+    var leagueRows = 0;
+    var intlApps = 0;
+    var intlGoals = 0;
+    var intlRows = 0;
+
+    for (final rowMatch
+        in RegExp(r'<tr[^>]*>(.*?)</tr>', dotAll: true, caseSensitive: false)
+            .allMatches(html)) {
+      final cells = RegExp(r'<t[hd][^>]*>(.*?)</t[hd]>',
+              dotAll: true, caseSensitive: false)
+          .allMatches(rowMatch.group(1)!)
+          .map((c) => _stripHtml(c.group(1)!))
+          .toList(growable: false);
+      if (cells.isEmpty) continue;
+      if (cells.length == 1) {
+        final header = cells.first.toLowerCase();
+        section = header == 'senior career'
+            ? 'senior'
+            : header == 'national team'
+                ? 'national'
+                : null;
+        continue;
+      }
+      if (cells.length == 2) {
+        final label = cells[0].toLowerCase();
+        final value = cells[1].replaceAll(RegExp(r'\[\d+\]'), '').trim();
+        if (label == 'current team') {
+          stats.club ??= _cleanName(value);
+        } else if (label.startsWith('position')) {
+          stats.position ??= _cleanName(value.split(',').first);
+        } else if (label == 'date of birth') {
+          final age = RegExp(r'age\s*(\d{1,2})').firstMatch(value);
+          stats.age ??= _saneInt(
+              age == null ? null : int.tryParse(age.group(1)!), 14, 65);
+        } else if (label == 'height') {
+          final height = RegExp(r'(\d\.\d{2})\s*m').firstMatch(value);
+          if (height != null) stats.height ??= '${height.group(1)} م';
+        }
+        continue;
+      }
+      if (cells.length >= 4 && section != null) {
+        final apps = _saneInt(_parseIntToken(cells[2]), 0, 900);
+        final goals = _saneInt(
+            _parseIntToken(cells[3].replaceAll(RegExp(r'[()]'), '')), 0, 700);
+        if (apps == null || goals == null) continue;
+        if (section == 'senior') {
+          leagueApps += apps;
+          leagueGoals += goals;
+          leagueRows++;
+        } else {
+          intlApps += apps;
+          intlGoals += goals;
+          intlRows++;
+          stats.nationalTeam ??= _cleanName(cells[1]);
+        }
+      }
+    }
+    if (leagueRows > 0) {
+      stats.leagueApps = _saneInt(leagueApps, 0, 1200);
+      stats.leagueGoals = _saneInt(leagueGoals, 0, 1000);
+      if (stats.leagueApps == null) stats.leagueGoals = null;
+    }
+    if (intlRows > 0) {
+      stats.intlApps = _saneInt(intlApps, 0, 260);
+      stats.intlGoals = _saneInt(intlGoals, 0, 200);
+      if (stats.intlApps == null) stats.intlGoals = null;
+    }
+    if (!stats.hasNumericCore && stats.club == null) return null;
+    return stats;
+  }
+
+  /// احتياط أخير: بحث مُسند بصيغة أسطر موسومة صارمة تُحلَّل أرقامها
+  /// وتُفحص معقوليتها؛ أي رقم خارج الصيغة لا يدخل البطاقة أبداً.
+  Future<_PlayerStats?> _groundedPlayerStats(AssistantPlayer player) async {
+    final who = player.englishName == null
+        ? player.arabicName
+        : '${player.arabicName} (${player.englishName})';
+    final reply = await _grounded(
+        'ابحث عن اللاعب $who وأجب بالعربية بهذه الأسطر فقط، واكتب '
+        '«غير مؤكد» بدل أي قيمة لا تجدها مؤكدة، ولا تخمّن أبداً:\n'
+        'النادي: اسم ناديه الحالي\n'
+        'المركز: مركزه\n'
+        'مباريات هذا الموسم: عدد مبارياته بكل المسابقات مع النادي والمنتخب\n'
+        'أهداف هذا الموسم: عدد أهدافه بكل المسابقات\n'
+        'صناعات هذا الموسم: عدد صناعاته بكل المسابقات\n'
+        'مباريات دولية: مجموع مبارياته مع منتخبه\n'
+        'ألقاب: مجموع ألقابه الرسمية');
+    if (reply == null) return null;
+    final text = _latinDigits(reply.text);
+    final stats = _PlayerStats()
+      ..club = _groundedLine(text, 'النادي')
+      ..position = _groundedLine(text, 'المركز')
+      ..seasonApps = _groundedInt(text, 'مباريات هذا الموسم', 0, 90)
+      ..seasonGoals = _groundedInt(text, 'أهداف هذا الموسم', 0, 130)
+      ..seasonAssists = _groundedInt(text, 'صناعات هذا الموسم', 0, 130)
+      ..caps = _groundedInt(text, 'مباريات دولية', 0, 260)
+      ..trophies = _groundedInt(text, 'ألقاب', 0, 80)
+      ..groundedSources.addAll(reply.sourceNames);
+    if (stats.seasonGoals == null ||
+        (stats.seasonApps == null && stats.seasonAssists == null)) {
+      return null;
+    }
+    return stats;
+  }
+
+  String? _groundedLine(String text, String label) {
+    final match = RegExp('$label\\s*[:：]\\s*([^\\n]+)').firstMatch(text);
+    if (match == null) return null;
+    final value = match.group(1)!.replaceAll('*', '').trim();
+    if (value.isEmpty || value.contains('غير مؤكد') || value.length > 50) {
+      return null;
+    }
+    return value;
+  }
+
+  int? _groundedInt(String text, String label, int min, int max) {
+    final match = RegExp('$label\\s*[:：]\\s*([\\d,]+)').firstMatch(text);
+    if (match == null) return null;
+    return _saneInt(_parseIntToken(match.group(1)), min, max);
+  }
+
+  String _latinDigits(String text) {
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    var result = text;
+    for (var i = 0; i < arabic.length; i++) {
+      result = result.replaceAll(arabic[i], '$i');
+    }
+    return result;
+  }
+
+  bool _identityInHead(String text, String englishName,
+      {int headLength = 6000}) {
+    final folded = _accentFold(text);
+    final head =
+        folded.length > headLength ? folded.substring(0, headLength) : folded;
+    final name = _accentFold(englishName);
+    if (name.isEmpty) return false;
+    return ' $head '.contains(' $name ');
+  }
+
+  /// طيّ علامات لاتينية وأحرف كبيرة وترقيم لمقارنة الهوية والـslug.
+  String _accentFold(String text) {
+    var value = text.toLowerCase();
+    const accents = <String, String>{
+      'á': 'a',
+      'à': 'a',
+      'ä': 'a',
+      'â': 'a',
+      'ã': 'a',
+      'å': 'a',
+      'é': 'e',
+      'è': 'e',
+      'ë': 'e',
+      'ê': 'e',
+      'í': 'i',
+      'ì': 'i',
+      'ï': 'i',
+      'î': 'i',
+      'ó': 'o',
+      'ò': 'o',
+      'ö': 'o',
+      'ô': 'o',
+      'õ': 'o',
+      'ø': 'o',
+      'ú': 'u',
+      'ù': 'u',
+      'ü': 'u',
+      'û': 'u',
+      'ñ': 'n',
+      'ç': 'c',
+      'ß': 'ss',
+      'æ': 'ae',
+      'œ': 'oe',
+      'ğ': 'g',
+      'ş': 's',
+      'ı': 'i',
+      'ž': 'z',
+      'č': 'c',
+      'ć': 'c',
+      'š': 's',
+      'đ': 'd',
+      'ł': 'l',
+      'ř': 'r',
+      'ý': 'y',
+    };
+    accents.forEach((from, to) => value = value.replaceAll(from, to));
+    return value.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+  }
+
+  String _stripHtml(String html) {
+    var text = html
+        .replaceAll(
+            RegExp(r'<script\b[^>]*>.*?</script>',
+                dotAll: true, caseSensitive: false),
+            ' ')
+        .replaceAll(
+            RegExp(r'<style\b[^>]*>.*?</style>',
+                dotAll: true, caseSensitive: false),
+            ' ')
+        .replaceAll(RegExp(r'<[^>]+>'), ' ');
+    text = text
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'");
+    text = text.replaceAllMapped(RegExp(r'&#(\d+);'), (match) {
+      final code = int.tryParse(match.group(1)!);
+      return code == null ? ' ' : String.fromCharCode(code);
+    });
+    return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  int? _parseIntToken(String? token) {
+    if (token == null) return null;
+    return int.tryParse(token.replaceAll(',', '').trim());
+  }
+
+  int? _saneInt(int? value, int min, int max) =>
+      value == null || value < min || value > max ? null : value;
+
+  String? _cleanName(String? raw) {
+    if (raw == null) return null;
+    final value = raw
+        .replaceAll(RegExp(r'\[\d+\]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (value.isEmpty || value.length > 60) return null;
+    return value;
+  }
+
+  String _arabicClubName(String club) {
+    for (final team in assistantTeams) {
+      if (!team.isNationalTeam && team.matchesEnglishName(club)) {
+        return team.arabicName;
+      }
+    }
+    return club;
+  }
+
+  String _arabicNationalName(String country) {
+    const names = <String, String>{
+      'france': 'فرنسا',
+      'norway': 'النرويج',
+      'england': 'إنجلترا',
+      'spain': 'إسبانيا',
+      'portugal': 'البرتغال',
+      'argentina': 'الأرجنتين',
+      'brazil': 'البرازيل',
+      'germany': 'ألمانيا',
+      'netherlands': 'هولندا',
+      'belgium': 'بلجيكا',
+      'egypt': 'مصر',
+      'poland': 'بولندا',
+      'croatia': 'كرواتيا',
+      'italy': 'إيطاليا',
+      'uruguay': 'الأوروغواي',
+      'colombia': 'كولومبيا',
+      'senegal': 'السنغال',
+      'morocco': 'المغرب',
+      'algeria': 'الجزائر',
+      'tunisia': 'تونس',
+      'iraq': 'العراق',
+      'saudi arabia': 'السعودية',
+      'japan': 'اليابان',
+      'south korea': 'كوريا الجنوبية',
+      'korea republic': 'كوريا الجنوبية',
+      'united states': 'أمريكا',
+      'mexico': 'المكسيك',
+      'denmark': 'الدنمارك',
+      'sweden': 'السويد',
+      'austria': 'النمسا',
+      'switzerland': 'سويسرا',
+      'turkey': 'تركيا',
+      'türkiye': 'تركيا',
+      'wales': 'ويلز',
+      'scotland': 'اسكتلندا',
+      'ireland': 'إيرلندا',
+      'nigeria': 'نيجيريا',
+      'ghana': 'غانا',
+      'cameroon': 'الكاميرون',
+      'ivory coast': 'ساحل العاج',
+      'serbia': 'صربيا',
+      'ukraine': 'أوكرانيا',
+      'russia': 'روسيا',
+      'czech republic': 'التشيك',
+      'czechia': 'التشيك',
+      'hungary': 'هنغاريا',
+      'greece': 'اليونان',
+      'romania': 'رومانيا',
+      'slovakia': 'سلوفاكيا',
+      'slovenia': 'سلوفينيا',
+      'georgia': 'جورجيا',
+      'canada': 'كندا',
+      'australia': 'أستراليا',
+      'iran': 'إيران',
+      'qatar': 'قطر',
+      'united arab emirates': 'الإمارات',
+      'jordan': 'الأردن',
+      'lebanon': 'لبنان',
+      'syria': 'سوريا',
+      'palestine': 'فلسطين',
+      'kuwait': 'الكويت',
+      'oman': 'عُمان',
+      'bahrain': 'البحرين',
+      'yemen': 'اليمن',
+      'libya': 'ليبيا',
+      'sudan': 'السودان',
+    };
+    return names[country.trim().toLowerCase()] ?? country;
+  }
+
+  String _arabicPosition(String position) {
+    final key = position.trim().toLowerCase();
+    const names = <String, String>{
+      'forward': 'مهاجم',
+      'striker': 'مهاجم صريح',
+      'centre-forward': 'مهاجم صريح',
+      'center-forward': 'مهاجم صريح',
+      'second striker': 'مهاجم ثانٍ',
+      'winger': 'جناح',
+      'left winger': 'جناح أيسر',
+      'right winger': 'جناح أيمن',
+      'midfielder': 'وسط',
+      'attacking midfielder': 'وسط هجومي',
+      'central midfielder': 'وسط',
+      'defensive midfielder': 'وسط دفاعي',
+      'left midfielder': 'وسط أيسر',
+      'right midfielder': 'وسط أيمن',
+      'defender': 'مدافع',
+      'centre-back': 'قلب دفاع',
+      'center-back': 'قلب دفاع',
+      'full-back': 'ظهير',
+      'left-back': 'ظهير أيسر',
+      'right-back': 'ظهير أيمن',
+      'wing-back': 'ظهير جناح',
+      'goalkeeper': 'حارس مرمى',
+      'مهاجم': 'مهاجم',
+      'جناح': 'جناح',
+      'وسط': 'وسط',
+      'مدافع': 'مدافع',
+      'حارس مرمى': 'حارس مرمى',
+    };
+    return names[key] ?? position;
+  }
+
+  // ------------------------------------------------------------------
+  // بطاقة مقارنة اللاعبين
+  // ------------------------------------------------------------------
+
+  AssistantComparisonWinner _winner(num first, num second,
+      {bool lowerBetter = false}) {
+    if (first == second) return AssistantComparisonWinner.tie;
+    final firstWins = lowerBetter ? first < second : first > second;
+    return firstWins
+        ? AssistantComparisonWinner.first
+        : AssistantComparisonWinner.second;
+  }
+
+  Future<AnalysisResult> _playerComparisonResult(
+      AnalysisRequest request) async {
+    final first = request.players[0];
+    final second = request.players[1];
+    final both = await Future.wait(<Future<_PlayerStats?>>[
+      _playerStats(first, allowGrounded: true),
+      _playerStats(second, allowGrounded: true),
+    ]);
+    final a = both[0];
+    final b = both[1];
+    final facts = <String>[
+      if (a != null && a.hasNumericCore) _playerStatsFactLine(first, a),
+      if (b != null && b.hasNumericCore) _playerStatsFactLine(second, b),
+    ];
+    final sources = <String>[
+      ...?a?.groundedSources,
+      ...?b?.groundedSources,
+    ].map(_sanitize).where((s) => s.trim().isNotEmpty).toList(growable: false);
+
+    AnalysisResult honest(String text) => AnalysisResult(
+          kind: request.kind,
+          text: _sanitize(text),
+          factsUsed: List<String>.unmodifiable(
+              facts.map(_sanitize).toList(growable: false)),
+          usedModel: false,
+          groundedSources: sources,
+        );
+
+    if (a == null || b == null || !a.hasNumericCore || !b.hasNumericCore) {
+      final missing = <String>[
+        if (a == null || !a.hasNumericCore) first.arabicName,
+        if (b == null || !b.hasNumericCore) second.arabicName,
+      ];
+      final verified = facts.isEmpty ? '' : '\n${facts.join('\n')}';
+      return honest('حاولت أجلب أرقام مؤكدة عن ${first.arabicName} '
+          'و${second.arabicName} هسه، بس ما گدرت أتأكد من أرقام '
+          '${missing.join(' و')}، فما أبني لك جدول مقارنة ناقص يضللك '
+          'ولا أختلق أرقام.$verified\nجرّب بعد شوية وإن شاء الله تثبت.');
+    }
+
+    final rows = _playerComparisonRows(a, b);
+    final numericRows =
+        rows.where((r) => r.winner != AssistantComparisonWinner.none).length;
+    if (numericRows < 2) {
+      return honest('وصلتني أرقام ${first.arabicName} و${second.arabicName} '
+          'بس بنطاقات مختلفة ما تتقارن بعدل، فما أبني لك جدول مضلل.\n'
+          '${facts.join('\n')}');
+    }
+
+    final conclusion = _playerConclusion(first, second, a, b);
+    String? subtitleOf(_PlayerStats stats) {
+      final parts = <String>[
+        if (stats.club != null) _arabicClubName(stats.club!),
+        if (stats.position != null) _arabicPosition(stats.position!),
+      ];
+      return parts.isEmpty ? null : parts.join(' • ');
+    }
+
+    final card = AssistantComparisonCardData(
+      kind: AssistantComparisonKind.player,
+      title: 'مقارنة ${first.arabicName} و${second.arabicName}',
+      subtitle: a.hasSeasonCore && b.hasSeasonCore
+          ? 'أرقام هذا الموسم والمسيرة'
+          : 'أرقام المسيرة حتى آخر تحديث',
+      firstName: first.arabicName,
+      secondName: second.arabicName,
+      firstSubtitle: subtitleOf(a),
+      secondSubtitle: subtitleOf(b),
+      rows: rows,
+      conclusion: _sanitize(conclusion),
+      footnote: a.hasSeasonCore && b.hasSeasonCore
+          ? 'أرقام الموسم بكل المسابقات مع النادي والمنتخب حتى آخر تحديث.'
+          : 'الأرقام بنطاقها المكتوب بكل صف حتى آخر تحديث.',
+    );
+    return AnalysisResult(
+      kind: request.kind,
+      text: _sanitize('قارنت لك بين ${first.arabicName} '
+          'و${second.arabicName} بالأرقام الحالية، والجدول جوّه بيه '
+          'التفاصيل والخلاصة.'),
+      factsUsed: List<String>.unmodifiable(
+          facts.map(_sanitize).toList(growable: false)),
+      usedModel: false,
+      groundedSources: sources,
+      comparisonCard: card,
+    );
+  }
+
+  List<AssistantComparisonRow> _playerComparisonRows(
+      _PlayerStats a, _PlayerStats b) {
+    final rows = <AssistantComparisonRow>[];
+    void textRow(String label, String? first, String? second) {
+      if (first == null || second == null) return;
+      if (first.trim().isEmpty || second.trim().isEmpty) return;
+      rows.add(AssistantComparisonRow(
+          label: label, firstValue: first, secondValue: second));
+    }
+
+    void numericRow(String label, num? first, num? second,
+        {bool lowerBetter = false, String Function(num)? format}) {
+      if (first == null || second == null) return;
+      final fmt = format ?? (num v) => '${v.round()}';
+      rows.add(AssistantComparisonRow(
+        label: label,
+        firstValue: fmt(first),
+        secondValue: fmt(second),
+        winner: _winner(first, second, lowerBetter: lowerBetter),
+      ));
+    }
+
+    textRow('النادي', a.club == null ? null : _arabicClubName(a.club!),
+        b.club == null ? null : _arabicClubName(b.club!));
+    textRow('المركز', a.position == null ? null : _arabicPosition(a.position!),
+        b.position == null ? null : _arabicPosition(b.position!));
+    textRow(
+        'المنتخب',
+        a.nationalTeam == null ? null : _arabicNationalName(a.nationalTeam!),
+        b.nationalTeam == null ? null : _arabicNationalName(b.nationalTeam!));
+    textRow('العمر', a.age?.toString(), b.age?.toString());
+    textRow('الطول', a.height, b.height);
+    numericRow('مباريات هذا الموسم', a.seasonApps, b.seasonApps);
+    numericRow('دقائق هذا الموسم', a.seasonMinutes, b.seasonMinutes);
+    numericRow('أهداف هذا الموسم', a.seasonGoals, b.seasonGoals);
+    numericRow('صناعات هذا الموسم', a.seasonAssists, b.seasonAssists);
+    numericRow('مساهمات هذا الموسم', a.contributions, b.contributions);
+    numericRow(
+        'دقيقة لكل مساهمة', a.minutesPerContribution, b.minutesPerContribution,
+        lowerBetter: true);
+    numericRow('التقييم', a.rating, b.rating,
+        format: (v) => v.toStringAsFixed(2));
+    numericRow('أهداف المسيرة', a.careerGoals, b.careerGoals);
+    numericRow('صناعات المسيرة', a.careerAssists, b.careerAssists);
+    numericRow('مباريات دولية', a.internationalApps, b.internationalApps);
+    numericRow('ألقاب', a.trophies, b.trophies);
+    numericRow('مباريات الدوري بالمسيرة', a.leagueApps, b.leagueApps);
+    numericRow('أهداف الدوري بالمسيرة', a.leagueGoals, b.leagueGoals);
+    numericRow('أهداف دولية', a.intlGoals, b.intlGoals);
+    return rows;
+  }
+
+  /// خلاصة عراقية محسوبة محلياً من الأرقام نفسها: منو متفوق
+  /// تهديفاً وصناعة ومساهمة وكفاءة، وحكم مجمل بعدّ الجوانب.
+  String _playerConclusion(AssistantPlayer first, AssistantPlayer second,
+      _PlayerStats a, _PlayerStats b) {
+    final sentences = <String>[];
+    var firstWins = 0;
+    var secondWins = 0;
+    void tally(num? x, num? y, {bool lowerBetter = false}) {
+      if (x == null || y == null || x == y) return;
+      if (lowerBetter ? x < y : x > y) {
+        firstWins++;
+      } else {
+        secondWins++;
+      }
+    }
+
+    String lead(String label, num x, num y,
+        {String unit = '', bool lowerBetter = false}) {
+      if (x == y) return '$label متعادلين بـ${x.round()}$unit لكل واحد';
+      final leader = (lowerBetter ? x < y : x > y) ? first : second;
+      return '$label ${leader.arabicName} متقدم '
+          '(${x.round()}$unit مقابل ${y.round()}$unit)';
+    }
+
+    if (a.seasonGoals != null && b.seasonGoals != null) {
+      sentences.add(lead('تهديفياً هالموسم', a.seasonGoals!, b.seasonGoals!,
+          unit: ' هدف'));
+    }
+    if (a.seasonAssists != null && b.seasonAssists != null) {
+      sentences.add(lead('وبالصناعة', a.seasonAssists!, b.seasonAssists!,
+          unit: ' صناعة'));
+    }
+    if (a.contributions != null && b.contributions != null) {
+      sentences.add(lead(
+          'وبالمساهمات الكلية', a.contributions!, b.contributions!,
+          unit: ' مساهمة'));
+    }
+    final aMpc = a.minutesPerContribution;
+    final bMpc = b.minutesPerContribution;
+    if (aMpc != null && bMpc != null && (aMpc - bMpc).abs() >= 3) {
+      final leader = aMpc < bMpc ? first : second;
+      sentences.add('و${leader.arabicName} أكفأ بالوقت، يحتاج دقائق أقل '
+          'لكل مساهمة (${aMpc.round()} مقابل ${bMpc.round()} دقيقة)');
+    }
+    if (a.rating != null &&
+        b.rating != null &&
+        (a.rating! - b.rating!).abs() >= 0.05) {
+      final leader = a.rating! > b.rating! ? first : second;
+      sentences.add('وتقييم ${leader.arabicName} أعلى شوية '
+          '(${a.rating!.toStringAsFixed(2)} مقابل '
+          '${b.rating!.toStringAsFixed(2)})');
+    }
+    if (a.careerGoals != null && b.careerGoals != null) {
+      sentences.add(lead('وبأهداف المسيرة', a.careerGoals!, b.careerGoals!,
+          unit: ' هدف'));
+    }
+    if (a.trophies != null && b.trophies != null && a.trophies != b.trophies) {
+      sentences.add(lead('وبالألقاب', a.trophies!, b.trophies!, unit: ' لقب'));
+    }
+    if (sentences.isEmpty && a.leagueGoals != null && b.leagueGoals != null) {
+      sentences.add(lead(
+          'بأهداف الدوري عبر المسيرة', a.leagueGoals!, b.leagueGoals!,
+          unit: ' هدف'));
+      if (a.intlGoals != null && b.intlGoals != null) {
+        sentences.add(lead('وبالأهداف الدولية', a.intlGoals!, b.intlGoals!,
+            unit: ' هدف'));
+      }
+    }
+
+    tally(a.seasonGoals, b.seasonGoals);
+    tally(a.seasonAssists, b.seasonAssists);
+    tally(a.contributions, b.contributions);
+    tally(aMpc, bMpc, lowerBetter: true);
+    tally(a.rating, b.rating);
+    tally(a.careerGoals, b.careerGoals);
+    tally(a.trophies, b.trophies);
+    tally(a.leagueGoals, b.leagueGoals);
+    tally(a.intlGoals, b.intlGoals);
+
+    final String verdict;
+    if (firstWins == secondWins) {
+      verdict = 'بالمجمل متقاربين كلش، وكل واحد متفوق بجانب، '
+          'فالأفضلية تعتمد على شنو تفضّل أنت.';
+    } else {
+      final leader = firstWins > secondWins ? first : second;
+      final other = firstWins > secondWins ? second : first;
+      verdict = 'بالمجمل الأرقام الحالية تميل لـ${leader.arabicName}، '
+          'بس ${other.arabicName} يبقى قريب ومو بعيد عنه.';
+    }
+    return '${sentences.join('، ')}. $verdict';
+  }
+
+  // ------------------------------------------------------------------
+  // بطاقة مقارنة الأندية من بيانات الترتيب الحية القائمة
+  // ------------------------------------------------------------------
+
+  Future<AnalysisResult?> _teamComparisonResult(AnalysisRequest request) async {
+    final first = request.teams[0];
+    final second = request.teams[1];
+    final standings = await Future
+        .wait(<Future<(LeagueStandingEntry?, LeagueStandingEntry?)>>[
+      _standingEntryFor(first),
+      _standingEntryFor(second),
+    ]);
+    final a = standings[0].$1;
+    final b = standings[1].$1;
+    if (a == null || b == null) return null;
+
+    final lasts = await Future.wait(<Future<SportsResultFact?>>[
+      _resultFor(first),
+      _resultFor(second),
+    ]);
+    final nexts = await Future.wait(<Future<SportsResultFact?>>[
+      _nextMatchFor(first),
+      _nextMatchFor(second),
+    ]);
+
+    final rows = <AssistantComparisonRow>[];
+    void numericRow(String label, num firstValue, num secondValue,
+        {bool lowerBetter = false,
+        bool descriptive = false,
+        String Function(num)? format}) {
+      final fmt = format ?? (num v) => '${v.round()}';
+      rows.add(AssistantComparisonRow(
+        label: label,
+        firstValue: fmt(firstValue),
+        secondValue: fmt(secondValue),
+        winner: descriptive
+            ? AssistantComparisonWinner.none
+            : _winner(firstValue, secondValue, lowerBetter: lowerBetter),
+      ));
+    }
+
+    double pointsPerGame(LeagueStandingEntry e) =>
+        e.played == 0 ? 0 : e.points / e.played;
+    double winPercent(LeagueStandingEntry e) =>
+        e.played == 0 ? 0 : e.wins * 100 / e.played;
+    String signed(num v) => v > 0 ? '+${v.round()}' : '${v.round()}';
+
+    numericRow('المركز بالدوري', a.rank, b.rank, lowerBetter: true);
+    numericRow('النقاط', a.points, b.points);
+    numericRow('لعب', a.played, b.played, descriptive: true);
+    numericRow('فوز', a.wins, b.wins);
+    numericRow('تعادل', a.draws, b.draws, descriptive: true);
+    numericRow('خسارة', a.losses, b.losses, lowerBetter: true);
+    numericRow('فارق الأهداف', a.goalDifference, b.goalDifference,
+        format: signed);
+    numericRow('نقاط لكل مباراة', pointsPerGame(a), pointsPerGame(b),
+        format: (v) => v.toStringAsFixed(2));
+    numericRow('نسبة الفوز', winPercent(a), winPercent(b),
+        format: (v) => '${v.toStringAsFixed(0)}٪');
+
+    final lastA = lasts[0];
+    final lastB = lasts[1];
+    if (lastA != null && lastB != null && lastA.hasScore && lastB.hasScore) {
+      rows.add(AssistantComparisonRow(
+        label: 'آخر نتيجة',
+        firstValue: _shortResult(first, lastA),
+        secondValue: _shortResult(second, lastB),
+      ));
+    }
+    final nextA = nexts[0];
+    final nextB = nexts[1];
+    if (nextA != null && nextB != null) {
+      rows.add(AssistantComparisonRow(
+        label: 'المباراة القادمة',
+        firstValue: _shortNext(first, nextA),
+        secondValue: _shortNext(second, nextB),
+      ));
+    }
+
+    final sameLeague =
+        first.leagueKey != null && first.leagueKey == second.leagueKey;
+    final conclusion = _clubConclusion(first, second, a, b, sameLeague);
+    final facts = <String>[
+      '${first.arabicName} بالمركز ${a.rank} في '
+          '${leagueArabicNames[first.leagueKey] ?? first.leagueKey}: '
+          '${a.points} نقطة من ${a.played} مباراة',
+      '${second.arabicName} بالمركز ${b.rank} في '
+          '${leagueArabicNames[second.leagueKey] ?? second.leagueKey}: '
+          '${b.points} نقطة من ${b.played} مباراة',
+      if (lastA != null) _resultLine('آخر مباراة لـ${first.arabicName}', lastA),
+      if (lastB != null)
+        _resultLine('آخر مباراة لـ${second.arabicName}', lastB),
+      if (nextA != null)
+        _resultLine('المباراة القادمة لـ${first.arabicName}', nextA),
+      if (nextB != null)
+        _resultLine('المباراة القادمة لـ${second.arabicName}', nextB),
+    ];
+
+    final card = AssistantComparisonCardData(
+      kind: AssistantComparisonKind.club,
+      title: 'مقارنة ${first.arabicName} و${second.arabicName}',
+      subtitle: sameLeague
+          ? 'أرقام ${leagueArabicNames[first.leagueKey] ?? ''} الحالية'
+          : 'أرقام كل فريق بدوريه',
+      firstName: first.arabicName,
+      secondName: second.arabicName,
+      firstSubtitle: leagueArabicNames[first.leagueKey],
+      secondSubtitle: leagueArabicNames[second.leagueKey],
+      rows: rows,
+      conclusion: _sanitize(conclusion),
+      footnote: sameLeague
+          ? 'الأرقام حتى آخر تحديث لجدول الترتيب.'
+          : 'المركز والنقاط من دوري كل فريق، فالمقارنة الأعدل '
+              'بنقاط كل مباراة ونسبة الفوز.',
+    );
+    return AnalysisResult(
+      kind: request.kind,
+      text: _sanitize('قارنت لك بين ${first.arabicName} '
+          'و${second.arabicName} بأرقام الترتيب الحالية، والجدول جوّه '
+          'بيه التفاصيل والخلاصة.'),
+      factsUsed: List<String>.unmodifiable(
+          facts.map(_sanitize).toList(growable: false)),
+      usedModel: false,
+      comparisonCard: card,
+    );
+  }
+
+  String _shortResult(AssistantTeam team, SportsResultFact fact) {
+    final isHome = team.matchesEnglishName(fact.homeTeam);
+    final isAway = team.matchesEnglishName(fact.awayTeam);
+    if (!isHome && !isAway) {
+      return '${fact.homeTeam} ${fact.homeScore}-${fact.awayScore} '
+          '${fact.awayTeam}';
+    }
+    final own = isHome ? fact.homeScore! : fact.awayScore!;
+    final other = isHome ? fact.awayScore! : fact.homeScore!;
+    final opponent = isHome ? fact.awayTeam : fact.homeTeam;
+    final opponentArabic = _arabicClubName(opponent);
+    if (own > other) return 'فاز $own-$other على $opponentArabic';
+    if (own < other) return 'خسر $own-$other أمام $opponentArabic';
+    return 'تعادل $own-$other مع $opponentArabic';
+  }
+
+  String _shortNext(AssistantTeam team, SportsResultFact fact) {
+    final isHome = team.matchesEnglishName(fact.homeTeam);
+    final opponent = isHome ? fact.awayTeam : fact.homeTeam;
+    final when = _baghdadTime(fact.kickoffUtc).replaceAll(' بتوقيت بغداد', '');
+    return 'ضد ${_arabicClubName(opponent)} • $when';
+  }
+
+  String _clubConclusion(AssistantTeam first, AssistantTeam second,
+      LeagueStandingEntry a, LeagueStandingEntry b, bool sameLeague) {
+    double ppg(LeagueStandingEntry e) =>
+        e.played == 0 ? 0 : e.points / e.played;
+    double winPct(LeagueStandingEntry e) =>
+        e.played == 0 ? 0 : e.wins * 100 / e.played;
+    final sentences = <String>[];
+    if (sameLeague && a.rank != b.rank) {
+      final leader = a.rank < b.rank ? first : second;
+      sentences.add('بالترتيب ${leader.arabicName} متقدم '
+          '(المركز ${a.rank} مقابل ${b.rank}، '
+          '${a.points} نقطة مقابل ${b.points})');
+    }
+    final aPpg = ppg(a);
+    final bPpg = ppg(b);
+    if ((aPpg - bPpg).abs() >= 0.01) {
+      final leader = aPpg > bPpg ? first : second;
+      sentences.add('${leader.arabicName} يجمع نقاط أكثر بكل مباراة '
+          '(${aPpg.toStringAsFixed(2)} مقابل ${bPpg.toStringAsFixed(2)})');
+    } else {
+      sentences.add('متعادلين تقريباً بنقاط كل مباراة '
+          '(${aPpg.toStringAsFixed(2)} لكل واحد)');
+    }
+    if ((winPct(a) - winPct(b)).abs() >= 1) {
+      final leader = winPct(a) > winPct(b) ? first : second;
+      sentences.add('ونسبة فوز ${leader.arabicName} أعلى '
+          '(${winPct(a).toStringAsFixed(0)}٪ مقابل '
+          '${winPct(b).toStringAsFixed(0)}٪)');
+    }
+    if (a.goalDifference != b.goalDifference) {
+      final leader = a.goalDifference > b.goalDifference ? first : second;
+      sentences.add('وفارق أهداف ${leader.arabicName} أحسن '
+          '(${a.goalDifference >= 0 ? '+' : ''}${a.goalDifference} مقابل '
+          '${b.goalDifference >= 0 ? '+' : ''}${b.goalDifference})');
+    }
+    var firstWins = 0;
+    var secondWins = 0;
+    void tally(num x, num y, {bool lowerBetter = false}) {
+      if (x == y) return;
+      if (lowerBetter ? x < y : x > y) {
+        firstWins++;
+      } else {
+        secondWins++;
+      }
+    }
+
+    tally(aPpg, bPpg);
+    tally(winPct(a), winPct(b));
+    tally(a.goalDifference, b.goalDifference);
+    tally(a.losses, b.losses, lowerBetter: true);
+    if (sameLeague) tally(a.rank, b.rank, lowerBetter: true);
+    final String verdict;
+    if (firstWins == secondWins) {
+      verdict = 'بالمجمل متقاربين كلش بالأرقام الحالية، '
+          'وكل واحد متفوق بجانب.';
+    } else {
+      final leader = firstWins > secondWins ? first : second;
+      final other = firstWins > secondWins ? second : first;
+      verdict = 'بالمجمل أرقام هالموسم تميل لـ${leader.arabicName}، '
+          'بس ${other.arabicName} يبقى قريب ومو بعيد عنه.';
+    }
+    return '${sentences.join('، ')}. $verdict';
+  }
+
+  // ------------------------------------------------------------------
   // ويكيبيديا والبحث المُسند
   // ------------------------------------------------------------------
 
@@ -846,7 +2076,7 @@ class AssistantAnalysis {
       final request =
           await client.getUrl(uri).timeout(const Duration(seconds: 10));
       request.headers
-        ..set(HttpHeaders.acceptHeader, 'application/json')
+        ..set(HttpHeaders.acceptHeader, 'text/html,application/json')
         ..set(HttpHeaders.userAgentHeader, 'AramTV-Assistant/1.0');
       final response =
           await request.close().timeout(const Duration(seconds: 10));
@@ -856,7 +2086,8 @@ class AssistantAnalysis {
       }
       final bytes = <int>[];
       await for (final chunk in response.timeout(const Duration(seconds: 10))) {
-        if (bytes.length + chunk.length > 1024 * 1024) {
+        // صفحات HTML الإحصائية أكبر من ردود JSON؛ سقف محدود بعد.
+        if (bytes.length + chunk.length > 4 * 1024 * 1024) {
           throw const FormatException('Response too large.');
         }
         bytes.addAll(chunk);

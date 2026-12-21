@@ -16,6 +16,7 @@ import '../bein_sports_screen.dart';
 import '../cinema/cinema_details_screen.dart';
 import '../news/news_reader_screen.dart';
 import '../phone/player/phone_player_screen.dart';
+import 'assistant_comparison_card.dart';
 import 'assistant_link_card.dart';
 import 'assistant_typing.dart';
 import 'assistant_work_card.dart';
@@ -46,6 +47,7 @@ class _Message {
     this.workCards = const <AssistantWorkCardData>[],
     this.newsCard,
     this.linkCard,
+    this.comparisonCard,
   });
 
   final bool fromUser;
@@ -57,6 +59,7 @@ class _Message {
   final List<AssistantWorkCardData> workCards;
   final AssistantNewsCardData? newsCard;
   final AssistantLinkCardData? linkCard;
+  final AssistantComparisonCardData? comparisonCard;
 }
 
 class _AramAssistantScreenState extends State<AramAssistantScreen>
@@ -132,6 +135,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
           workCards: reply.workCards,
           newsCard: reply.newsCard,
           linkCard: reply.linkCard,
+          comparisonCard: reply.comparisonCard,
         ));
       });
     } catch (_) {
@@ -375,6 +379,10 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (message.comparisonCard != null) ...<Widget>[
+              const SizedBox(height: 12),
+              AssistantComparisonCard(card: message.comparisonCard!),
+            ],
             if (message.channelCard != null) ...<Widget>[
               const SizedBox(height: 12),
               _ChannelCard(

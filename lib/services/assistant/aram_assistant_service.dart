@@ -81,6 +81,7 @@ class AssistantReply {
     this.workCards = const <AssistantWorkCardData>[],
     this.newsCard,
     this.linkCard,
+    this.comparisonCard,
   });
 
   final String text;
@@ -107,6 +108,10 @@ class AssistantReply {
   /// بطاقة رابط فخمة مدمجة بالرسالة (تواصل المطوّر/تحميل التطبيق)؛
   /// رابطها لا يظهر نصياً أبداً والزر وحده يفتحه.
   final AssistantLinkCardData? linkCard;
+
+  /// بطاقة مقارنة لاعبين/ناديين بجدول مقسم وخلاصة، إن طلب
+  /// المستخدم مقارنة وثبتت أرقام الطرفين.
+  final AssistantComparisonCardData? comparisonCard;
 }
 
 class _Turn {
@@ -480,6 +485,36 @@ class AramAssistantService {
           ),
       ],
       linkCard: reply.linkCard,
+      comparisonCard: reply.comparisonCard == null
+          ? null
+          : AssistantComparisonCardData(
+              kind: reply.comparisonCard!.kind,
+              title: _stripEspn(reply.comparisonCard!.title),
+              subtitle: reply.comparisonCard!.subtitle == null
+                  ? null
+                  : _stripEspn(reply.comparisonCard!.subtitle!),
+              firstName: _stripEspn(reply.comparisonCard!.firstName),
+              secondName: _stripEspn(reply.comparisonCard!.secondName),
+              firstSubtitle: reply.comparisonCard!.firstSubtitle == null
+                  ? null
+                  : _stripEspn(reply.comparisonCard!.firstSubtitle!),
+              secondSubtitle: reply.comparisonCard!.secondSubtitle == null
+                  ? null
+                  : _stripEspn(reply.comparisonCard!.secondSubtitle!),
+              rows: <AssistantComparisonRow>[
+                for (final row in reply.comparisonCard!.rows)
+                  AssistantComparisonRow(
+                    label: _stripEspn(row.label),
+                    firstValue: _stripEspn(row.firstValue),
+                    secondValue: _stripEspn(row.secondValue),
+                    winner: row.winner,
+                  ),
+              ],
+              conclusion: _stripEspn(reply.comparisonCard!.conclusion),
+              footnote: reply.comparisonCard!.footnote == null
+                  ? null
+                  : _stripEspn(reply.comparisonCard!.footnote!),
+            ),
       newsCard: newsCard == null
           ? null
           : AssistantNewsCardData(
@@ -744,7 +779,10 @@ class AramAssistantService {
         ),
       );
       if (result.text.trim().isNotEmpty) {
-        return AssistantReply(text: result.text);
+        return AssistantReply(
+          text: result.text,
+          comparisonCard: result.comparisonCard,
+        );
       }
     }
 

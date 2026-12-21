@@ -254,6 +254,64 @@ class AssistantNewsCardData {
   final String? matchNote;
 }
 
+/// نوع بطاقة المقارنة: لاعبان أو ناديان.
+enum AssistantComparisonKind { player, club }
+
+/// الطرف المتفوق في صف مقارنة واحد؛ [none] لصف وصفي لا تفوق فيه.
+enum AssistantComparisonWinner { first, second, tie, none }
+
+/// صف واحد في جدول المقارنة: خانة للطرف الأول وخانة للثاني
+/// وبينهما اسم المؤشر، وكل قيمة من بيانات مجلوبة فعلاً.
+class AssistantComparisonRow {
+  const AssistantComparisonRow({
+    required this.label,
+    required this.firstValue,
+    required this.secondValue,
+    this.winner = AssistantComparisonWinner.none,
+  });
+
+  final String label;
+  final String firstValue;
+  final String secondValue;
+  final AssistantComparisonWinner winner;
+}
+
+/// بطاقة مقارنة احترافية فخمة داخل المحادثة: جدول مقسم خانة
+/// لكل لاعب/نادٍ، وخلاصة تحليل أسفل الجدول. لا تُبنى إلا من
+/// أرقام مجلوبة فعلاً من مصادر إحصائيات مفتوحة/بيانات التطبيق
+/// الحية، ولا تذكر أي مصدر داخلي للمستخدم.
+class AssistantComparisonCardData {
+  const AssistantComparisonCardData({
+    required this.kind,
+    required this.title,
+    required this.firstName,
+    required this.secondName,
+    required this.rows,
+    required this.conclusion,
+    this.subtitle,
+    this.firstSubtitle,
+    this.secondSubtitle,
+    this.footnote,
+  });
+
+  final AssistantComparisonKind kind;
+  final String title;
+  final String? subtitle;
+  final String firstName;
+  final String secondName;
+
+  /// سياق كل طرف (ناديه/مركزه للاعب، دوريه للنادي) إن ثبت.
+  final String? firstSubtitle;
+  final String? secondSubtitle;
+  final List<AssistantComparisonRow> rows;
+
+  /// خلاصة التحليل بالعراقية أسفل الجدول.
+  final String conclusion;
+
+  /// ملحوظة نطاق صادقة («أرقام هذا الموسم حتى آخر تحديث») بلا مصدر.
+  final String? footnote;
+}
+
 /// نوع بطاقة الرابط الفخمة المدمجة بالرسالة.
 enum AssistantLinkCardKind { developer, download }
 
