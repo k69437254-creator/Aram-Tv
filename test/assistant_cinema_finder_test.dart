@@ -128,12 +128,15 @@ void main() {
   });
 
   group('sports hub menus', () {
-    test('menus hide after choosing a section, phone back restores them', () {
+    test('menus visible on entry, hide on back/choice, back restores', () {
       final source = File('lib/presentation/sports/sports_hub_screen.dart')
           .readAsStringSync();
-      expect(source, contains('bool _menusVisible = false'));
+      expect(source, contains('bool _menusVisible = true'));
       expect(source, contains('_menusVisible = false'));
-      expect(source, contains('canPop: _menusVisible || !widget.isActive'));
+      expect(
+          source,
+          contains(
+              'canPop: !widget.isActive || (_menusVisible && !_backHidesMenus)'));
       expect(source, contains('_menusVisible = true'));
       expect(source, contains('AnimatedSize'));
     });

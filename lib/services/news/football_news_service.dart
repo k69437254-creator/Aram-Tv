@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
 
@@ -11,7 +12,7 @@ import 'news_arabic_text.dart';
 /// يظهر جاهزاً بالعربية كما نشره المصدر؛ لا ترجمة ولا نص أجنبي خام.
 /// يُعرض العنوان ومقتطف مفهوم ومتن محدود مع اسم المصدر وشعاره.
 class FootballNewsItem {
-  const FootballNewsItem({
+  FootballNewsItem({
     required this.id,
     required this.source,
     required this.title,
@@ -21,7 +22,15 @@ class FootballNewsItem {
     this.imageUrl,
     this.imageUrls = const <String>[],
     this.body = '',
-  });
+  })  : displayTitle = NewsArabicText.cleanIfPasses(title) ?? '',
+        displayBody = NewsArabicText.cleanIfPasses(body) ?? '',
+        displaySummary = _computeDisplaySummary(summary, body),
+        isRealMadrid = FootballNewsFilter._mentionsRealText(
+            FootballNewsFilter._textOf(title, summary, link)),
+        isBarcelona = FootballNewsFilter._mentionsBarcaText(
+            FootballNewsFilter._textOf(title, summary, link)),
+        relevanceScore = FootballNewsFilter._scoreText(
+            FootballNewsFilter._textOf(title, summary, link));
 
   final String id;
   final String source;
@@ -37,19 +46,26 @@ class FootballNewsItem {
   /// مقتطف متن الخبر المتاح في الخلاصة مجرّداً من HTML ومحدود الطول.
   final String body;
 
+  /// نصوص العرض المنقّاة محسوبة مرة واحدة عند إنشاء الخبر، لا في كل
+  /// إعادة بناء لبطاقته أثناء التمرير (بوابات التنقية تعبيرات منتظمة
+  /// كثيرة؛ تكرارها لكل بطاقة في كل إطار سبب مباشر لتعليق القائمة).
   /// شرط ثابت: لا يُعرض إلا عنوان عربي نظيف؛ غير العربي أو الملوث
   /// بكود/قوائم موقع يعيد فراغاً ويُستبعد من القائمة أصلاً.
-  String get displayTitle => NewsArabicText.cleanIfPasses(title) ?? '';
+  final String displayTitle;
 
   /// خبر مفهوم أسفل العنوان: ملخص الخلاصة النظيف، فإن غاب فمقتطف
   /// من أول فقرات المتن النظيف، ولا يُعرض نص ملوث أو مشوه أبداً.
-  String get displaySummary {
+  final String displaySummary;
+  final String displayBody;
+  final bool isRealMadrid;
+  final bool isBarcelona;
+  final int relevanceScore;
+
+  static String _computeDisplaySummary(String summary, String body) {
     final clean = NewsArabicText.cleanIfPasses(summary);
     if (clean != null && clean.isNotEmpty) return clean;
-    return _excerpt(displayBody);
+    return _excerpt(NewsArabicText.cleanIfPasses(body) ?? '');
   }
-
-  String get displayBody => NewsArabicText.cleanIfPasses(body) ?? '';
 
   /// ما يقرأه القارئ الداخلي: المتن النظيف المحدود، فإن تعذّر فملخص
   /// الخلاصة النظيف.
@@ -64,8 +80,21 @@ class FootballNewsItem {
   /// لأن المصادر عربية أصلاً ولا توجد ترجمة في مسار الأخبار.
   bool get isTranslated => isArabicReady;
 
-  bool get isRealMadrid => FootballNewsFilter.mentionsRealMadrid(this);
-  bool get isBarcelona => FootballNewsFilter.mentionsBarcelona(this);
+  /// هوية فريدة عبر المصادر لمفتاح البطاقة وحالة صورتها وقلبها؛
+  /// معرّف الخلاصة وحده قد يتكرر بين صحيفتين.
+  String get uniqueKey => '$source|$id|$link';
+
+  /// بصمة محتوى رخيصة لاكتشاف أن تحديثاً دورياً لم يغيّر شيئاً
+  /// فلا تُعاد بناء القائمة ولا يقفز موضع التمرير.
+  String get listSignature =>
+      '$uniqueKey|${publishedAt.millisecondsSinceEpoch}|$displayTitle|'
+      '${imageUrl ?? ''}|${displaySummary.length}|${displayBody.length}';
+
+  /// مرشحات الصورة الصالحة مرتبة بلا تكرار.
+  List<String> get imageCandidates => <String>{
+        ...imageUrls,
+        if (imageUrl != null) imageUrl!,
+      }.where((url) => url.startsWith('http')).toList(growable: false);
 
   static String _excerpt(String body) {
     if (body.isEmpty) return '';
@@ -117,7 +146,8 @@ class FootballNewsFilter {
     'los blancos',
     'merengue',
     'ريال مدريد',
-    'الملكي',
+    'الفريق الملكي',
+    'النادي الملكي',
     'الميرينغي',
     'الميرينجي',
     'مدريدستا',
@@ -129,8 +159,6 @@ class FootballNewsFilter {
     'barça',
     'barca',
     'blaugrana',
-    'culé',
-    'cule',
     'برشلونة',
     'البلوغرانا',
     'البارسا',
@@ -178,6 +206,15 @@ class FootballNewsFilter {
     'كأس العالم',
     'أمم أوروبا',
     'الكلاسيكو',
+    'مبابي',
+    'فينيسيوس',
+    'بيلينغهام',
+    'يامال',
+    'ليفاندوفسكي',
+    'رافينيا',
+    'بيدري',
+    'هالاند',
+    'محمد صلاح',
   ];
   static const _bigClubs = <String>[
     'manchester city',
@@ -196,11 +233,11 @@ class FootballNewsFilter {
     'betis',
     'real sociedad',
     'athletic club',
-    'inter',
-    'milan',
+    'inter milan',
+    'ac milan',
     'juventus',
     'napoli',
-    'roma',
+    'as roma',
     'bayern',
     'dortmund',
     'leverkusen',
@@ -209,13 +246,10 @@ class FootballNewsFilter {
     'psg',
     'marseille',
     'monaco',
-    'porto',
+    'fc porto',
     'benfica',
-    'sporting',
-    'ajax',
-    'psv',
-    'celtic',
-    'rangers',
+    'sporting cp',
+    'ajax amsterdam',
     'galatasaray',
     'fenerbahçe',
     'fenerbahce',
@@ -255,6 +289,20 @@ class FootballNewsFilter {
     'أياكس',
     'غلطة سراي',
     'فنربخشة',
+    'لاتسيو',
+    'فيورنتينا',
+    'أتالانتا',
+    'بولونيا',
+    'شتوتغارت',
+    'لايبزيغ',
+    'فرانكفورت',
+    'ليل الفرنسي',
+    'نيس الفرنسي',
+    'أيندهوفن',
+    'فينورد',
+    'سبورتينغ لشبونة',
+    'بشكتاش',
+    'طرابزون',
   ];
 
   /// رياضات أخرى تُستبعد دائماً حتى لو ذكرت ريال مدريد/برشلونة
@@ -330,6 +378,10 @@ class FootballNewsFilter {
     'المبارزة',
     'الفروسية',
     'كرة الصالات',
+    'كرة سلة',
+    '/sport/tennis',
+    '/sport/formula',
+    '/sport/basketball',
   ];
 
   /// عناوين أدلة وجداول لا أخبار: ترتيب/مواعيد/قنوات ناقلة/بث مباشر.
@@ -344,29 +396,44 @@ class FootballNewsFilter {
     'بث مباشر',
     'رابط مشاهدة',
     'مشاهدة مباراة',
+    'جدول ترتيب',
+    'ترتيب هدافي',
+    'هدافي الدوري',
+    'مواعيد مباريات',
+    'مباريات اليوم',
+    'نتائج مباريات',
+    'تردد قناة',
+    'معلق مباراة',
+    'معلقو مباريات',
   ];
 
   static bool isOtherSport(FootballNewsItem item) =>
       _otherSports.any(_text(item).contains);
 
   static String _text(FootballNewsItem item) =>
-      '${item.title} ${item.summary} ${item.link}'.toLowerCase();
+      _textOf(item.title, item.summary, item.link);
 
-  static bool mentionsRealMadrid(FootballNewsItem item) =>
-      _realKeys.any(_text(item).contains);
-  static bool mentionsBarcelona(FootballNewsItem item) =>
-      _barcaKeys.any(_text(item).contains);
+  static String _textOf(String title, String summary, String link) =>
+      '$title $summary $link'.toLowerCase();
 
-  /// أولوية العرض: ريال/برشلونة أولاً ثم بقية الدوريات الكبرى.
-  static int score(FootballNewsItem item) {
+  static bool _mentionsRealText(String text) => _realKeys.any(text.contains);
+  static bool _mentionsBarcaText(String text) => _barcaKeys.any(text.contains);
+
+  static bool mentionsRealMadrid(FootballNewsItem item) => item.isRealMadrid;
+  static bool mentionsBarcelona(FootballNewsItem item) => item.isBarcelona;
+
+  static int _scoreText(String text) {
     var value = 0;
-    if (mentionsRealMadrid(item)) value += 100;
-    if (mentionsBarcelona(item)) value += 100;
-    final text = _text(item);
+    if (_mentionsRealText(text)) value += 100;
+    if (_mentionsBarcaText(text)) value += 100;
     if (_majorKeys.any(text.contains)) value += 30;
     if (_bigClubs.any(text.contains)) value += 20;
     return value;
   }
+
+  /// أولوية العرض: ريال/برشلونة أولاً ثم بقية الدوريات الكبرى.
+  /// محسوبة مرة واحدة في الخبر نفسه؛ لا مسح قوائم في كل بناء.
+  static int score(FootballNewsItem item) => item.relevanceScore;
 
   static bool isRelevant(FootballNewsItem item) =>
       !isOtherSport(item) &&
@@ -376,10 +443,7 @@ class FootballNewsFilter {
   /// بوابة العرض الكاملة: كرة قدم دوريات كبرى، عربي جاهز، وصورة
   /// إلزامية؛ ما دون ذلك لا قائمة ولا إشعارات.
   static bool isDisplayable(FootballNewsItem item) =>
-      isRelevant(item) &&
-      item.isArabicReady &&
-      item.imageUrl != null &&
-      item.imageUrl!.startsWith('http');
+      isRelevant(item) && item.isArabicReady && item.imageCandidates.isNotEmpty;
 }
 
 /// تفضيلات إشعارات الأخبار المحفوظة محلياً.
@@ -418,9 +482,14 @@ class FootballNewsService {
 
   static final FootballNewsService instance = FootballNewsService._();
 
-  /// مصادر عربية رياضية مثبتة بالفتح المباشر في 2026-12-21:
-  /// كووورة (خلاصة FootballCo الرسمية لشبكتها) وهاي كورة (خلاصة
-  /// موقعها الرسمية)؛ كلتاهما عربية بصور وملخص/متن في الخلاصة.
+  /// عشرة مصادر عربية مثبتة بالفحص المباشر HTTP في 2026-12-21
+  /// (حالة 200، عناوين عربية حديثة في اليوم نفسه أو الليلة السابقة،
+  /// وصور في الخلاصة أو في صفحة الخبر العامة عند إكمالها):
+  /// كووورة وهاي كورة (رياضة)، سكاي نيوز عربية والجزيرة (خلاصة عامة
+  /// بصور/إكمال og:image وفلتر الدوريات الكبرى ينتقي الرياضي منها)،
+  /// وين وين والرياضية والمنتخب (رياضة عربية)، CNN بالعربية رياضة،
+  /// الشروق كرة عالمية، والشروق أونلاين رياضة. لا مصدر ميتاً أو
+  /// محظوراً أو قديماً: المرفوضات وأسبابها في تقرير الدفعة.
   static const sources = <FootballNewsSource>[
     FootballNewsSource(
       'كووورة',
@@ -432,15 +501,54 @@ class FootballNewsService {
       'https://hihi2.com/feed',
       'hihi2.com',
     ),
+    FootballNewsSource(
+      'سكاي نيوز عربية',
+      'https://www.skynewsarabia.com/rss',
+      'skynewsarabia.com',
+    ),
+    FootballNewsSource(
+      'الجزيرة',
+      'https://www.aljazeera.net/rss',
+      'aljazeera.net',
+    ),
+    FootballNewsSource(
+      'وين وين',
+      'https://www.winwin.com/rss',
+      'winwin.com',
+    ),
+    FootballNewsSource(
+      'الرياضية',
+      'https://arriyadiyah.com/rss',
+      'arriyadiyah.com',
+    ),
+    FootballNewsSource(
+      'المنتخب',
+      'https://www.almountakhab.com/feed',
+      'almountakhab.com',
+    ),
+    FootballNewsSource(
+      'CNN بالعربية',
+      'https://arabic.cnn.com/sport/rss',
+      'arabic.cnn.com',
+    ),
+    FootballNewsSource(
+      'الشروق',
+      'https://www.shorouknews.com/sports/international/rss',
+      'shorouknews.com',
+    ),
+    FootballNewsSource(
+      'الشروق أونلاين',
+      'https://www.echoroukonline.com/sport/feed',
+      'echoroukonline.com',
+    ),
   ];
 
+  static final Map<String, String> _logoDomains = <String, String>{
+    for (final entry in sources) entry.name: entry.domain,
+  };
+
   /// نطاق شعار الصحيفة من بيانات المصدر نفسه؛ الاسم والشعار معاً.
-  static String? logoDomainFor(String source) {
-    for (final entry in sources) {
-      if (entry.name == source) return entry.domain;
-    }
-    return null;
-  }
+  static String? logoDomainFor(String source) => _logoDomains[source];
 
   static const _channel = MethodChannel('aramtv/news_notifications');
   static const _prefsKey = 'football_news_prefs_v1';
@@ -455,8 +563,10 @@ class FootballNewsService {
       StreamController<List<FootballNewsItem>>.broadcast();
   List<FootballNewsItem> _items = const <FootballNewsItem>[];
   Timer? _timer;
-  bool _loading = false;
+  Future<List<FootballNewsItem>>? _refreshInFlight;
   bool _seededSeen = false;
+  FootballNewsPrefs? _prefsCache;
+  Set<String>? _likedCache;
 
   Stream<List<FootballNewsItem>> get stream => _controller.stream;
   List<FootballNewsItem> get items => _items;
@@ -464,32 +574,42 @@ class FootballNewsService {
   Box<dynamic> get _settings => Hive.box<dynamic>('app_settings');
 
   FootballNewsPrefs get prefs {
+    final cached = _prefsCache;
+    if (cached != null) return cached;
+    var result = const FootballNewsPrefs();
     try {
       final raw = _settings.get(_prefsKey);
       if (raw is Map) {
-        return FootballNewsPrefs(
+        result = FootballNewsPrefs(
           notificationsEnabled: raw['enabled'] == true,
           scope: (raw['scope'] ?? 'all').toString(),
         );
       }
     } catch (_) {}
-    return const FootballNewsPrefs();
+    _prefsCache = result;
+    return result;
   }
 
   Future<void> savePrefs(FootballNewsPrefs value) async {
+    _prefsCache = value;
     await _settings.put(_prefsKey, <String, dynamic>{
       'enabled': value.notificationsEnabled,
       'scope': value.scope,
     });
   }
 
-  /// إعجاب المستخدم بالخبر (قلب) محفوظ محلياً لكل خبر.
+  /// إعجاب المستخدم بالخبر (قلب) محفوظ محلياً لكل خبر. يُقرأ من
+  /// التخزين مرة واحدة ثم من الذاكرة، لا مع إنشاء كل بطاقة في القائمة.
   Set<String> get likedIds {
+    final cached = _likedCache;
+    if (cached != null) return cached;
+    var result = <String>{};
     try {
       final raw = _settings.get(_likedKey);
-      if (raw is List) return raw.map((e) => e.toString()).toSet();
+      if (raw is List) result = raw.map((e) => e.toString()).toSet();
     } catch (_) {}
-    return <String>{};
+    _likedCache = result;
+    return result;
   }
 
   bool isLiked(FootballNewsItem item) => likedIds.contains(item.id);
@@ -519,59 +639,96 @@ class FootballNewsService {
     unawaited(refresh());
   }
 
-  Future<List<FootballNewsItem>> refresh() async {
-    if (_loading) return _items;
-    _loading = true;
+  /// تحديث واحد في كل مرة: طلبات متزامنة (مؤقت الدقيقة، فتح الشاشة،
+  /// سحب التحديث) تشترك في الجلب نفسه بدل سباق يجلب ويحلل مرتين
+  /// ويعيد القائمة فارغة/قديمة في منتصف التمرير.
+  Future<List<FootballNewsItem>> refresh() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _refreshOnce();
+    _refreshInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    });
+  }
+
+  Future<List<FootballNewsItem>> _refreshOnce() async {
+    // جلب المصادر بحد تزامن صريح؛ فشل مصدر لا يسقط البقية.
+    final payloads = await _mapLimited<FootballNewsSource, List<String>?>(
+        sources, 4, (source) async {
+      try {
+        final xml = await _fetch(source.feedUrl);
+        return <String>[source.name, xml];
+      } catch (_) {
+        return null;
+      }
+    });
+    final feeds = payloads.whereType<List<String>>().toList(growable: false);
+    if (feeds.isEmpty) return _items;
+    // تحليل الخلاصات وتنقيتها ودمج المكرر خارج خيط الواجهة: خلاصات
+    // عربية كاملة بمحتوى مضمّن ثقيل، وتحليلها متزامناً كل دقيقة كان
+    // يجمّد التمرير. عند تعذّر العزل يُحلَّل محلياً كاحتياط فقط.
+    List<FootballNewsItem> merged;
     try {
-      // جلب المصادر بحد تزامن صريح؛ فشل مصدر لا يسقط البقية.
-      final results =
-          await _mapLimited<FootballNewsSource, List<FootballNewsItem>>(
-              sources, 2, (source) async {
-        try {
-          final xml = await _fetch(source.feedUrl);
-          return parseFeed(xml, source.name);
-        } catch (_) {
-          return const <FootballNewsItem>[];
-        }
-      });
-      // خبر واحد مكتمل: نفس القصة من مصدرين تُدمج في خبر واحد
-      // بأغنى متن وصورة، لا تُقسَّم على خبرين متكررين.
-      final merged = <String, FootballNewsItem>{};
-      for (final list in results) {
-        for (final rawItem in list) {
-          if (!FootballNewsFilter.isRelevant(rawItem)) continue;
-          // عربي جاهز فقط من المصدر؛ لا ترجمة ولا نص أجنبي خام.
-          if (rawItem.displayTitle.isEmpty) continue;
-          final item = _sanitized(rawItem);
-          final key = storyKey(item);
-          final existing = merged[key];
-          merged[key] = existing == null ? item : _mergeStory(existing, item);
-        }
-      }
-      // إكمال الصورة/المتن من صفحة الخبر العامة عند نقصهما فقط،
-      // ثم بوابة العرض: صورة إلزامية وخبر عربي مفهوم.
-      final enriched = await _enrich(merged.values.toList());
-      var items = enriched.where(FootballNewsFilter.isDisplayable).toList()
-        ..sort((a, b) {
-          final aFocus = FootballNewsFilter.score(a) >= 100;
-          final bFocus = FootballNewsFilter.score(b) >= 100;
-          if (aFocus != bFocus) return aFocus ? -1 : 1;
-          return b.publishedAt.compareTo(a.publishedAt);
-        });
-      items = items.take(120).toList(growable: false);
-      if (items.isEmpty) {
-        // الشبكة/المصادر تعذرت الآن: يبقى الكاش العربي المعروض.
-        return _items;
-      }
-      final fresh = _detectFresh(items);
-      _items = items;
-      if (!_controller.isClosed) _controller.add(items);
-      _saveCachedItems(items);
-      await _notifyFresh(fresh);
-      return items;
-    } finally {
-      _loading = false;
+      merged = await compute(_processFeedPayloads, feeds);
+    } catch (_) {
+      merged = _processFeedPayloads(feeds);
     }
+    // الأهم والأحدث أولاً قبل إكمال الصور، حتى يذهب جهد الإكمال
+    // المحدود لما سيُعرض فعلاً في أعلى القائمة.
+    merged.sort(_compareForDisplay);
+    // إكمال الصورة/المتن من صفحة الخبر العامة عند نقصهما فقط،
+    // ثم بوابة العرض: صورة إلزامية وخبر عربي مفهوم.
+    final enriched = await _enrich(merged);
+    var items = enriched.where(FootballNewsFilter.isDisplayable).toList()
+      ..sort(_compareForDisplay);
+    items = _capPerSource(items, perSource: 28, total: 90);
+    if (items.isEmpty) {
+      // الشبكة/المصادر تعذرت الآن: يبقى الكاش العربي المعروض.
+      return _items;
+    }
+    final fresh = _detectFresh(items);
+    final unchanged = items.length == _items.length &&
+        List<int>.generate(items.length, (i) => i)
+            .every((i) => items[i].listSignature == _items[i].listSignature);
+    if (unchanged) {
+      // لا تغيير: لا بث ولا إعادة بناء ولا قفزة تمرير كل دقيقة.
+      await _notifyFresh(fresh);
+      return _items;
+    }
+    _items = items;
+    if (!_controller.isClosed) _controller.add(items);
+    _saveCachedItems(items);
+    await _notifyFresh(fresh);
+    return items;
+  }
+
+  static int _compareForDisplay(FootballNewsItem a, FootballNewsItem b) {
+    final aFocus = a.relevanceScore >= 100;
+    final bFocus = b.relevanceScore >= 100;
+    if (aFocus != bFocus) return aFocus ? -1 : 1;
+    final byDate = b.publishedAt.compareTo(a.publishedAt);
+    if (byDate != 0) return byDate;
+    return a.uniqueKey.compareTo(b.uniqueKey);
+  }
+
+  /// سقف لكل مصدر حتى لا تفيض صحيفة واحدة على بقية المصادر، وسقف
+  /// كلي يبقي القائمة خفيفة في الذاكرة والتمرير.
+  static List<FootballNewsItem> _capPerSource(
+    List<FootballNewsItem> items, {
+    required int perSource,
+    required int total,
+  }) {
+    final counts = <String, int>{};
+    final result = <FootballNewsItem>[];
+    for (final item in items) {
+      final count = counts[item.source] ?? 0;
+      if (count >= perSource) continue;
+      counts[item.source] = count + 1;
+      result.add(item);
+      if (result.length >= total) break;
+    }
+    return result.toList(growable: false);
   }
 
   /// تنفيذ بحد تزامن صريح مع الحفاظ على ترتيب النتائج.
@@ -720,8 +877,101 @@ class FootballNewsService {
     );
   }
 
+  /// رابط قانوني للمقارنة: بلا معاملات تتبع ولا شرطة أخيرة، فالخبر
+  /// نفسه برابطين يختلفان بـ utm/traffic_source لا يتكرر.
+  static String canonicalLink(String link) {
+    final uri = Uri.tryParse(link.trim());
+    if (uri == null || !uri.hasScheme) return link.trim().toLowerCase();
+    final params = Map<String, String>.from(uri.queryParameters)
+      ..removeWhere((key, _) =>
+          key.startsWith('utm_') ||
+          key == 'traffic_source' ||
+          key == 'output' ||
+          key == 'fbclid' ||
+          key == 'gclid');
+    var path = uri.path;
+    if (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    return Uri(
+      scheme: uri.scheme.toLowerCase(),
+      host: uri.host.toLowerCase(),
+      path: path,
+      queryParameters: params.isEmpty ? null : params,
+    ).toString();
+  }
+
+  /// عنوان مطبّع للمقارنة: حروف وأرقام فقط، بلا تشكيل ولا همزات
+  /// متفاوتة ولا علامات ترقيم.
+  static String normalizedTitle(String title) => title
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\u064B-\u0652\u0670\u0640]'), '')
+      .replaceAll(RegExp(r'[إأآا]'), 'ا')
+      .replaceAll('ة', 'ه')
+      .replaceAll('ى', 'ي')
+      .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), ' ')
+      .trim();
+
+  static Set<String> _titleTokens(String title) => normalizedTitle(title)
+      .split(' ')
+      .where((token) => token.length > 2)
+      .toSet();
+
+  /// هل الخبران القصة نفسها فعلاً؟ رابط/معرّف واحد، أو عنوان واحد،
+  /// أو تشابه عنوان عالٍ، أو مفتاح قصة واحد مع نتيجة رقمية واحدة في
+  /// العنوانين (تقرير مباراة). مجرد ذكر ريال مدريد في اليوم نفسه لا
+  /// يكفي: ذلك كان يبتلع أخباراً مختلفة ويخفيها كأنها مكررة.
+  static bool isSameStory(FootballNewsItem a, FootballNewsItem b) {
+    if (a.source == b.source && a.id.isNotEmpty && a.id == b.id) {
+      return true;
+    }
+    final linkA = canonicalLink(a.link);
+    if (linkA.isNotEmpty && linkA == canonicalLink(b.link)) return true;
+    final titleA =
+        normalizedTitle(a.displayTitle.isNotEmpty ? a.displayTitle : a.title);
+    final titleB =
+        normalizedTitle(b.displayTitle.isNotEmpty ? b.displayTitle : b.title);
+    if (titleA.isNotEmpty && titleA == titleB) return true;
+    final tokensA = _titleTokens(titleA);
+    final tokensB = _titleTokens(titleB);
+    if (tokensA.length >= 4 && tokensB.length >= 4) {
+      final shared = tokensA.intersection(tokensB).length;
+      final union = tokensA.union(tokensB).length;
+      if (union > 0 && shared / union >= 0.55) return true;
+    }
+    final numbersA =
+        RegExp(r'\d+').allMatches(a.title).map((m) => m.group(0)).toSet();
+    final numbersB =
+        RegExp(r'\d+').allMatches(b.title).map((m) => m.group(0)).toSet();
+    return numbersA.isNotEmpty &&
+        numbersA.length == numbersB.length &&
+        numbersA.containsAll(numbersB) &&
+        storyKey(a) == storyKey(b);
+  }
+
+  /// دمج المكرر عبر المصادر في خبر واحد أغنى متناً وصورة، مع بقاء
+  /// الأخبار المختلفة عن النادي نفسه في اليوم نفسه منفصلة.
+  static List<FootballNewsItem> mergeDuplicateStories(
+      Iterable<FootballNewsItem> items) {
+    final kept = <FootballNewsItem>[];
+    for (final rawItem in items) {
+      final item = _sanitized(rawItem);
+      final index = kept.indexWhere((existing) => isSameStory(existing, item));
+      if (index < 0) {
+        kept.add(item);
+      } else {
+        kept[index] = _mergeStory(kept[index], item);
+      }
+    }
+    return kept;
+  }
+
   final Map<String, FootballNewsItem> _enrichedCache =
       <String, FootballNewsItem>{};
+
+  /// فشل إكمال صورة/متن خبر لا يُعاد جلبه كل دقيقة؛ مهلة نصف ساعة
+  /// قبل المحاولة التالية حتى لا يثقل التحديث الدوري الشبكة والواجهة.
+  final Map<String, DateTime> _enrichFailedAt = <String, DateTime>{};
 
   /// جلب og:image ومتن مقال حقيقي من صفحة الخبر العامة عند نقص الصورة
   /// أو قصر المتن النظيف، بحدود صارمة ودون تجاوز أي حاجز دفع:
@@ -731,7 +981,7 @@ class FootballNewsService {
     final pending = <FootballNewsItem>[];
     for (final rawItem in items) {
       final item = _sanitized(rawItem);
-      final cached = _enrichedCache[item.id];
+      final cached = _enrichedCache[item.uniqueKey];
       if (cached != null) {
         // كاش الإثراء نفسه يمر بالتنقية؛ الملوث يُعاد جلبه لا يُعرض.
         final cleanCached = _sanitized(cached);
@@ -743,30 +993,43 @@ class FootballNewsService {
           output.add(item);
         }
       } else if (item.link.startsWith('http') &&
-          (item.imageUrl == null ||
-              (item.body.length < 160 && item.summary.length < 80))) {
+          (item.imageCandidates.isEmpty ||
+              (item.body.length < 160 && item.summary.length < 80)) &&
+          !_enrichRecentlyFailed(item)) {
         pending.add(item);
       } else {
         output.add(item);
       }
     }
-    // دفعات متوازية محدودة حتى لا تُثقل الشبكة كل دقيقة؛
-    // متن القارئ الناقص يُستكمل عند فتح الخبر نفسه.
-    for (var i = 0; i < pending.length && i < 18; i += 4) {
+    // دفعات متوازية محدودة حتى لا تُثقل الشبكة كل دقيقة؛ القائمة
+    // مرتبة بالأهمية قبل الوصول هنا، ومتن القارئ الناقص يُستكمل
+    // عند فتح الخبر نفسه.
+    const enrichCap = 12;
+    for (var i = 0; i < pending.length && i < enrichCap; i += 4) {
       final batch = pending.skip(i).take(4);
       output.addAll(await Future.wait(batch.map(_enrichOne)));
     }
-    if (pending.length > 18) output.addAll(pending.skip(18));
+    if (pending.length > enrichCap) {
+      output.addAll(pending.skip(enrichCap));
+    }
     return output;
+  }
+
+  bool _enrichRecentlyFailed(FootballNewsItem item) {
+    final failedAt = _enrichFailedAt[item.uniqueKey];
+    return failedAt != null &&
+        DateTime.now().difference(failedAt) < const Duration(minutes: 30);
   }
 
   Future<FootballNewsItem> _enrichOne(FootballNewsItem rawItem) async {
     final item = _sanitized(rawItem);
     try {
       final html = await _fetchPage(item.link);
-      if (html == null) return item;
-      final ogImage =
-          _metaContent(html, 'og:image') ?? _metaContent(html, 'twitter:image');
+      if (html == null) {
+        _enrichFailedAt[item.uniqueKey] = DateTime.now();
+        return item;
+      }
+      final ogImage = articleImageFromHtml(html, item.link);
       final images = <String>{
         ...item.imageUrls,
         if (item.imageUrl != null) item.imageUrl!,
@@ -785,9 +1048,15 @@ class FootballNewsService {
         imageUrls: images,
         body: body,
       );
-      _enrichedCache[item.id] = result;
+      _enrichedCache[item.uniqueKey] = result;
+      if (result.imageCandidates.isEmpty && result.body == item.body) {
+        _enrichFailedAt[item.uniqueKey] = DateTime.now();
+      } else {
+        _enrichFailedAt.remove(item.uniqueKey);
+      }
       return result;
     } catch (_) {
+      _enrichFailedAt[item.uniqueKey] = DateTime.now();
       return item;
     }
   }
@@ -1139,6 +1408,53 @@ class FootballNewsService {
     return null;
   }
 
+  /// صورة مقال حقيقية من صفحة الخبر: og:image/twitter:image ما لم
+  /// تكن شعاراً عاماً للموقع (بعض الصحف تضع logo-share لكل خبر)،
+  /// وإلا أول صورة محتوى مرفوعة في الصفحة بلا أيقونات واجهة.
+  static String? articleImageFromHtml(String html, String base) {
+    bool generic(String url) {
+      final lower = url.toLowerCase();
+      return lower.contains('logo') ||
+          lower.contains('placeholder') ||
+          lower.contains('default') ||
+          lower.contains('share-ico') ||
+          lower.contains('/icons/') ||
+          lower.contains('favicon');
+    }
+
+    for (final property in const <String>['og:image', 'twitter:image']) {
+      final candidate = _metaContent(html, property);
+      if (candidate != null && candidate.trim().isNotEmpty) {
+        final resolved = _resolveUrl(candidate, base);
+        if (resolved.startsWith('http') && !generic(resolved)) {
+          return resolved;
+        }
+      }
+    }
+    for (final match in RegExp(
+            "<img[^>]*(?:data-src|data-original|src)=[\"']([^\"']+)[\"']",
+            caseSensitive: false)
+        .allMatches(html)) {
+      final resolved = _resolveUrl(match.group(1)!, base);
+      final lower = resolved.toLowerCase();
+      if (!resolved.startsWith('http') || generic(resolved)) continue;
+      if (lower.contains('facebook.com/tr') ||
+          lower.contains('doubleclick') ||
+          lower.endsWith('.svg') ||
+          lower.endsWith('.gif')) {
+        continue;
+      }
+      // صور المحتوى المرفوعة عادة في مسارات uploads/media/images.
+      if (lower.contains('upload') ||
+          lower.contains('/media/') ||
+          lower.contains('/images/') ||
+          lower.contains('wp-content')) {
+        return resolved;
+      }
+    }
+    return null;
+  }
+
   static String _resolveUrl(String url, String base) {
     final trimmed = _decodeEntities(url).trim();
     if (trimmed.startsWith('//')) return 'https:$trimmed';
@@ -1192,11 +1508,13 @@ class FootballNewsService {
   Future<String> _fetch(String url) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
-      ..userAgent = 'AramTV-News/1.0';
+      ..userAgent =
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
     try {
       final request = await client.getUrl(Uri.parse(url));
       request.headers.set(HttpHeaders.acceptHeader,
-          'application/rss+xml, application/atom+xml, application/xml, text/xml');
+          'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.8');
+      request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
       final response =
           await request.close().timeout(const Duration(seconds: 12));
       if (response.statusCode < 200 || response.statusCode >= 400) {
@@ -1304,7 +1622,9 @@ class FootballNewsService {
           .allMatches(xml)
           .map((m) => m.group(0)!),
     ];
-    for (final block in blocks) {
+    // سقف عناصر لكل خلاصة يحد كلفة التحليل كل دقيقة؛ الخلاصات
+    // العامة الطويلة مرتبة بالأحدث فلا يضيع خبر رياضي حديث.
+    for (final block in blocks.take(60)) {
       final title = _clean(_tag(block, 'title'));
       if (title.isEmpty) continue;
       var link = _decodeEntities(_tag(block, 'link')).trim();
@@ -1316,16 +1636,26 @@ class FootballNewsService {
       }
       // مقتطف الخلاصة هو البديل النظيف؛ إن كان ملوثاً بكود/قوائم
       // يُفرَّغ ولا يُعرض.
-      final summary = cleanSnippet(_stripSourcePrefix(_clean(
-        _tag(block, 'description').isNotEmpty
-            ? _tag(block, 'description')
-            : _tag(block, 'summary'),
-      )));
-      final dateText = _tag(block, 'pubDate').isNotEmpty
-          ? _tag(block, 'pubDate')
-          : (_tag(block, 'published').isNotEmpty
-              ? _tag(block, 'published')
-              : _tag(block, 'updated'));
+      final summary = cleanSnippet(_stripSourcePrefix(
+          _clean(
+            _tag(block, 'description').isNotEmpty
+                ? _tag(block, 'description')
+                : _tag(block, 'summary'),
+          ),
+          source: source));
+      var dateText = '';
+      for (final tag in const <String>[
+        'pubDate',
+        'published',
+        'updated',
+        'created_date',
+        'publication_time',
+        'dc:date',
+        'date',
+      ]) {
+        dateText = _tag(block, tag);
+        if (dateText.trim().isNotEmpty) break;
+      }
       // كل مرشحات الصورة: media/enclosure وimg بـsrc/srcset/data-src،
       // بعلامتي اقتباس، مع حل الروابط النسبية على رابط الخبر.
       final decodedBlock = _decodeEntities(block);
@@ -1341,6 +1671,28 @@ class FootballNewsService {
               caseSensitive: false)
           .allMatches(block)) {
         addCandidate(m.group(1));
+      }
+      for (final m in RegExp(
+              "<(?:itunes:image|media:image)[^>]*href=[\"']([^\"']+)[\"']",
+              caseSensitive: false)
+          .allMatches(block)) {
+        addCandidate(m.group(1));
+      }
+      // صورة في وسم نصي: <main_image>URL</main_image> وأخواتها
+      // (الرياضية وغيرها)، و<image><url>URL</url></image>.
+      for (final tag in const <String>[
+        'main_image',
+        'image_url',
+        'thumbnail',
+        'thumb',
+        'url',
+      ]) {
+        final value = _decodeEntities(_tag(block, tag)).trim();
+        if (value.startsWith('http') &&
+            RegExp(r'\.(?:jpe?g|png|webp|avif)(?:\?|$)', caseSensitive: false)
+                .hasMatch(value)) {
+          addCandidate(value);
+        }
       }
       for (final m in RegExp(
               "<img[^>]*(?:data-src|data-original|src)=[\"']([^\"']+)[\"']",
@@ -1384,9 +1736,9 @@ class FootballNewsService {
     return items;
   }
 
-  /// حذف توقيع المصدر من أول الملخص («هاي كورة :»/«كووورة :»)
-  /// فالاسم والشعار ظاهران أصلاً بجانب الخبر.
-  static String _stripSourcePrefix(String text) {
+  /// حذف توقيع المصدر من أول الملخص أو ذيله («هاي كورة :»/«المصدر:
+  /// اليوم السابع») فالاسم والشعار ظاهران أصلاً بجانب الخبر.
+  static String _stripSourcePrefix(String text, {String? source}) {
     var result = text.trim();
     result = result.replaceFirst(
       RegExp(
@@ -1397,7 +1749,15 @@ class FootballNewsService {
       RegExp(r'^«\s*(?:هاي كورة|كووورة)\s*»\s*[:：-]?\s*'),
       '',
     );
-    return result.trim();
+    if (source != null && source.isNotEmpty) {
+      result = result.replaceFirst(
+        RegExp('^${RegExp.escape(source)}' r'\s*[:：-]\s*'),
+        '',
+      );
+    }
+    result =
+        result.replaceAll(RegExp(r'\s*المصدر\s*[:：]\s*[^.]{0,40}$'), '').trim();
+    return result;
   }
 
   static String _tag(String block, String name) {
@@ -1480,13 +1840,47 @@ class FootballNewsService {
   }
 
   static DateTime? _parseDate(String raw) {
-    final text = raw.trim();
+    final text = _decodeEntities(raw).trim();
     if (text.isEmpty) return null;
     final iso = DateTime.tryParse(text);
     if (iso != null) return iso.toLocal();
+    // تاريخ عربي مكتوب: الإثنين، 21 ديسمبر 2026 07:30 ص (اليوم السابع).
+    const arabicMonths = <String, int>{
+      'يناير': 1,
+      'فبراير': 2,
+      'مارس': 3,
+      'أبريل': 4,
+      'ابريل': 4,
+      'مايو': 5,
+      'يونيو': 6,
+      'يوليو': 7,
+      'أغسطس': 8,
+      'اغسطس': 8,
+      'سبتمبر': 9,
+      'أكتوبر': 10,
+      'اكتوبر': 10,
+      'نوفمبر': 11,
+      'ديسمبر': 12,
+    };
+    final arabic = RegExp(
+            r'(\d{1,2})\s+(يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})\s*(ص|م|صباحاً|مساءً)?)?')
+        .firstMatch(text);
+    if (arabic != null) {
+      var hour = int.tryParse(arabic.group(4) ?? '') ?? 0;
+      final period = arabic.group(6) ?? '';
+      if ((period == 'م' || period == 'مساءً') && hour < 12) hour += 12;
+      if ((period == 'ص' || period == 'صباحاً') && hour == 12) hour = 0;
+      return DateTime(
+        int.parse(arabic.group(3)!),
+        arabicMonths[arabic.group(2)]!,
+        int.parse(arabic.group(1)!),
+        hour,
+        int.tryParse(arabic.group(5) ?? '') ?? 0,
+      );
+    }
     // RFC 822: Mon, 21 Dec 2026 03:00:00 GMT / +0300
     final match = RegExp(
-            r'(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([+-]\d{4}|GMT|UTC)?')
+            r'(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([+-]\d{4}|GMT|UTC|AST|EET|CET|CEST)?')
         .firstMatch(text);
     if (match == null) return null;
     const months = <String, int>{
@@ -1505,7 +1899,15 @@ class FootballNewsService {
     };
     var offset = Duration.zero;
     final zone = match.group(7) ?? 'GMT';
-    if (zone.startsWith('+') || zone.startsWith('-')) {
+    const namedZones = <String, int>{
+      'AST': 3,
+      'EET': 2,
+      'CET': 1,
+      'CEST': 2,
+    };
+    if (namedZones.containsKey(zone)) {
+      offset = Duration(hours: namedZones[zone]!);
+    } else if (zone.startsWith('+') || zone.startsWith('-')) {
       final sign = zone.startsWith('-') ? -1 : 1;
       offset = Duration(
         hours: sign * int.parse(zone.substring(1, 3)),
@@ -1521,4 +1923,23 @@ class FootballNewsService {
       int.parse(match.group(6) ?? '0'),
     ).subtract(offset).toLocal();
   }
+}
+
+/// تحليل كل الخلاصات وترشيحها ودمج مكررها في عزل منفصل عن خيط
+/// الواجهة. المدخل أزواج [اسم المصدر، نص الخلاصة] قابلة للإرسال
+/// بين العزلات، والمخرج أخبار عربية ذات صلة جاهزة للإكمال والعرض.
+List<FootballNewsItem> _processFeedPayloads(List<List<String>> payloads) {
+  final relevant = <FootballNewsItem>[];
+  for (final payload in payloads) {
+    if (payload.length < 2) continue;
+    for (final item in FootballNewsService.parseFeed(payload[1], payload[0])) {
+      if (!FootballNewsFilter.isRelevant(item)) continue;
+      // عربي جاهز فقط من المصدر؛ لا ترجمة ولا نص أجنبي خام.
+      if (item.displayTitle.isEmpty) continue;
+      relevant.add(item);
+    }
+  }
+  // خبر واحد مكتمل: نفس القصة من صحف متعددة تُدمج في خبر واحد
+  // بأغنى متن وصورة، والأخبار المختلفة لا تُبتلع كأنها مكررة.
+  return FootballNewsService.mergeDuplicateStories(relevant);
 }

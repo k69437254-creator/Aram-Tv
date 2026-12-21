@@ -16,6 +16,12 @@ class SportsHubScreen extends StatefulWidget {
   static final ValueNotifier<bool> phoneBottomBarHidden =
       ValueNotifier<bool>(false);
 
+  /// طلب إظهار القوائم الثلاث (مثلاً عند الضغط على أيقونة رياضة وهي
+  /// التبويب الحالي)؛ رجوع الهاتف بعدها يخفيها كحالة الدخول.
+  static final ValueNotifier<int> menuShowRequests = ValueNotifier<int>(0);
+
+  static void requestMenus() => menuShowRequests.value++;
+
   /// Opens a section even when it is already the last requested one, so
   /// re-entering e.g. news from the assistant hides the menus again.
   static void requestSection(int section) {
@@ -42,14 +48,25 @@ class _SportsHubScreenState extends State<SportsHubScreen> {
   /// do not animate. (The guide also gates its own timer.)
   final Set<int> _visitedSections = <int>{0};
 
-  /// الدخول الافتراضي لقسم البث يخفي القوائم الثلاث؛ زر رجوع الهاتف
-  /// يظهرها للاختيار، ورجوع آخر (وهي ظاهرة) يخرج/يعود للرئيسية.
-  bool _menusVisible = false;
+  /// الدخول إلى رياضة يبدأ والقوائم الثلاث ظاهرة أعلاها. يخفيها
+  /// المستخدم بزر رجوع الهاتف أو بالضغط على أحد أزرارها الثلاثة.
+  bool _menusVisible = true;
+
+  /// true ما دامت القوائم ظاهرة كحالة دخول/عودة للرئيسية: عندها
+  /// رجوع الهاتف يخفيها. بعد إخفائها (رجوعاً أو اختيار قسم) يصبح
+  /// false، فالرجوع وهي مخفية يُظهرها للاختيار، والرجوع التالي وهي
+  /// ظاهرة يمرّ فيخرج/يعود للرئيسية؛ لا حبس في حلقة إظهار/إخفاء.
+  bool _backHidesMenus = true;
+
+  /// طلب قسم من المساعد أثناء وجودنا خارج تبويب رياضة: عند تفعيل
+  /// التبويب ندخل القسم المطلوب مخفي القوائم، لا نعيد إظهارها فوقه.
+  bool _suppressMenuShowOnActivate = false;
 
   @override
   void initState() {
     super.initState();
     SportsHubScreen.sectionRequests.addListener(_applySectionRequest);
+    SportsHubScreen.menuShowRequests.addListener(_applyMenuShowRequest);
     // Clear any stale signal from a previous hub instance.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _publishPhoneBottomBarHidden();
@@ -66,19 +83,52 @@ class _SportsHubScreenState extends State<SportsHubScreen> {
     setState(() {
       _visitedSections.add(section);
       _section = section;
+      // الضغط على أي زر من القوائم الثلاث يخفيها ويدخل قسمه.
       _menusVisible = false;
+      _backHidesMenus = false;
+    });
+    _publishPhoneBottomBarHidden();
+  }
+
+  void _applyMenuShowRequest() {
+    if (!mounted || !widget.isActive) return;
+    setState(() {
+      _menusVisible = true;
+      _backHidesMenus = true;
     });
     _publishPhoneBottomBarHidden();
   }
 
   @override
+  void didUpdateWidget(SportsHubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive) {
+      // العودة إلى تبويب رياضة تبدأ بالقوائم الثلاث ظاهرة، إلا إن
+      // كان المساعد قد طلب قسماً بعينه للدخول إليه مباشرة.
+      if (_suppressMenuShowOnActivate) {
+        _suppressMenuShowOnActivate = false;
+      } else if (!_menusVisible || !_backHidesMenus) {
+        setState(() {
+          _menusVisible = true;
+          _backHidesMenus = true;
+        });
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _publishPhoneBottomBarHidden();
+      });
+    }
+  }
+
+  @override
   void dispose() {
     SportsHubScreen.sectionRequests.removeListener(_applySectionRequest);
+    SportsHubScreen.menuShowRequests.removeListener(_applyMenuShowRequest);
     super.dispose();
   }
 
   void _applySectionRequest() {
     final target = SportsHubScreen.sectionRequests.value.clamp(0, 2);
+    if (!widget.isActive) _suppressMenuShowOnActivate = true;
     if (mounted) _selectSection(target);
   }
 
@@ -93,12 +143,20 @@ class _SportsHubScreenState extends State<SportsHubScreen> {
     // جدول المباريات المختار: لا رأس رياضة فوقه، شريطه المؤشر هو الأعلى.
     final compactSchedule = _section == 1 && !_menusVisible;
     return PopScope(
-      // داخل قسم مختار وظاهر: رجوع الهاتف يعيد القوائم (والقائمة السفلية
-      // في الأخبار) لا يخرج. وهي ظاهرة يمر الرجوع فيخرج/يعود للرئيسية.
+      // القوائم ظاهرة كحالة دخول: رجوع الهاتف يخفيها. مخفية داخل قسم:
+      // الرجوع يُظهرها (ويعيد القائمة السفلية في الأخبار). ظاهرة بعد
+      // إظهارها بالرجوع: الرجوع التالي يمرّ فيخرج/يعود للرئيسية.
       // خارج تبويب رياضة لا نعترض الرجوع حتى لا نحبس تنقل القشرة.
-      canPop: _menusVisible || !widget.isActive,
+      canPop: !widget.isActive || (_menusVisible && !_backHidesMenus),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && widget.isActive && !_menusVisible) {
+        if (didPop || !widget.isActive) return;
+        if (_menusVisible && _backHidesMenus) {
+          setState(() {
+            _menusVisible = false;
+            _backHidesMenus = false;
+          });
+          _publishPhoneBottomBarHidden();
+        } else if (!_menusVisible) {
           setState(() => _menusVisible = true);
           _publishPhoneBottomBarHidden();
         }

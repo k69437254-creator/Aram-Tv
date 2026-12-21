@@ -23,6 +23,7 @@ class SportsResultFact {
     this.tvChannels = const <String>[],
     this.espnEventId,
     this.espnLeagueCode,
+    this.scorers = const <String>[],
   });
 
   final String homeTeam;
@@ -48,6 +49,10 @@ class SportsResultFact {
   final List<String> tvChannels;
   final String? espnEventId;
   final String? espnLeagueCode;
+
+  /// مسجلو الأهداف كما جاءوا من المصدر («Mbappé 23'»)، فارغة إن لم
+  /// يوفرهم المصدر — لا تُختلق أسماء أبداً.
+  final List<String> scorers;
 
   bool get hasScore => homeScore != null && awayScore != null;
   String get scoreLine => hasScore
@@ -177,6 +182,7 @@ class AssistantSportsFacts {
         tvChannels: fromApp.tvChannels,
         espnEventId: fromEspn.espnEventId,
         espnLeagueCode: fromEspn.espnLeagueCode,
+        scorers: fromEspn.scorers,
       );
     }
     return SportsResultFact(
@@ -197,6 +203,7 @@ class AssistantSportsFacts {
       tvChannels: fromApp.tvChannels,
       espnEventId: fromEspn.espnEventId,
       espnLeagueCode: fromEspn.espnLeagueCode,
+      scorers: fromEspn.scorers,
     );
   }
 
@@ -364,11 +371,40 @@ class AssistantSportsFacts {
         fetchedAt: fetchedAt,
         espnEventId: (event['id'] ?? '').toString(),
         espnLeagueCode: leagueCode,
+        scorers: parseEspnScorers(competition),
       );
       if (state != 'scheduled') return fact;
       scheduled ??= fact;
     }
     return scheduled;
+  }
+
+  /// مسجلون من competitions[].details[] في ESPN scoreboard نفسه:
+  /// عناصر scoringPlay تحمل athletesInvolved وclock. ما لا يذكره
+  /// المصدر لا يظهر هنا.
+  static List<String> parseEspnScorers(Map competition) {
+    final details = competition['details'];
+    if (details is! List) return const <String>[];
+    final scorers = <String>[];
+    for (final detail in details) {
+      if (detail is! Map) continue;
+      if (detail['scoringPlay'] != true) continue;
+      final athletes = detail['athletesInvolved'];
+      if (athletes is! List || athletes.isEmpty) continue;
+      final first = athletes.first;
+      if (first is! Map) continue;
+      final name =
+          (first['displayName'] ?? first['shortName'] ?? '').toString().trim();
+      if (name.isEmpty) continue;
+      final clock =
+          ((detail['clock'] as Map?)?['displayValue'] ?? '').toString().trim();
+      final ownGoal = detail['ownGoal'] == true ? ' (هدف عكسي)' : '';
+      final penalty = detail['penaltyKick'] == true ? ' (ركلة جزاء)' : '';
+      scorers.add(clock.isEmpty
+          ? '$name$ownGoal$penalty'
+          : '$name $clock$ownGoal$penalty');
+    }
+    return scorers;
   }
 
   /// إحصائيات مباراة (استحواذ/تسديدات/ركنيات) من ESPN summary لحدث معروف.

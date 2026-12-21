@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/golden_design.dart';
 import '../../../core/utils/constants.dart';
+import '../match_notifications_settings.dart';
 import 'developer_screen.dart';
 import 'phone_pairing_screen.dart';
 import 'studio_hub_screen.dart';
@@ -24,6 +25,8 @@ class PhoneSettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             _studioAction(context),
+            const SizedBox(height: 14),
+            const MatchNotificationsSettingsCard(),
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),

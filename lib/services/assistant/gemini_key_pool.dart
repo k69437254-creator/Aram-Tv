@@ -39,6 +39,10 @@ class GeminiKeyPool {
 
   final List<String> _keys;
   final Map<int, DateTime> _cooldownUntil = <int, DateTime>{};
+
+  /// تبريد منفصل لنموذج الصور: فشل/حدّ النص لا يمنع توليد صورة
+  /// بنفس المفتاح، والعكس.
+  final Map<int, DateTime> _imageCooldownUntil = <int, DateTime>{};
   int _activeIndex = 0;
   Future<GeminiReply> Function(String key, String prompt)? _transportOverride;
   Future<Uint8List?> Function(String key, String prompt)?
@@ -89,7 +93,7 @@ class GeminiKeyPool {
   Future<Uint8List?> generateImage(String prompt) async {
     if (!hasKeys) return null;
     for (var attempt = 0; attempt < _keys.length; attempt++) {
-      final index = _nextAvailableIndex();
+      final index = _nextAvailableIndex(image: true);
       if (index == null) break;
       try {
         final bytes = await _sendImage(_keys[index], prompt)
@@ -98,9 +102,9 @@ class GeminiKeyPool {
           _activeIndex = index;
           return bytes;
         }
-        _coolDown(index, const Duration(minutes: 1));
+        _coolDown(index, const Duration(minutes: 1), image: true);
       } catch (error) {
-        _coolDown(index, _cooldownFor(error));
+        _coolDown(index, _cooldownFor(error), image: true);
       }
     }
     return null;
@@ -165,18 +169,20 @@ class GeminiKeyPool {
     return null;
   }
 
-  int? _nextAvailableIndex() {
+  int? _nextAvailableIndex({bool image = false}) {
+    final cooldowns = image ? _imageCooldownUntil : _cooldownUntil;
     final now = DateTime.now();
     for (var step = 0; step < _keys.length; step++) {
       final index = (_activeIndex + step) % _keys.length;
-      final until = _cooldownUntil[index];
+      final until = cooldowns[index];
       if (until == null || until.isBefore(now)) return index;
     }
     return null;
   }
 
-  void _coolDown(int index, Duration duration) {
-    _cooldownUntil[index] = DateTime.now().add(duration);
+  void _coolDown(int index, Duration duration, {bool image = false}) {
+    (image ? _imageCooldownUntil : _cooldownUntil)[index] =
+        DateTime.now().add(duration);
     if (_keys.length > 1) {
       _activeIndex = (index + 1) % _keys.length;
     }

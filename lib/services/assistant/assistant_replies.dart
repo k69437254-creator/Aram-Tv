@@ -95,6 +95,9 @@ extension _AssistantReplies on AramAssistantService {
     }
 
     final found = match;
+    _lastTeam = team;
+    _lastMatchLabel = '${found.homeTeam} × ${found.awayTeam}';
+    _lastSubject = _AssistantSubject.match;
     final when = _whenLabel(found.kickoffUtc);
     final live = found.status == 'live';
     final leaguePart = found.league.isEmpty ? '' : ' (${found.league})';
@@ -254,6 +257,10 @@ extension _AssistantReplies on AramAssistantService {
         actions: extra,
       );
     }
+    _lastResultFact = fact;
+    _lastTeam = team;
+    _lastMatchLabel = '${fact.homeTeam} × ${fact.awayTeam}';
+    _lastSubject = _AssistantSubject.result;
     final fetched = _timeLabel(fact.fetchedAt.toLocal());
     final leaguePart = fact.league.isEmpty ? '' : ' (${fact.league})';
     if (fact.state == 'scheduled' || !fact.hasScore) {
@@ -270,11 +277,13 @@ extension _AssistantReplies on AramAssistantService {
         ? 'مباشرة الآن${fact.clockLabel == null || fact.clockLabel!.isEmpty ? '' : ' (${fact.clockLabel})'}'
         : 'انتهت';
     final conflict = fact.conflictNote == null ? '' : '\n${fact.conflictNote}';
+    final scorersPart =
+        fact.scorers.isEmpty ? '' : '\nالمسجلون: ${fact.scorers.join('، ')}';
     var reply = AssistantReply(
       text: '${_pick('resultFound', <String>[
             'نتيجة ${team.arabicName}: ${fact.scoreLine}$leaguePart — $stateLabel.',
             '${fact.scoreLine}$leaguePart، والمباراة $stateLabel.',
-          ])}\n'
+          ])}$scorersPart\n'
           'المصدر: ${fact.sourceLabel}، جُلبت $fetched.$conflict',
       actions: extra,
     );
@@ -308,6 +317,10 @@ extension _AssistantReplies on AramAssistantService {
       AssistantIntentResult intent, String norm) async {
     final extra = _explicitSectionActions(norm);
     final team = intent.team;
+    if (team != null) {
+      _lastTeam = team;
+      _lastSubject = _AssistantSubject.team;
+    }
     final wantsMatchStats =
         AssistantIntentClassifier.matchStatsSignals.any(norm.contains);
 
@@ -398,7 +411,7 @@ extension _AssistantReplies on AramAssistantService {
     }
   }
 
-  /// أخبار فريق بعينه مصفاة من عناوين قسم الأخبار المترجمة نفسها.
+  /// أخبار فريق بعينه مصفاة من عناوين قسم الأخبار العربية نفسها.
   AssistantReply _teamNewsReply(AssistantTeam team, String norm) {
     final items = FootballNewsService.instance.items
         .where((e) => e.isTranslated)
@@ -411,11 +424,13 @@ extension _AssistantReplies on AramAssistantService {
         .toList();
     if (mine.isEmpty) {
       return AssistantReply(
-        text: 'لا عناوين مترجمة عن ${team.arabicName} في قسم الأخبار '
+        text: 'لا عناوين عربية عن ${team.arabicName} في قسم الأخبار '
             'في هذه اللحظة؛ القسم يتحدث كل دقيقة، اسألني بعد قليل.',
         actions: _explicitSectionActions(norm),
       );
     }
+    _lastNewsItem = mine.first;
+    _lastSubject = _AssistantSubject.news;
     final lines =
         mine.map((e) => '• ${e.displayTitle} (${e.source})').join('\n');
     return AssistantReply(
@@ -513,189 +528,5 @@ extension _AssistantReplies on AramAssistantService {
       if (na[i] != nb[i]) return false;
     }
     return true;
-  }
-
-  /// صورة مكان داخل التطبيق: Gemini إن دعمه المفتاح فعلاً، وإلا بطاقة
-  /// مصممة محلياً من بيانات المكان الحقيقية بتسمية صادقة.
-  Future<AssistantReply> _imageReply(
-    String q,
-    String norm,
-    AssistantIntentResult intent,
-  ) async {
-    final card = await _placeCard(q, norm, intent);
-    AssistantImageCardData finalCard = card;
-    var generated = false;
-    if (_pool.hasKeys) {
-      final bytes = await _pool.generateImage(
-        'Luxurious dark-gold cinematic poster inside a premium TV app, '
-        'subject: ${card.title}. ${card.subtitle ?? ''} '
-        'Elegant Arabic-app aesthetic, deep black and gold, no text, '
-        'no logos, no watermarks.',
-      );
-      if (bytes != null && bytes.isNotEmpty) {
-        generated = true;
-        finalCard = AssistantImageCardData(
-          kind: card.kind,
-          title: card.title,
-          subtitle: card.subtitle,
-          detailLines: card.detailLines,
-          logoUrl: card.logoUrl,
-          generatedBytes: bytes,
-          honestLabel: 'صورة مولّدة بـ Gemini مستوحاة من «${card.title}» '
-              'داخل التطبيق — ليست لقطة شاشة',
-        );
-      }
-    }
-    return AssistantReply(
-      text: generated
-          ? _pick('imageGenerated', <String>[
-              'ولّدت لك صورة بـ Gemini عن «${card.title}» 👇 '
-                  'اضغطها للتكبير، ومن زر المشاركة تستطيع حفظها.',
-              'هذه صورة مولّدة خصيصاً لك عن «${card.title}» 👇',
-            ])
-          : _pick('imageLocal', <String>[
-              'صممت لك بطاقة صورة داخل التطبيق من بيانات '
-                  '«${card.title}» الحقيقية 👇 اضغطها للتكبير أو شاركها '
-                  'للحفظ.',
-              'هذه بطاقة مصممة محلياً ل«${card.title}» ببياناتها '
-                  'الحقيقية من التطبيق 👇',
-            ]),
-      imagePrompt: q,
-      imageCard: finalCard,
-    );
-  }
-
-  /// بيانات المكان الحقيقية للبطاقة: قناة متحقق منها/عمل سينمائي/
-  /// مباراة قادمة/قسم، أو وصف المستخدم نفسه بصدق إن لم يُعرف مكان.
-  Future<AssistantImageCardData> _placeCard(
-    String q,
-    String norm,
-    AssistantIntentResult intent,
-  ) async {
-    const localLabel = 'بطاقة مصممة داخل التطبيق من بيانات حقيقية — '
-        'ليست صورة مولّدة ولا لقطة شاشة';
-
-    // مباراة فريق قادمة.
-    final team = intent.team;
-    if (team != null &&
-        _containsAny(norm, const ['مباراه', 'القادمه', 'القادم'])) {
-      try {
-        final feed = await _matches.load();
-        final now = DateTime.now().toUtc();
-        final candidates = feed.matches.where((m) {
-          return (team.matchesEnglishName(m.homeTeam) ||
-                  team.matchesEnglishName(m.awayTeam)) &&
-              m.kickoffUtc.isAfter(now.subtract(const Duration(hours: 3)));
-        }).toList()
-          ..sort((a, b) => a.kickoffUtc.compareTo(b.kickoffUtc));
-        if (candidates.isNotEmpty) {
-          final m = candidates.first;
-          return AssistantImageCardData(
-            kind: AssistantImageKind.match,
-            title: '${m.homeTeam} × ${m.awayTeam}',
-            subtitle: m.league.isEmpty ? 'مباراة قادمة' : m.league,
-            detailLines: <String>[
-              _whenLabel(m.kickoffUtc),
-              if (m.tvChannels.isNotEmpty)
-                'القناة الناقلة بحسب الجدول: ${m.tvChannels.first}',
-              'المصدر: جدول مباريات التطبيق',
-            ],
-            honestLabel: localLabel,
-          );
-        }
-      } catch (_) {
-        // نسقط لبطاقة الفريق العامة أدناه بصدق.
-      }
-      return AssistantImageCardData(
-        kind: AssistantImageKind.match,
-        title: team.arabicName,
-        subtitle: 'لا مباراة قادمة مسجلة في جدول التطبيق حالياً',
-        honestLabel: localLabel,
-      );
-    }
-
-    // قناة باسمها: بحث حقيقي + تحقق بث قبل ادعاء الحالة على البطاقة.
-    final channelQuery = _extractChannelQuery(norm
-        .replaceAll('صوره', ' ')
-        .replaceAll('ارسم', ' ')
-        .replaceAll('صمم', ' ')
-        .replaceAll('اعمل', ' ')
-        .replaceAll('اصنع', ' ')
-        .replaceAll('بوستر', ' ')
-        .replaceAll('ملصق', ' '));
-    if (channelQuery.isNotEmpty) {
-      final best = _bestChannelMatch(channelQuery, _channelCatalog());
-      if (best != null) {
-        final channel = best.channel;
-        final works = await _probe(channel.streamUrl);
-        final where = channel.transponderId == BeinSportsChannels.transponderId
-            ? 'رياضة ← البث المباشر ← beIN SPORTS'
-            : 'رياضة ← البث المباشر';
-        return AssistantImageCardData(
-          kind: AssistantImageKind.channel,
-          title: channel.name,
-          subtitle: where,
-          detailLines: <String>[
-            works
-                ? 'حالة البث: يعمل — تم التحقق الآن'
-                : 'حالة البث: لم يستجب عند الفحص الآن',
-          ],
-          logoUrl: channel.logoUrl,
-          honestLabel: localLabel,
-        );
-      }
-    }
-
-    // عمل سينمائي متحقق من مصدره.
-    final cinemaRequest = _cinemaFinder.parse(q);
-    if (cinemaRequest != null) {
-      final result = await _cinemaFinder.find(cinemaRequest);
-      final work = result.work;
-      if (work != null) {
-        return AssistantImageCardData(
-          kind: AssistantImageKind.cinema,
-          title: work.displayTitle,
-          subtitle: 'سينما Aram TV',
-          detailLines: <String>[
-            if (result.season != null) 'الموسم ${result.season}',
-            if (result.episode != null) 'الحلقة ${result.episode}',
-            'مصدر التشغيل: يعمل — تم التحقق الآن',
-          ],
-          honestLabel: localLabel,
-        );
-      }
-    }
-
-    // قسم من أقسام التطبيق.
-    const sections = <String, (String, String)>{
-      'سينما': ('السينما', 'أفلام ومسلسلات وأنمي وكرتون ودراما آسيوية'),
-      'اخبار': ('الأخبار', 'أخبار كرة القدم مترجمة وتتحدث كل دقيقة'),
-      'جدول': ('جدول المباريات', 'المواعيد والقنوات الناقلة والنتائج'),
-      'بث': ('البث المباشر', 'قنوات رياضية عربية وعالمية داخل رياضة'),
-      'اعدادات': ('الإعدادات', 'استوديو آرام والربط بالتلفاز والدعم'),
-      'اعلانات': ('الإعلانات', 'آخر أخبار آرام وتنبيهات القنوات الناقلة'),
-    };
-    for (final entry in sections.entries) {
-      if (norm.contains(entry.key)) {
-        return AssistantImageCardData(
-          kind: AssistantImageKind.section,
-          title: entry.value.$1,
-          subtitle: 'Aram TV',
-          detailLines: <String>[entry.value.$2],
-          honestLabel: localLabel,
-        );
-      }
-    }
-
-    // وصف حر: البطاقة تحمل وصف المستخدم نفسه دون ادعاء مكان معروف.
-    final title = q
-        .replaceAll(RegExp(r'^(ارسم|صمم|اعمل|اصنع)?\s*(لي)?\s*صورة\s*'), '')
-        .trim();
-    return AssistantImageCardData(
-      kind: AssistantImageKind.generic,
-      title: title.isEmpty ? 'Aram TV' : title,
-      subtitle: 'بطاقة من وصفك',
-      honestLabel: localLabel,
-    );
   }
 }

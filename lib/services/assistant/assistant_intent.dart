@@ -32,6 +32,12 @@ enum AssistantIntent {
   /// قسم من أقسام التطبيق.
   section,
 
+  /// شرح قصة/تفاصيل عمل سينمائي (غالباً متابعة لعمل ذُكر قبل قليل).
+  workStory,
+
+  /// سؤال عن التطبيق نفسه: تلفاز/تفعيل/تنزيلات/إعدادات/المطوّر...
+  appQuestion,
+
   /// محادثة عامة.
   chat,
 }
@@ -100,13 +106,13 @@ class AssistantIntentClassifier {
     AssistantTeam(
       key: 'real madrid',
       arabicName: 'ريال مدريد',
-      aliases: ['ريال مدريد', 'الملكي', 'real madrid', 'madrid'],
+      aliases: ['ريال مدريد', 'الملكي', 'الريال', 'real madrid', 'madrid'],
       leagueKey: 'laliga',
     ),
     AssistantTeam(
       key: 'barcelona',
       arabicName: 'برشلونة',
-      aliases: ['برشلونه', 'البرشا', 'برشا', 'barcelona', 'barca'],
+      aliases: ['برشلونه', 'البرشا', 'برشا', 'البارسا', 'barcelona', 'barca'],
       leagueKey: 'laliga',
     ),
     AssistantTeam(
@@ -125,7 +131,13 @@ class AssistantIntentClassifier {
     AssistantTeam(
       key: 'manchester united',
       arabicName: 'مانشستر يونايتد',
-      aliases: ['مانشستر يونايتد', 'اليونايتد', 'manchester united', 'man utd'],
+      aliases: [
+        'مانشستر يونايتد',
+        'اليونايتد',
+        'الشياطين الحمر',
+        'manchester united',
+        'man utd'
+      ],
       leagueKey: 'premierleague',
     ),
     AssistantTeam(
@@ -137,13 +149,13 @@ class AssistantIntentClassifier {
     AssistantTeam(
       key: 'arsenal',
       arabicName: 'أرسنال',
-      aliases: ['ارسنال', 'الغانرز', 'arsenal'],
+      aliases: ['ارسنال', 'الغانرز', 'المدفعجيه', 'arsenal'],
       leagueKey: 'premierleague',
     ),
     AssistantTeam(
       key: 'chelsea',
       arabicName: 'تشيلسي',
-      aliases: ['تشيلسي', 'chelsea'],
+      aliases: ['تشيلسي', 'البلوز', 'chelsea'],
       leagueKey: 'premierleague',
     ),
     AssistantTeam(
@@ -155,7 +167,7 @@ class AssistantIntentClassifier {
     AssistantTeam(
       key: 'bayern',
       arabicName: 'بايرن ميونخ',
-      aliases: ['بايرن ميونخ', 'بايرن', 'bayern'],
+      aliases: ['بايرن ميونخ', 'بايرن', 'البافاري', 'bayern'],
       leagueKey: 'bundesliga',
       espnNames: ['bayern munich'],
     ),
@@ -176,20 +188,20 @@ class AssistantIntentClassifier {
     AssistantTeam(
       key: 'inter',
       arabicName: 'إنتر ميلان',
-      aliases: ['انتر ميلان', 'انتر', 'inter'],
+      aliases: ['انتر ميلان', 'انتر', 'النيراتزوري', 'inter'],
       leagueKey: 'seriea',
       espnNames: ['internazionale'],
     ),
     AssistantTeam(
       key: 'milan',
       arabicName: 'ميلان',
-      aliases: ['ميلان', 'ac milan', 'milan'],
+      aliases: ['ميلان', 'الروسونيري', 'ac milan', 'milan'],
       leagueKey: 'seriea',
     ),
     AssistantTeam(
       key: 'juventus',
       arabicName: 'يوفنتوس',
-      aliases: ['يوفنتوس', 'اليوفي', 'juventus'],
+      aliases: ['يوفنتوس', 'اليوفي', 'البيانكونيري', 'juventus'],
       leagueKey: 'seriea',
     ),
     AssistantTeam(
@@ -279,6 +291,17 @@ class AssistantIntentClassifier {
     'upcoming',
     'when does',
     'when is the match',
+    'شوكت يلعب',
+    'شوكت تلعب',
+    'شوكت مباراه',
+    'باجر يلعب',
+    'بكره يلعب',
+    'غدا يلعب',
+    'المباراه الجايه',
+    'مباراه باجر',
+    'مباراه بكره',
+    'متى يلعبون',
+    'ايمتى يلعب',
   ];
 
   static const _matchSignals = <String>[
@@ -314,6 +337,22 @@ class AssistantIntentClassifier {
     'result',
     'last match',
     'who won',
+    'شكد انتهت',
+    'شكد صارت',
+    'كم صارت',
+    'من فاز',
+    'منو فاز',
+    'مين فاز',
+    'النتيجه النهائيه',
+    'من سجل',
+    'منو سجل',
+    'مين سجل',
+    'الهدافين',
+    'المسجلين',
+    'سجل الاهداف',
+    'who scored',
+    'goalscorers',
+    'scorers',
   ];
 
   static const _statsSignals = <String>[
@@ -355,6 +394,8 @@ class AssistantIntentClassifier {
     'poster',
     'picture',
     'draw',
+    'خلفيه',
+    'wallpaper',
   ];
 
   static const _cinemaSignals = <String>[
@@ -364,10 +405,88 @@ class AssistantIntentClassifier {
     'انمي',
     'حلقه',
     'موسم',
+    'كرتون',
+    'دراما',
     'movie',
     'series',
     'anime',
     'episode',
+    'cartoon',
+  ];
+
+  /// شرح قصة/تفاصيل عمل: «اشرح قصة الأنمي»، «شنو قصته؟»، «عن شنو يدور؟».
+  static const storySignals = <String>[
+    'اشرح قصه',
+    'اشرحلي قصه',
+    'احكيلي قصه',
+    'احكي قصه',
+    'شنو قصه',
+    'ما قصه',
+    'قصته',
+    'قصتها',
+    'عن شنو يدور',
+    'عن ماذا يدور',
+    'يدور حول',
+    'ملخص العمل',
+    'ملخص الفيلم',
+    'ملخص المسلسل',
+    'ملخص الانمي',
+    'نبذه عن',
+    'تفاصيل العمل',
+    'تفاصيل الفيلم',
+    'explain the story',
+    'what is it about',
+    'synopsis',
+    'plot of',
+  ];
+
+  /// سؤال عن التطبيق نفسه بأي صياغة، لا بعبارات محفوظة فقط.
+  static const appQuestionSignals = <String>[
+    'تلفاز',
+    'تلفزيون',
+    'تفعيل',
+    'اشتراك',
+    'مجاني',
+    'بفلوس',
+    'سعر التطبيق',
+    'حساب في التطبيق',
+    'تسجيل دخول',
+    'انشاء حساب',
+    'اقتران',
+    'ريموت',
+    'تحديث التطبيق',
+    'رقابه ابويه',
+    'استوديو ارام',
+    'تنزيلات',
+    'دون انترنت',
+    'بدون انترنت',
+    'اين هو ارام',
+    'وين ارام',
+    'ارام وين',
+    'اين ارام',
+    'activation code',
+    'pairing',
+    'android tv',
+  ];
+
+  /// ضمائر/إشارات متابعة تُحل من سياق المحادثة لا من الرسالة وحدها.
+  static const followUpPronouns = <String>[
+    'قصته',
+    'قصتها',
+    'افتحها',
+    'افتحه',
+    'شغلها',
+    'شغله',
+    'لها',
+    'له',
+    'عليها',
+    'عليه',
+    'منها',
+    'منه',
+    'تفاصيله',
+    'تفاصيلها',
+    'open it',
+    'play it',
   ];
 
   /// أسماء قنوات صريحة: وجودها يعني بحث قناة باسمها حتى لو ذُكر فريق.
@@ -462,6 +581,21 @@ class AssistantIntentClassifier {
     // صورة صريحة تسبق كل شيء: «صورة قناة بين سبورت» طلب صورة لا فتح قناة.
     if (_any(norm, _imageSignals)) return result(AssistantIntent.image);
 
+    // شرح قصة عمل: متابعة سياقية غالباً، لا بحث جديد بكلمات الشرح.
+    if (_any(norm, storySignals) &&
+        (_any(norm, _cinemaSignals) ||
+            norm.contains('قصته') ||
+            norm.contains('قصتها') ||
+            norm.contains('يدور'))) {
+      return result(AssistantIntent.workStory, withTeam: false);
+    }
+
+    // سؤال عن التطبيق نفسه (تلفاز/تفعيل/اشتراك...): لا يُختطف كنتيجة
+    // مباراة بسبب فريق من السياق، ويُجاب من كتالوج الحقائق.
+    if (_any(norm, appQuestionSignals)) {
+      return result(AssistantIntent.appQuestion, withTeam: false);
+    }
+
     final hasChannelWord = norm.contains('قناه') || norm.contains('channel');
     // «شاهد» اسم قناة فقط ككلمة مستقلة؛ «اشاهد/تشاهد» فعل مشاهدة.
     final hasChannelName = _any(norm, _channelNameSignals) ||
@@ -478,7 +612,7 @@ class AssistantIntentClassifier {
           confident: effectiveTeam != null || norm.contains('نتائج'));
     }
 
-    if (_any(norm, const ['اخبار', 'خبر', 'news'])) {
+    if (_any(norm, const ['اخبار', 'خبر', 'news', 'شكو جديد', 'شنو الجديد'])) {
       return result(AssistantIntent.news);
     }
 

@@ -98,8 +98,8 @@ void main() {
   );
 
   testWidgets(
-    'sports: menus hidden on entry, back shows them, news hides the '
-    'phone bottom bar and back restores it, schedule toolbar is at top',
+    'sports: menus visible on entry, back hides then shows them, news '
+    'hides the phone bottom bar and back restores it, schedule on top',
     (tester) async {
       tester.view.physicalSize = const Size(480, 900);
       tester.view.devicePixelRatio = 1;
@@ -113,12 +113,19 @@ void main() {
             );
             await _settleReal(tester);
 
-            // Default entry is the broadcast section with the three menus hidden.
-            expect(find.text('الأخبار'), findsNothing);
-            expect(find.text('جدول المباريات'), findsNothing);
+            // Entry into sports starts with the three menus visible on top.
+            expect(find.text('الأخبار'), findsOneWidget);
+            expect(find.text('جدول المباريات'), findsOneWidget);
+            expect(find.text('البث المباشر'), findsOneWidget);
             expect(SportsHubScreen.phoneBottomBarHidden.value, isFalse);
 
-            // Phone back shows the three section menus instead of exiting.
+            // Phone back hides the three menus instead of exiting.
+            await tester.binding.handlePopRoute();
+            await _settleReal(tester);
+            expect(find.text('الأخبار'), findsNothing);
+            expect(find.text('جدول المباريات'), findsNothing);
+
+            // Phone back again brings them back for choosing a section.
             await tester.binding.handlePopRoute();
             await _settleReal(tester);
             expect(find.text('الأخبار'), findsOneWidget);
@@ -182,8 +189,15 @@ void main() {
 
   test('sports hub back coordination does not trap other tabs', () {
     final hub = _read('lib/presentation/sports/sports_hub_screen.dart');
-    expect(hub, contains('bool _menusVisible = false;'));
-    expect(hub, contains('canPop: _menusVisible || !widget.isActive'));
+    // Menus start visible in sports; back hides them on entry, shows
+    // them from inside a section, then passes through to exit/return
+    // so the user is never trapped in a show/hide loop.
+    expect(hub, contains('bool _menusVisible = true;'));
+    expect(hub, contains('bool _backHidesMenus = true;'));
+    expect(
+        hub,
+        contains(
+            'canPop: !widget.isActive || (_menusVisible && !_backHidesMenus)'));
     expect(hub, contains('_section == 2 && !_menusVisible'));
     expect(hub, contains('compactSchedule'));
   });

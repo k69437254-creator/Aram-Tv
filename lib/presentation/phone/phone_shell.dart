@@ -8,6 +8,7 @@ import '../announcements/announcements_screen.dart';
 import '../sports/sports_hub_screen.dart';
 import '../../services/assistant/aram_assistant_service.dart';
 import '../../services/news/football_news_service.dart';
+import '../../services/sports/match_notifications_service.dart';
 import 'screens/phone_settings_screen.dart';
 
 class PhoneShell extends StatefulWidget {
@@ -50,19 +51,21 @@ class _PhoneShellState extends State<PhoneShell> {
     super.initState();
     // تحديث الأخبار كل دقيقة ما دام التطبيق يعمل، للإشعارات والقسم معاً.
     FootballNewsService.instance.start();
+    // إشعارات المباريات الفورية: فحص واجهة متكيّف + جدولة خلفية.
+    MatchNotificationsService.instance.start();
   }
 
   void _navigateFromAssistant(AssistantDestination destination) {
     switch (destination) {
       case AssistantDestination.sportsLive:
         SportsHubScreen.requestSection(0);
-        _selectTab(0);
+        _selectTab(0, fromAssistant: true);
       case AssistantDestination.matchSchedule:
         SportsHubScreen.requestSection(1);
-        _selectTab(0);
+        _selectTab(0, fromAssistant: true);
       case AssistantDestination.footballNews:
         SportsHubScreen.requestSection(2);
-        _selectTab(0);
+        _selectTab(0, fromAssistant: true);
       case AssistantDestination.cinema:
         _selectTab(1);
       case AssistantDestination.announcements:
@@ -72,11 +75,16 @@ class _PhoneShellState extends State<PhoneShell> {
     }
   }
 
-  void _selectTab(int index) {
+  void _selectTab(int index, {bool fromAssistant = false}) {
     if (index < 0 || index >= _items.length) return;
     // Tapping the cinema icon always returns its list to the start,
     // whether switching to it or already on it.
     if (index == 1) CinemaScreen.scrollToTopRequests.value++;
+    // الضغط على أيقونة رياضة وهي الحالية يُظهر القوائم الثلاث من جديد؛
+    // طلب المساعد لقسم بعينه يدخله مخفي القوائم فلا يُظهرها فوقه.
+    if (index == 0 && index == _index && !fromAssistant) {
+      SportsHubScreen.requestMenus();
+    }
     if (index == _index) return;
     // Hidden TextFields in IndexedStack children must not retain the Android keyboard.
     FocusManager.instance.primaryFocus?.unfocus();

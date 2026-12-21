@@ -101,6 +101,8 @@ dependencies {
     implementation("androidx.preference:preference-ktx:1.2.1")
     implementation("androidx.annotation:annotation:1.10.0")
     implementation("org.conscrypt:conscrypt-android:2.5.2")
+    // جدولة فحص إشعارات المباريات في الخلفية (تبقى بعد إعادة التشغيل).
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }
 
 // Keep the Firebase 33.1.0 / protolite 18.0.0 stack compatible with NewPipeExtractor 0.25.2.

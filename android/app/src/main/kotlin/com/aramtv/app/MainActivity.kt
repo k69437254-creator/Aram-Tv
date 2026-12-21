@@ -23,6 +23,22 @@ import com.aramtv.app.cloudstream.CloudStreamCinemaBridge
 /// نشاط Flutter الرئيسي، مع قناة ميثود بسيطة تكشف ما إذا كان الجهاز الحالي
 /// Android TV حقيقياً (عبر UiModeManager)، ليختار Dart الواجهة المناسبة.
 class MainActivity : FlutterActivity() {
+    companion object {
+        /** true ما دامت الواجهة ظاهرة؛ فحص الخلفية لا يزاحم مؤقّتها. */
+        @Volatile
+        var isForeground: Boolean = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isForeground = true
+    }
+
+    override fun onPause() {
+        isForeground = false
+        super.onPause()
+    }
+
     private val channelName = "aramtv/platform"
     private val oscarLiveBridge by lazy { OscarLiveBridge(applicationContext) }
     private val cloudStreamCinemaBridge by lazy { CloudStreamCinemaBridge(applicationContext) }
@@ -32,6 +48,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         configureUpdaterChannel(flutterEngine)
         configureNewsNotificationsChannel(flutterEngine)
+        configureMatchNotificationsChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/cloudstream")
             .setMethodCallHandler { call, result ->
                 cloudStreamCinemaBridge.handle(call, result, this)
@@ -63,6 +80,36 @@ class MainActivity : FlutterActivity() {
                         val body = call.argument<String>("body") ?: ""
                         result.success(showNewsNotification(id, title, body))
                     }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** إشعارات المباريات الفورية وجدولة فحصها في الخلفية. */
+    private fun configureMatchNotificationsChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aramtv/match_notifications")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showMatchNotification" -> {
+                        val shown = MatchNotifications.show(
+                            this,
+                            call.argument<Int>("id") ?: 9001,
+                            call.argument<String>("title") ?: "Aram TV",
+                            call.argument<String>("body") ?: "",
+                            call.argument<String>("eventKey") ?: ""
+                        )
+                        result.success(shown)
+                    }
+                    "scheduleMatchCheck" -> {
+                        val delay = call.argument<Number>("delaySeconds")?.toLong() ?: 900L
+                        MatchNotifications.schedule(this, delay)
+                        result.success(true)
+                    }
+                    "cancelMatchCheck" -> {
+                        MatchNotifications.cancel(this)
+                        result.success(true)
+                    }
+                    "backgroundCheckDone" -> result.success(true)
                     else -> result.notImplemented()
                 }
             }

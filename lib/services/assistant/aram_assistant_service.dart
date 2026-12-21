@@ -5,6 +5,7 @@ import '../../data/models/models.dart';
 import '../commentary/fox_fm_service.dart';
 import '../news/football_news_service.dart';
 import '../cinema/cinema_catalog_connectors.dart';
+import '../cinema/cinema_models.dart';
 import '../sports/tvevents_match_service.dart';
 import 'assistant_cards.dart';
 import 'assistant_cinema_finder.dart';
@@ -17,6 +18,7 @@ export 'assistant_intent.dart'
     show AssistantIntent, AssistantIntentClassifier, AssistantTeam;
 
 part 'assistant_app_knowledge.dart';
+part 'assistant_context.dart';
 part 'assistant_replies.dart';
 
 /// وجهات داخلية يستطيع المساعد نقل المستخدم إليها بزر حقيقي.
@@ -79,6 +81,9 @@ class _Turn {
   final String text;
 }
 
+/// آخر موضوع تحدثنا عنه، لحل الضمائر والمتابعات القصيرة.
+enum _AssistantSubject { work, channel, team, result, match, news, section }
+
 /// مساعد Aram: مربوط بالتطبيق كله ويعرف أقسامه وقنواته، ويتحادث طبيعياً.
 /// حقائق التطبيق (قنوات/مباريات/سينما/أخبار) تُجاب محلياً من بيانات
 /// التطبيق الحقيقية دائماً مع تحقق فعلي قبل أي زر نتيجة؛ وGemini (إن
@@ -127,6 +132,18 @@ class AramAssistantService {
   CinemaWork? _lastCinemaWork;
   int? _lastCinemaSeason;
   int? _lastCinemaEpisode;
+
+  /// ذاكرة سياق حقيقية لآخر نتيجة/خبر/موضوع: الضمائر والمتابعات
+  /// («اشرح قصته»، «افتحها»، «ارسل صورة للنتيجة») تُحل منها، لا من
+  /// بحث جديد بكلمات الرسالة نفسها.
+  SportsResultFact? _lastResultFact;
+
+  /// عنوان العمل كما طلبه المستخدم آخر مرة («كونان») لمطابقة متابعات
+  /// تذكر الاسم العربي بينما عنوان الكتالوج إنجليزي.
+  String? _lastWorkQuery;
+  FootballNewsItem? _lastNewsItem;
+  _AssistantSubject? _lastSubject;
+  String? _lastMatchLabel;
 
   static const _catalog = _AssistantAppKnowledge.appCatalog;
 
@@ -268,7 +285,7 @@ class AramAssistantService {
       return AssistantReply(
         text: _pick('idea', const <String>[
           'Aram TV يجمع لك كل شيء في مكان واحد: رياضة فيها بث مباشر '
-              'للقنوات وجدول مباريات بقنواتها الناقلة وأخبار مترجمة تتحدث '
+              'للقنوات وجدول مباريات بقنواتها الناقلة وأخبار كرة قدم عربية تتحدث '
               'كل دقيقة، وسينما فيها أفلام ومسلسلات وأنمي مع اختيار الموسم '
               'والحلقة، وأنا المساعد الذي يوصلك لأي منها دون تدوير.',
           'فكرته بسيطة: بدل ما تتنقل بين تطبيقات، هنا رياضة وسينما معاً — '
@@ -287,7 +304,7 @@ class AramAssistantService {
     final knowledge = _appKnowledgeReply(norm);
     if (knowledge != null) return knowledge;
 
-    // آخر الأخبار من قسم الأخبار نفسه، مترجمة كما تظهر للمستخدم.
+    // آخر الأخبار من قسم الأخبار نفسه، عربية كما تظهر للمستخدم.
     // (أخبار فريق بعينه تذهب لتصنيف القصد أدناه لتصفيتها باسمه.)
     if (_containsAny(norm, const [
           'اخر الاخبار',
@@ -303,14 +320,16 @@ class AramAssistantService {
       if (items.isEmpty) {
         return AssistantReply(
           text: _pick('newsEmpty', const <String>[
-            'لا توجد عناوين مترجمة جاهزة عندي في هذه اللحظة؛ قسم الأخبار '
+            'لا توجد عناوين عربية جاهزة عندي في هذه اللحظة؛ قسم الأخبار '
                 'يتحدث كل دقيقة، اسألني بعد قليل وستجد الجديد.',
-            'العناوين المترجمة لم تجهز بعد الآن. لحظات ويتحدث قسم الأخبار، '
+            'العناوين العربية لم تجهز بعد الآن. لحظات ويتحدث قسم الأخبار، '
                 'وعندها أقرأ لك أحدثها فوراً.',
           ]),
           actions: _explicitSectionActions(norm),
         );
       }
+      _lastNewsItem = items.first;
+      _lastSubject = _AssistantSubject.news;
       final lines =
           items.map((e) => '• ${e.displayTitle} (${e.source})').join('\n');
       final intro = _pick('newsIntro', const <String>[
@@ -324,8 +343,10 @@ class AramAssistantService {
       );
     }
 
-    // متابعة من سياق المحادثة: «افتحها» بعد نتيجة قناة/عمل.
-    final followUp = await _followUpReply(norm);
+    // متابعة من سياق المحادثة: «اشرح قصة الأنمي» بعد عمل، «افتحها»
+    // بعد قناة/عمل، «من سجل؟» بعد نتيجة، «اشرح الخبر» بعد أخبار.
+    // الضمير يُحل من آخر موضوع حقيقي، لا من بحث بكلمات الرسالة.
+    final followUp = await _contextFollowUpReply(q, norm);
     if (followUp != null) return followUp;
 
     // تصنيف قصد حقيقي بسياق: «اين اجد قناة ريال مدريد القادمة» =
@@ -357,6 +378,12 @@ class AramAssistantService {
         if (intent.team != null) return _teamNewsReply(intent.team!, norm);
       case AssistantIntent.image:
         return _imageReply(q, norm, intent);
+      case AssistantIntent.workStory:
+        return _workStoryReply(q, norm);
+      case AssistantIntent.appQuestion:
+        // سؤال تطبيق لم تلتقطه أنماط الكتالوج: جواب مباشر من الكتالوج
+        // نفسه بدل هروب عام، مع دعوة لتحديد النقطة.
+        return _appOverviewReply(norm);
       case AssistantIntent.channel:
       case AssistantIntent.cinema:
       case AssistantIntent.section:
@@ -369,8 +396,21 @@ class AramAssistantService {
     if (channelReply != null) return channelReply;
 
     // فيلم/مسلسل/أنمي/حلقة محددة: بحث ضبابي وتحقق من المصدر ثم زر النتيجة فقط.
+    // عنوان عام وحده («اشرح قصة الأنمي») ليس اسم عمل: لا بحث بكلمات
+    // الشرح فيطابق عملاً آخر فيه كلمة «قصة»؛ يُحل من السياق أو يُسأل عنه.
     final cinemaRequest = _cinemaFinder.parse(q);
     if (cinemaRequest != null) {
+      if (_isGenericWorkTitle(cinemaRequest.title)) {
+        final work = _lastCinemaWork;
+        if (work != null) return _workStoryFor(work);
+        return AssistantReply(
+          text: _pick('whichWork', const <String>[
+            'عن أي عمل تقصد بالضبط؟ اكتب اسمه — فيلم أو مسلسل أو أنمي — '
+                'وسأشرح قصته أو أفتحه لك.',
+            'لم تذكر اسم العمل بعد. قل لي اسمه وسأتعامل معه مباشرة.',
+          ]),
+        );
+      }
       return _cinemaReply(cinemaRequest, norm);
     }
 
@@ -570,7 +610,14 @@ class AramAssistantService {
       'افتحها لي',
       'نعم افتح',
       'اي افتح',
+      'ودني عليها',
+      'ودني عليه',
+      'اريد اشوفها',
+      'اريد اشوفه',
+      'خليني اشوفها',
+      'افتح لي اياها',
       'open it',
+      'play it',
     ]);
     if (!wantsOpen) return null;
     final channel = _lastChannel;
@@ -616,6 +663,7 @@ class AramAssistantService {
 
   Future<AssistantReply> _cinemaReply(
       CinemaRequest request, String norm) async {
+    _lastWorkQuery = request.title;
     final extra = _explicitSectionActions(norm);
     final result = await _cinemaFinder.find(request);
     final work = result.work;
@@ -624,6 +672,7 @@ class AramAssistantService {
       _lastCinemaSeason = result.season;
       _lastCinemaEpisode = result.episode;
       _lastChannel = null;
+      _lastSubject = _AssistantSubject.work;
       final where = <String>[
         if (result.season != null) 'الموسم ${result.season}',
         if (result.episode != null) 'الحلقة ${result.episode}',
@@ -945,6 +994,7 @@ class AramAssistantService {
       }
       _lastChannel = channel;
       _lastCinemaWork = null;
+      _lastSubject = _AssistantSubject.channel;
       return AssistantReply(
         text: _pick('channelFound', <String>[
           'قناة ${channel.name} موجودة في: $where، وتحققت من بثها الآن '
@@ -1289,7 +1339,11 @@ class AramAssistantService {
         'api key',
         'مفتاح api',
         'المفاتيح',
-        'الكود',
+        'كود التطبيق',
+        'الكود المصدري',
+        'اكواد التفعيل',
+        'اعطني كود',
+        'اعطيني كود',
         'السورس',
         'source code',
         'كيف برمج',
