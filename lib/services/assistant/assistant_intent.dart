@@ -456,7 +456,9 @@ class AssistantIntentClassifier {
 
   static const _statsSignals = <String>[
     'احصائيات',
+    'احصاييات',
     'احصائيه',
+    'احصاييه',
     'ترتيب',
     'مركز',
     'نقاط',
@@ -985,7 +987,9 @@ class AssistantIntentClassifier {
     'الهدافين',
     'المسجلين',
     'احصائيات',
+    'احصاييات',
     'احصائيه',
+    'احصاييه',
     'استحواذ',
     'تسديدات',
     'ركنيات',

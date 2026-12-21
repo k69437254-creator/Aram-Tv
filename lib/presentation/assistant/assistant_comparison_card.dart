@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/theme/golden_design.dart';
+import '../../core/utils/image_cache_sizing.dart';
 import '../../services/assistant/assistant_cards.dart';
 
 /// بطاقة مقارنة احترافية فخمة مدمجة برسالة المساعد: خانة لكل
@@ -54,7 +55,7 @@ class AssistantComparisonCard extends StatelessWidget {
             const SizedBox(height: 13),
             _goldRule(),
             const SizedBox(height: 13),
-            _versus(),
+            _versus(context),
             if (card.rows.isNotEmpty) ...<Widget>[
               const SizedBox(height: 13),
               _table(),
@@ -190,14 +191,17 @@ class AssistantComparisonCard extends StatelessWidget {
     );
   }
 
-  Widget _versus() {
+  Widget _versus(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
         Expanded(
           child: _side(
+            context,
             name: card.firstName,
             subtitle: card.firstSubtitle,
+            imageUrl: card.firstImageUrl,
+            sideKey: 'first',
           ),
         ),
         const SizedBox(width: 8),
@@ -235,16 +239,25 @@ class AssistantComparisonCard extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: _side(
+            context,
             name: card.secondName,
             subtitle: card.secondSubtitle,
+            imageUrl: card.secondImageUrl,
+            sideKey: 'second',
           ),
         ),
       ],
     );
   }
 
-  Widget _side({required String name, String? subtitle}) {
-    final context = subtitle?.trim() ?? '';
+  Widget _side(
+    BuildContext context, {
+    required String name,
+    required String sideKey,
+    String? subtitle,
+    String? imageUrl,
+  }) {
+    final sideContext = subtitle?.trim() ?? '';
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 11, 8, 10),
       decoration: BoxDecoration(
@@ -254,12 +267,8 @@ class AssistantComparisonCard extends StatelessWidget {
       ),
       child: Column(
         children: <Widget>[
-          Icon(
-            _isPlayer ? Icons.person_rounded : Icons.shield_rounded,
-            color: Golden.gold,
-            size: 20,
-          ),
-          const SizedBox(height: 5),
+          _sideImage(context, name: name, imageUrl: imageUrl, sideKey: sideKey),
+          const SizedBox(height: 7),
           Text(
             name,
             textAlign: TextAlign.center,
@@ -270,10 +279,10 @@ class AssistantComparisonCard extends StatelessWidget {
               height: 1.35,
             ),
           ),
-          if (context.isNotEmpty) ...<Widget>[
+          if (sideContext.isNotEmpty) ...<Widget>[
             const SizedBox(height: 2),
             Text(
-              context,
+              sideContext,
               textAlign: TextAlign.center,
               style: GoogleFonts.cairo(
                 color: Golden.muted,
@@ -284,6 +293,84 @@ class AssistantComparisonCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  /// صورة مصغرة ثابتة الحجم: وجه اللاعب بقصّ دائري، وشعار النادي
+  /// كاملاً داخل قرص ذهبي. التحميل/الخطأ/غياب الرابط يعرض البديل
+  /// نفسه بالحجم نفسه فلا يقفز التخطيط، والفكّ بذاكرة مصغرة.
+  Widget _sideImage(
+    BuildContext context, {
+    required String name,
+    required String sideKey,
+    String? imageUrl,
+  }) {
+    const size = 62.0;
+    final url = imageUrl?.trim() ?? '';
+    Widget fallback() {
+      return Container(
+        key: ValueKey<String>('comparison-image-fallback-$sideKey'),
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: <Color>[
+              Golden.gold.withOpacity(0.32),
+              Colors.black.withOpacity(0.35),
+            ],
+          ),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          _isPlayer ? Icons.person_rounded : Icons.shield_rounded,
+          color: Golden.gold,
+          size: 30,
+        ),
+      );
+    }
+
+    return Semantics(
+      image: true,
+      label: _isPlayer ? 'صورة $name' : 'شعار $name',
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.28),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: Golden.gold.withOpacity(0.85),
+            width: 1.4,
+          ),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Golden.gold.withOpacity(0.38),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: ClipOval(
+          child: url.isEmpty
+              ? fallback()
+              : Image.network(
+                  url,
+                  key: ValueKey<String>('comparison-image-$sideKey'),
+                  width: size,
+                  height: size,
+                  cacheWidth: imageCacheWidthFor(context, size),
+                  cacheHeight: imageCacheWidthFor(context, size),
+                  fit: _isPlayer ? BoxFit.cover : BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                  loadingBuilder: (context, child, progress) =>
+                      progress == null ? child : fallback(),
+                  errorBuilder: (_, __, ___) => fallback(),
+                ),
+        ),
       ),
     );
   }

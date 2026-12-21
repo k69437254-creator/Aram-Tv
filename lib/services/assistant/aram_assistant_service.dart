@@ -191,6 +191,10 @@ class AramAssistantService {
   final AssistantWorkResearch _workResearch;
   bool _memoryRestored = false;
 
+  /// طابور كتابة ذاكرة خلفي متسلسل: الرد يعود للمستخدم فوراً
+  /// وكتابة Hive تلحق به بترتيبها، فلا تحبس واجهة المحادثة.
+  Future<void> _memoryWriteQueue = Future<void>.value();
+
   /// فهم الجمل الناقصة/المخطئة/غير المفهومة قبل أي رد.
   final AssistantUnderstandingEngine _understanding =
       const AssistantUnderstandingEngine();
@@ -332,7 +336,7 @@ class AramAssistantService {
       final clarify = AssistantReply(
         text: understanding.clarificationQuestion!,
       );
-      await _rememberTurn(question.trim(), clarify.text);
+      _queueRememberTurn(question.trim(), clarify.text);
       return clarify;
     }
     final effective =
@@ -347,7 +351,7 @@ class AramAssistantService {
     if (_history.length > 24) {
       _history.removeRange(0, _history.length - 24);
     }
-    await _rememberTurn(question.trim(), reply.text);
+    _queueRememberTurn(question.trim(), reply.text);
     return reply;
   }
 
@@ -371,29 +375,54 @@ class AramAssistantService {
     }
   }
 
+  void _queueRememberTurn(String question, String replyText) {
+    final subject = _lastSubject;
+    final team = _lastTeam;
+    final work = _lastCinemaWork;
+    final channel = _lastChannel;
+    final news = _lastNewsItem;
+    _memoryWriteQueue = _memoryWriteQueue.then((_) => _rememberTurn(
+          question,
+          replyText,
+          subject: subject,
+          team: team,
+          work: work,
+          channel: channel,
+          news: news,
+        ));
+  }
+
   /// حفظ الدور وآخر موضوع حقيقي في الذاكرة المحلية المنقّاة.
-  Future<void> _rememberTurn(String question, String replyText) async {
+  Future<void> _rememberTurn(
+    String question,
+    String replyText, {
+    _AssistantSubject? subject,
+    AssistantTeam? team,
+    CinemaWork? work,
+    Channel? channel,
+    FootballNewsItem? news,
+  }) async {
     try {
-      final (kind, label, key) = switch (_lastSubject) {
+      final (kind, label, key) = switch (subject ?? _lastSubject) {
         _AssistantSubject.team => (
             AssistantMemorySubjectKind.team,
-            _lastTeam?.arabicName,
-            _lastTeam?.key,
+            team?.arabicName ?? _lastTeam?.arabicName,
+            team?.key ?? _lastTeam?.key,
           ),
         _AssistantSubject.work => (
             AssistantMemorySubjectKind.work,
-            _lastCinemaWork?.displayTitle,
-            _lastCinemaWork?.url,
+            work?.displayTitle ?? _lastCinemaWork?.displayTitle,
+            work?.url ?? _lastCinemaWork?.url,
           ),
         _AssistantSubject.channel => (
             AssistantMemorySubjectKind.channel,
-            _lastChannel?.name,
-            _lastChannel?.id,
+            channel?.name ?? _lastChannel?.name,
+            channel?.id ?? _lastChannel?.id,
           ),
         _AssistantSubject.news => (
             AssistantMemorySubjectKind.news,
-            _lastNewsItem?.displayTitle,
-            _lastNewsItem?.uniqueKey,
+            news?.displayTitle ?? _lastNewsItem?.displayTitle,
+            news?.uniqueKey ?? _lastNewsItem?.uniqueKey,
           ),
         _ => (null, null, null),
       };
@@ -509,6 +538,8 @@ class AramAssistantService {
               secondSubtitle: reply.comparisonCard!.secondSubtitle == null
                   ? null
                   : _stripEspn(reply.comparisonCard!.secondSubtitle!),
+              firstImageUrl: reply.comparisonCard!.firstImageUrl,
+              secondImageUrl: reply.comparisonCard!.secondImageUrl,
               rows: <AssistantComparisonRow>[
                 for (final row in reply.comparisonCard!.rows)
                   AssistantComparisonRow(
@@ -774,27 +805,55 @@ class AramAssistantService {
             analysisRequest.players.isNotEmpty ||
             analysisRequest.leagueKeys.isNotEmpty ||
             analysisRequest.cinemaWorks.length >= 2)) {
-      final result = await _analysis.run(
-        analysisRequest,
-        appLink: AnalysisAppLink(
-          channelName: _lastChannel?.name,
-          cinemaWork: _lastCinemaWork == null
-              ? null
-              : AnalysisCinemaWork(
-                  title: _lastCinemaWork!.displayTitle,
-                  categoryLabel: _lastCinemaWork!.category.labelAr,
-                  year: _lastCinemaWork!.year,
-                  rating: _lastCinemaWork!.rating,
-                  genres: _lastCinemaWork!.genres,
-                  description: _lastCinemaWork!.description,
-                ),
-        ),
-      );
-      if (result.text.trim().isNotEmpty) {
-        return AssistantReply(
-          text: result.text,
-          comparisonCard: result.comparisonCard,
+      // إحصائيات لاعب بعينه: سطر أرقام مفتوحة متحققة مباشرة،
+      // بلا صياغة نموذج وبلا ملخص إضافي — أسرع مسار ممكن.
+      if (analysisRequest.kind == AnalysisKind.player &&
+          analysisRequest.players.length == 1 &&
+          _containsAny(norm, const [
+            'احصائيات',
+            'احصاييات',
+            'احصائيه',
+            'احصاييه',
+            'ارقام',
+            'stats',
+            'statistics',
+          ])) {
+        final player = analysisRequest.players.first;
+        final lines = await _analysis.playerFactLines(player);
+        if (lines.any((line) => line.contains('هذا الموسم'))) {
+          _lastPlayer = player;
+          _rememberDomain('player', player.arabicName);
+          return AssistantReply(
+            text: '${lines.join('\n')}\n'
+                'المصدر: أرقام لاعبين موثقة وبيانات محدثة، انجلبت '
+                '${_timeLabel(DateTime.now())}.',
+          );
+        }
+        // غاب رقم الموسم المؤكد: يسقط لموجّه المجال/بحث مُسند
+        // أدناه بدل عرض أرقام مسيرة كأنها الموسم.
+      } else {
+        final result = await _analysis.run(
+          analysisRequest,
+          appLink: AnalysisAppLink(
+            channelName: _lastChannel?.name,
+            cinemaWork: _lastCinemaWork == null
+                ? null
+                : AnalysisCinemaWork(
+                    title: _lastCinemaWork!.displayTitle,
+                    categoryLabel: _lastCinemaWork!.category.labelAr,
+                    year: _lastCinemaWork!.year,
+                    rating: _lastCinemaWork!.rating,
+                    genres: _lastCinemaWork!.genres,
+                    description: _lastCinemaWork!.description,
+                  ),
+          ),
         );
+        if (result.text.trim().isNotEmpty) {
+          return AssistantReply(
+            text: result.text,
+            comparisonCard: result.comparisonCard,
+          );
+        }
       }
     }
 

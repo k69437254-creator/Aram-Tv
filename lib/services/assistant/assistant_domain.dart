@@ -106,6 +106,25 @@ extension _AssistantDomain on AramAssistantService {
       );
     }
 
+    // إحصائيات لاعب عربي غير معروف بالقائمة: بحث مُسند باسمه هو،
+    // لا إحصائيات فريق/مباراة ولا لاعب آخر.
+    if (player == null && team == null && leagueKey == null) {
+      final statsName = _unknownArabicStatsName(norm);
+      if (statsName != null) {
+        return _groundedDomain(
+          norm: norm,
+          query: 'ابحث عن إحصائيات اللاعب $statsName هذا الموسم في '
+              'كرة القدم: ناديه الحالي، مبارياته وأهدافه وصناعاته '
+              'بأرقام مؤكدة مع تحديد النطاق والموسم، بتحقق متقاطع '
+              'من مصادر إحصائيات لاعبين موثوقة. اللاعب هو $statsName حصراً.',
+          intro: 'تفقّدت الإنترنت بنفسي عن إحصائيات $statsName:',
+          honest: 'دوّرت عن إحصائيات $statsName وما ثبتت عندي أرقام '
+              'مؤكدة هسه، فما راح أخمّن. إذا تعرف ناديه أو اسمه '
+              'الكامل بالإنجليزي گوله وأجيب أرقامه رأساً.',
+        );
+      }
+    }
+
     // فريق/دوري + جانب معرفي (تشكيلة/مدرب/هداف/متصدر...).
     final teamLeague = await _teamLeagueDomain(q, norm, team, leagueKey);
     if (teamLeague != null) return teamLeague;
@@ -532,12 +551,19 @@ extension _AssistantDomain on AramAssistantService {
       return 'assists';
     }
     if (_domainHas(norm, const [
+      'احصائيات',
+      'احصاييات',
+      'احصائيه',
+      'احصاييه',
       'احصائياته',
+      'احصايياته',
+      'ارقام',
       'ارقامه',
       'كم مباراه لعب',
       'مبارياته',
       'تقييمه كلاعب',
       'stats',
+      'statistics',
     ])) {
       return 'stats';
     }
@@ -602,6 +628,44 @@ extension _AssistantDomain on AramAssistantService {
     return name;
   }
 
+  /// اسم لاعب عربي بعد «احصائيات/ارقام» مباشرة، مع رفض
+  /// المباراة/الفريق/الدوري حتى لا تُسرق إحصائياتها.
+  String? _unknownArabicStatsName(String norm) {
+    final match =
+        RegExp(r'^(?:احصائيات|احصاييات|احصائيه|احصاييه|ارقام)\s+(.+)$')
+            .firstMatch(norm.trim());
+    if (match == null) return null;
+    var name = match.group(1)!.trim();
+    for (final stop in const <String>[
+      'هذا الموسم',
+      'الموسم الحالي',
+      'الموسم',
+      'هالموسم',
+      'في الدوري',
+      'بالدوري',
+    ]) {
+      if (name.endsWith(' $stop')) {
+        name = name.substring(0, name.length - stop.length - 1).trim();
+      }
+    }
+    if (name.isEmpty || name.split(' ').length > 4) return null;
+    if (_domainHas(name, const [
+      'مباراه',
+      'المباراه',
+      'فريق',
+      'الفريق',
+      'دوري',
+      'الدوري',
+      'ترتيب',
+      'استحواذ',
+      'تسديدات',
+    ])) {
+      return null;
+    }
+    if (_classifier.findTeam(name) != null) return null;
+    return name;
+  }
+
   Future<AssistantReply> _playerDomainReply(
     String q,
     String norm,
@@ -627,14 +691,12 @@ extension _AssistantDomain on AramAssistantService {
     final marker = analysisMarkers[aspect];
     if (marker != null) {
       try {
-        final result = await _analysis.run(AnalysisRequest(
-          kind: AnalysisKind.player,
-          rawText: q,
-          players: <AssistantPlayer>[player],
-        ));
-        final factLines = result.factsUsed
-            .where((f) => f.contains(player.arabicName))
-            .toList(growable: false);
+        // مسار سريع: أرقام مفتوحة متحققة مباشرة، بلا صياغة
+        // نموذج؛ الملخص التعريفي فقط لجانب bio.
+        final factLines = await _analysis.playerFactLines(
+          player,
+          includeBio: aspect == 'bio',
+        );
         final answering = factLines.where((f) => f.contains(marker)).toList();
         if (answering.isNotEmpty) {
           final lines = aspect == 'bio' ? factLines : answering;
@@ -756,8 +818,8 @@ extension _AssistantDomain on AramAssistantService {
           'اكثر من سجل',
           'اكثر لاعب سجل',
           'منو الهداف',
-      'منو هداف',
-      'من هداف',
+          'منو هداف',
+          'من هداف',
           'من الهداف',
           'هدافه',
           'هدافها',

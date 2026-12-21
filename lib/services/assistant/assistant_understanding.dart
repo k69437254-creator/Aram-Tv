@@ -407,6 +407,7 @@ class AssistantUnderstandingEngine {
     'نقاط',
     'مركز',
     'احصائيات',
+    'احصاييات',
     'صوره',
     'رشح',
     'اشاهد',
@@ -569,7 +570,13 @@ class AssistantUnderstandingEngine {
     const signals = <AssistantIntent, List<String>>{
       AssistantIntent.nextMatch: <String>['مباراه', 'القادمه', 'موعد', 'متى'],
       AssistantIntent.matchResult: <String>['نتيجه', 'فاز', 'انتهت', 'خسر'],
-      AssistantIntent.statistics: <String>['ترتيب', 'نقاط', 'مركز', 'احصائيات'],
+      AssistantIntent.statistics: <String>[
+        'ترتيب',
+        'نقاط',
+        'مركز',
+        'احصائيات',
+        'احصاييات'
+      ],
       AssistantIntent.channel: <String>['قناه'],
       AssistantIntent.cinema: <String>['فيلم', 'مسلسل', 'انمي', 'حلقه'],
       AssistantIntent.recommend: <String>['رشح', 'اشاهد', 'اتفرج'],

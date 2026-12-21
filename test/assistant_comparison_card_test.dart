@@ -43,6 +43,8 @@ void main() {
         secondName: 'إرلينغ هالاند',
         firstSubtitle: 'ريال مدريد — مهاجم',
         secondSubtitle: 'مانشستر سيتي — مهاجم',
+        firstImageUrl: 'https://upload.wikimedia.org/mbappe.jpg',
+        secondImageUrl: 'https://upload.wikimedia.org/haaland.jpg',
         rows: <AssistantComparisonRow>[
           AssistantComparisonRow(
             label: 'الأهداف في كل المسابقات هذا الموسم',
@@ -87,6 +89,21 @@ void main() {
       expect(find.text('إرلينغ هالاند'), findsOneWidget);
       expect(find.text('ريال مدريد — مهاجم'), findsOneWidget);
       expect(find.text('مانشستر سيتي — مهاجم'), findsOneWidget);
+      final firstImage = tester.widget<Image>(
+        find.byKey(const ValueKey('comparison-image-first')),
+      );
+      final secondImage = tester.widget<Image>(
+        find.byKey(const ValueKey('comparison-image-second')),
+      );
+      expect(firstImage.width, 62);
+      expect(firstImage.height, 62);
+      expect(firstImage.fit, BoxFit.cover);
+      expect(secondImage.fit, BoxFit.cover);
+      expect(
+        (firstImage.image as ResizeImage).width,
+        62,
+        reason: 'player thumbnail is memory-downscaled',
+      );
 
       // الطرف الأول يميناً والثاني يساراً في اتجاه RTL.
       expect(
@@ -141,6 +158,8 @@ void main() {
         secondName: 'برشلونة',
         firstSubtitle: 'الدوري الإسباني',
         secondSubtitle: 'الدوري الإسباني',
+        firstImageUrl: 'https://example.com/real-madrid.png',
+        secondImageUrl: 'https://example.com/barcelona.png',
         rows: <AssistantComparisonRow>[
           AssistantComparisonRow(
             label: 'النقاط',
@@ -177,6 +196,15 @@ void main() {
       expect(find.text('VS'), findsOneWidget);
       expect(find.text('ريال مدريد'), findsOneWidget);
       expect(find.text('برشلونة'), findsOneWidget);
+      final firstCrest = tester.widget<Image>(
+        find.byKey(const ValueKey('comparison-image-first')),
+      );
+      final secondCrest = tester.widget<Image>(
+        find.byKey(const ValueKey('comparison-image-second')),
+      );
+      expect(firstCrest.width, 62);
+      expect(firstCrest.fit, BoxFit.contain);
+      expect(secondCrest.fit, BoxFit.contain);
       expect(
         tester.getCenter(find.text('ريال مدريد')).dx,
         greaterThan(tester.getCenter(find.text('برشلونة')).dx),
@@ -194,6 +222,38 @@ void main() {
       // بلا footnote لا تظهر ملحوظة فارغة.
       expect(find.byIcon(Icons.info_outline_rounded), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('missing thumbnails keep an elegant fixed-size fallback',
+        (tester) async {
+      const card = AssistantComparisonCardData(
+        kind: AssistantComparisonKind.player,
+        title: 'مقارنة لاعبين',
+        firstName: 'لاعب أول',
+        secondName: 'لاعب ثانٍ',
+        rows: <AssistantComparisonRow>[
+          AssistantComparisonRow(
+            label: 'الأهداف',
+            firstValue: '10',
+            secondValue: '9',
+            winner: AssistantComparisonWinner.first,
+          ),
+        ],
+        conclusion: 'خلاصة قصيرة.',
+      );
+
+      await _pumpCard(tester, card, width: 320);
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('comparison-image-fallback-first')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('comparison-image-fallback-second')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.person_rounded), findsNWidgets(2));
     });
 
     test(

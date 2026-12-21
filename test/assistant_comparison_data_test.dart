@@ -115,6 +115,7 @@ LeagueStandingEntry entry(
   int draws = 4,
   int losses = 4,
   int gd = 18,
+  String? logoUrl,
 }) =>
     LeagueStandingEntry(
       rank: rank,
@@ -125,7 +126,27 @@ LeagueStandingEntry entry(
       losses: losses,
       goalDifference: gd,
       points: points,
+      logoUrl: logoUrl,
     );
+
+String wikiPageImages(List<(String, String, String)> pages) {
+  return jsonEncode(<String, dynamic>{
+    'query': <String, dynamic>{
+      'pages': <Map<String, dynamic>>[
+        for (final page in pages)
+          <String, dynamic>{
+            'title': page.$1,
+            'description': page.$2,
+            'thumbnail': <String, dynamic>{
+              'source': page.$3,
+              'width': 240,
+              'height': 240,
+            },
+          },
+      ],
+    },
+  });
+}
 
 SportsResultFact resultFact({
   required String home,
@@ -175,8 +196,18 @@ AssistantAnalysis build({
     standingsFor: (leagueKey) async {
       if (leagueKey == 'laliga') {
         return <LeagueStandingEntry>[
-          entry(1, 'Barcelona', 52, wins: 17, draws: 1, losses: 2, gd: 34),
-          entry(2, 'Real Madrid', 49, wins: 16, draws: 1, losses: 3, gd: 28),
+          entry(1, 'Barcelona', 52,
+              wins: 17,
+              draws: 1,
+              losses: 2,
+              gd: 34,
+              logoUrl: 'https://example.com/barcelona.png'),
+          entry(2, 'Real Madrid', 49,
+              wins: 16,
+              draws: 1,
+              losses: 3,
+              gd: 28,
+              logoUrl: 'https://example.com/real-madrid.png'),
           entry(3, 'Atlético Madrid', 44),
         ];
       }
@@ -191,6 +222,28 @@ AssistantAnalysis build({
           if (uri.host == 'futbaly.com' &&
               uri.path.contains('erling-haaland')) {
             return haalandPage;
+          }
+          if (uri.host == 'en.wikipedia.org' &&
+              (uri.queryParameters['prop'] ?? '').contains('pageimages')) {
+            final titles = uri.queryParameters['titles'] ?? '';
+            if (titles.contains('Kylian Mbappe')) {
+              return wikiPageImages(<(String, String, String)>[
+                (
+                  'Kylian Mbappé',
+                  'French professional footballer',
+                  'https://upload.wikimedia.org/mbappe.jpg'
+                ),
+              ]);
+            }
+            if (titles.contains('Erling Haaland')) {
+              return wikiPageImages(<(String, String, String)>[
+                (
+                  'Erling Haaland',
+                  'Norwegian professional footballer',
+                  'https://upload.wikimedia.org/haaland.jpg'
+                ),
+              ]);
+            }
           }
           throw Exception('HTTP 404');
         }),
@@ -231,6 +284,8 @@ void main() {
       expect(card.secondName, 'هالاند');
       expect(card.firstSubtitle, contains('ريال مدريد'));
       expect(card.secondSubtitle, contains('مانشستر سيتي'));
+      expect(card.firstImageUrl, 'https://upload.wikimedia.org/mbappe.jpg');
+      expect(card.secondImageUrl, 'https://upload.wikimedia.org/haaland.jpg');
 
       expect(rowOf(card, 'النادي').firstValue, 'ريال مدريد');
       expect(rowOf(card, 'النادي').secondValue, 'مانشستر سيتي');
@@ -391,6 +446,33 @@ void main() {
       expect(result.text, contains('ما گدرت أتأكد'));
     });
 
+    test('wrong-identity player image is rejected, card still built', () async {
+      final analysis = build(fetchJson: (uri) async {
+        if (uri.host == 'futbaly.com' && uri.path.contains('kylian-mbappe')) {
+          return mbappePage;
+        }
+        if (uri.host == 'futbaly.com' && uri.path.contains('erling-haaland')) {
+          return haalandPage;
+        }
+        if (uri.host == 'en.wikipedia.org' &&
+            (uri.queryParameters['prop'] ?? '').contains('pageimages')) {
+          return wikiPageImages(<(String, String, String)>[
+            (
+              'Somebody Else',
+              'Spanish professional footballer',
+              'https://upload.wikimedia.org/somebody-else.jpg'
+            ),
+          ]);
+        }
+        throw Exception('HTTP 404');
+      });
+      final result = await analysis.analyze('قارن بين مبابي وهالاند');
+      final card = result!.comparisonCard;
+      expect(card, isNotNull);
+      expect(card!.firstImageUrl, isNull);
+      expect(card.secondImageUrl, isNull);
+    });
+
     test('unknown english pair detected only in explicit compare form',
         () async {
       final analysis = build(fetchJson: (uri) async {
@@ -461,6 +543,8 @@ void main() {
       expect(card.firstName, 'ريال مدريد');
       expect(card.secondName, 'برشلونة');
       expect(card.firstSubtitle, 'الدوري الإسباني');
+      expect(card.firstImageUrl, 'https://example.com/real-madrid.png');
+      expect(card.secondImageUrl, 'https://example.com/barcelona.png');
 
       final rank = rowOf(card, 'المركز بالدوري');
       expect(rank.firstValue, '2');
@@ -496,6 +580,48 @@ void main() {
             .expand((r) => <String>[r.label, r.firstValue, r.secondValue]),
       ].join(' ').toLowerCase();
       expect(everything, isNot(contains('espn')));
+    });
+
+    test('club crest fallback rejects the city page for Barcelona', () async {
+      final analysis = AssistantAnalysis(
+        resultFor: (_) async => null,
+        nextMatchFor: (_) async => null,
+        standingsFor: (_) async => <LeagueStandingEntry>[
+          entry(1, 'Barcelona', 52, wins: 17, draws: 1, losses: 2, gd: 34),
+          entry(2, 'Real Madrid', 49, wins: 16, draws: 1, losses: 3, gd: 28),
+        ],
+        fetchJson: (uri) async {
+          if (uri.host == 'en.wikipedia.org' &&
+              (uri.queryParameters['prop'] ?? '').contains('pageimages')) {
+            return wikiPageImages(<(String, String, String)>[
+              (
+                'Barcelona',
+                'Capital city of Catalonia, Spain',
+                'https://upload.wikimedia.org/barcelona-city.jpg'
+              ),
+              (
+                'FC Barcelona',
+                'Professional football club based in Barcelona',
+                'https://upload.wikimedia.org/fc-barcelona.png'
+              ),
+              (
+                'Real Madrid CF',
+                'Spanish professional football club',
+                'https://upload.wikimedia.org/real-madrid-cf.png'
+              ),
+            ]);
+          }
+          throw Exception('HTTP 404');
+        },
+        now: () => DateTime.utc(2026, 12, 21, 9),
+      );
+      final result = await analysis.analyze('قارن بين ريال مدريد وبرشلونة');
+      final card = result!.comparisonCard;
+      expect(card, isNotNull);
+      expect(card!.firstImageUrl,
+          'https://upload.wikimedia.org/real-madrid-cf.png');
+      expect(
+          card.secondImageUrl, 'https://upload.wikimedia.org/fc-barcelona.png');
     });
 
     test('missing standings falls back without a misleading card', () async {

@@ -291,6 +291,16 @@ class AssistantAnalysis {
       <String, (DateTime, AnalysisResult)>{};
   final Map<String, (DateTime, _PlayerStats?)> _playerStatsCache =
       <String, (DateTime, _PlayerStats?)>{};
+  final Map<String, Future<_PlayerStats?>> _playerStatsInFlight =
+      <String, Future<_PlayerStats?>>{};
+
+  /// كاش روابط صور المقارنة فقط (لا بايتات): الصورة الثابتة تُحفظ
+  /// يوماً، والتعذر المؤقت مدة كاش الحقائق القصيرة، مع دمج
+  /// الطلبات المتزامنة للطرف نفسه حتى لا تتكرر الشبكة.
+  final Map<String, (DateTime, String?)> _comparisonImageCache =
+      <String, (DateTime, String?)>{};
+  final Map<String, Future<String?>> _comparisonImageInFlight =
+      <String, Future<String?>>{};
 
   // ------------------------------------------------------------------
   // كشف الطلب
@@ -328,6 +338,13 @@ class AssistantAnalysis {
     'مستوي',
     'شلون مستوي',
     'شلون اداء',
+    'احصائيات',
+    'احصاييات',
+    'احصائيه',
+    'احصاييه',
+    'ارقام',
+    'statistics',
+    'stats',
   ];
 
   /// دوريات قابلة للمقارنة بمفاتيح جدول الترتيب القائم + صيغها المطبعة.
@@ -507,6 +524,10 @@ class AssistantAnalysis {
     'season',
     'career',
     'goals',
+    'this',
+    'statistics',
+    'assists',
+    'appearances',
     'who',
     'is',
     'better',
@@ -559,6 +580,30 @@ class AssistantAnalysis {
     return words.map(titleWord).join(' ');
   }
 
+  /// لاعب إنجليزي غير معروف بصيغة إحصائيات صريحة حصراً:
+  /// «احصائيات Harry Kane هذا الموسم» أو «Harry Kane stats».
+  /// هوية الصفحة تُتحقق قبل أي رقم، فالاسم الخاطئ لا ينتج أرقاماً.
+  AssistantPlayer? _unknownEnglishStatsPlayer(String normalized) {
+    const namePattern = r"([a-z][a-z'\-]+(?: [a-z][a-z'\-]+){0,3})";
+    final patterns = <RegExp>[
+      RegExp('(?:احصائيات|احصاييات|احصائيه|احصاييه|ارقام) $namePattern'),
+      RegExp('(?:stats|statistics) (?:of|for) $namePattern'),
+      RegExp('$namePattern (?:stats|statistics)(?: this season)?\$'),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(normalized);
+      if (match == null) continue;
+      final name = _cleanUnknownName(match.group(1)!);
+      if (name == null) continue;
+      return AssistantPlayer(
+        arabicName: name,
+        englishName: name,
+        aliases: <String>[name.toLowerCase()],
+      );
+    }
+    return null;
+  }
+
   /// كشف طلب تحليل/مقارنة من نص (مطبّع أو خام). يعيد null إن لم يكن
   /// الطلب تحليلاً صريحاً أو لم يُعرف موضوعه — لا سرقة لقصد آخر.
   AnalysisRequest? detect(
@@ -604,6 +649,32 @@ class AssistantAnalysis {
       return AnalysisRequest(
           kind: AnalysisKind.playerComparison, rawText: text, players: players);
     }
+
+    // إحصائيات لاعب إنجليزي غير معروف بصيغة صريحة: نفس مسار
+    // الأرقام المفتوحة المتحققة، لا بحثاً عاماً بطيئاً.
+    if (players.isEmpty) {
+      final unknownStats = _unknownEnglishStatsPlayer(normalized);
+      if (unknownStats != null) {
+        return AnalysisRequest(
+            kind: AnalysisKind.player,
+            rawText: text,
+            players: <AssistantPlayer>[unknownStats]);
+      }
+    }
+    // «احصائيات ريال مدريد/المباراة» وحدها ليست تحليلاً: مسار
+    // الإحصائيات القائم يملك الترتيب وإحصائيات المباراة، فلا سرقة.
+    final statsOnly = _analysisSignals
+        .where((signal) => !const <String>{
+              'احصائيات',
+              'احصاييات',
+              'احصائيه',
+              'احصاييه',
+              'ارقام',
+              'statistics',
+              'stats',
+            }.contains(signal))
+        .every((signal) => !' $normalized '.contains(signal));
+    if (statsOnly && players.isEmpty && cinema.isEmpty) return null;
 
     final leagues = _leaguesIn(normalized);
     if (leagues.length >= 2) {
@@ -758,12 +829,18 @@ class AssistantAnalysis {
     final sources = <String>[];
     switch (request.kind) {
       case AnalysisKind.team:
-        facts.addAll(await _teamFacts(request.teams.first));
-        if (request.players.isNotEmpty) {
-          final (playerFacts, playerSources) =
-              await _playerFacts(request.players.first);
-          facts.addAll(playerFacts);
-          sources.addAll(playerSources);
+        if (request.players.isEmpty) {
+          facts.addAll(await _teamFacts(request.teams.first));
+        } else {
+          // حقائق الفريق واللاعب مستقلة: بالتوازي لا متسلسلة.
+          final both = await Future.wait<Object>(<Future<Object>>[
+            _teamFacts(request.teams.first),
+            _playerFacts(request.players.first),
+          ]);
+          facts.addAll(both[0] as List<String>);
+          final playerResult = both[1] as (List<String>, List<String>);
+          facts.addAll(playerResult.$1);
+          sources.addAll(playerResult.$2);
         }
       case AnalysisKind.match:
       case AnalysisKind.teamComparison:
@@ -782,14 +859,17 @@ class AssistantAnalysis {
         facts.addAll(playerFacts);
         sources.addAll(playerSources);
       case AnalysisKind.playerComparison:
-        for (final player in request.players) {
-          final (playerFacts, playerSources) = await _playerFacts(player);
+        final allPlayers = await Future.wait(
+            request.players.map(_playerFacts).toList(growable: false));
+        for (final (playerFacts, playerSources) in allPlayers) {
           facts.addAll(playerFacts);
           sources.addAll(playerSources);
         }
       case AnalysisKind.leagueComparison:
-        for (final key in request.leagueKeys) {
-          facts.addAll(await _leagueFacts(key));
+        final allLeagues = await Future.wait(
+            request.leagueKeys.map(_leagueFacts).toList(growable: false));
+        for (final leagueFacts in allLeagues) {
+          facts.addAll(leagueFacts);
         }
       case AnalysisKind.cinemaWork:
       case AnalysisKind.cinemaComparison:
@@ -1003,11 +1083,26 @@ class AssistantAnalysis {
   /// حقائق لاعب: أرقام صفحات إحصائيات مفتوحة بلا مفتاح أولاً،
   /// وخلفية ويكيبيديا العربية، وبحث مُسند فقط عند نقص الأرقام
   /// (ترشيداً لحصة المفاتيح) أو لغياب أي حقيقة.
-  Future<(List<String>, List<String>)> _playerFacts(
-      AssistantPlayer player) async {
+  /// سطر/سطور حقائق لاعب سريعة لسؤال جانب أو إحصائيات: أرقام
+  /// مفتوحة متحققة فقط، بلا صياغة نموذج وبلا ملخص موسوعي إلا
+  /// لجانب تعريفي. هذا هو مسار «احصائيات لامين هذا الموسم»:
+  /// مصدرا الأرقام بالتوازي، وكاش، وبحث مُسند فقط إن غاب الموسم.
+  Future<List<String>> playerFactLines(
+    AssistantPlayer player, {
+    bool includeBio = false,
+  }) async {
+    final statsFuture =
+        _playerStats(player, allowGrounded: true, requireSeason: !includeBio);
+    final wikiFuture = includeBio
+        ? _wikipediaSummary(player.arabicName)
+        : Future<String?>.value(null);
+    final both = await Future.wait<Object?>(<Future<Object?>>[
+      statsFuture,
+      wikiFuture,
+    ]);
+    final stats = both[0] as _PlayerStats?;
+    final wiki = both[1] as String?;
     final facts = <String>[];
-    final sources = <String>[];
-    final stats = await _playerStats(player);
     if (stats != null &&
         (stats.hasNumericCore ||
             stats.club != null ||
@@ -1015,7 +1110,31 @@ class AssistantAnalysis {
             stats.position != null)) {
       facts.add(_playerStatsFactLine(player, stats));
     }
-    final wiki = await _wikipediaSummary(player.arabicName);
+    if (wiki != null) facts.add('${player.arabicName}: $wiki');
+    return facts
+        .map(_sanitize)
+        .where((f) => f.trim().isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<(List<String>, List<String>)> _playerFacts(
+      AssistantPlayer player) async {
+    final facts = <String>[];
+    final sources = <String>[];
+    // الأرقام والملخص مستقلان: لا ينتظر أحدهما الآخر.
+    final both = await Future.wait<Object?>(<Future<Object?>>[
+      _playerStats(player),
+      _wikipediaSummary(player.arabicName),
+    ]);
+    final stats = both[0] as _PlayerStats?;
+    final wiki = both[1] as String?;
+    if (stats != null &&
+        (stats.hasNumericCore ||
+            stats.club != null ||
+            stats.age != null ||
+            stats.position != null)) {
+      facts.add(_playerStatsFactLine(player, stats));
+    }
     if (wiki != null) facts.add('${player.arabicName}: $wiki');
     if (stats == null || !stats.hasNumericCore) {
       final grounded = await _grounded(
@@ -1093,56 +1212,111 @@ class AssistantAnalysis {
     return parts.join(': ');
   }
 
-  /// أرقام لاعب من صفحات مفتوحة بلا مفتاح، بكاش قصير ومهلات:
-  /// صفحة إحصائيات موسم/مسيرة أولاً، ثم infobox ويكيبيديا الإنجليزية
-  /// عند النقص، ثم بحث مُسند مقيد بصيغة صارمة إن سُمح ولسّا ناقصاً.
+  /// أرقام لاعب من صفحات مفتوحة بلا مفتاح: صفحة إحصائيات
+  /// موسم/مسيرة وinfobox ويكيبيديا الإنجليزية بالتوازي (لا
+  /// متسلسلتين)، ثم بحث مُسند مقيد إن سُمح ولسّا ناقصاً.
+  /// النجاح يُكاش 30 دقيقة والتعذر مدة الكاش القصيرة، والطلبات
+  /// المتزامنة للاعب نفسه تُدمج بطلب شبكة واحد.
   Future<_PlayerStats?> _playerStats(
     AssistantPlayer player, {
     bool allowGrounded = false,
+    bool requireSeason = false,
   }) async {
     final key = (player.englishName ?? player.arabicName).toLowerCase();
     final cached = _playerStatsCache[key];
-    _PlayerStats? stats;
-    if (cached != null && _now().difference(cached.$1) < cacheTtl) {
-      stats = cached.$2;
-    } else {
-      stats = await _futbalyStats(player);
-      // العمر/الطول من infobox حتى لو اكتملت أرقام الموسم، حتى
-      // تُجاب أسئلة «كم عمره؟» من بيانات مفتوحة لا من بحث مدفوع الحصة.
-      if (stats == null ||
-          !stats.hasSeasonCore ||
-          stats.club == null ||
-          stats.age == null) {
-        final wiki = await _wikipediaInfoboxStats(player);
-        if (wiki != null) {
-          if (stats == null) {
-            stats = wiki;
-          } else {
-            stats.fillFrom(wiki);
+    if (cached != null) {
+      final ttl = cached.$2 == null
+          ? cacheTtl
+          : (cacheTtl > const Duration(minutes: 30)
+              ? cacheTtl
+              : const Duration(minutes: 30));
+      if (_now().difference(cached.$1) < ttl) {
+        var stats = cached.$2;
+        if (allowGrounded &&
+            (stats == null ||
+                (requireSeason
+                    ? !stats.hasSeasonCore
+                    : !stats.hasNumericCore))) {
+          final grounded = await _groundedPlayerStats(player);
+          if (grounded != null) {
+            if (stats == null) {
+              stats = grounded;
+            } else {
+              stats.fillFrom(grounded);
+            }
+            _playerStatsCache[key] = (_now(), stats);
           }
+        }
+        return stats;
+      }
+    }
+    final inFlight = _playerStatsInFlight[key];
+    if (inFlight != null) {
+      final stats = await inFlight;
+      if (allowGrounded &&
+          (stats == null ||
+              (requireSeason ? !stats.hasSeasonCore : !stats.hasNumericCore))) {
+        final grounded = await _groundedPlayerStats(player);
+        if (grounded != null) {
+          if (stats == null) {
+            _playerStatsCache[key] = (_now(), grounded);
+            return grounded;
+          }
+          stats.fillFrom(grounded);
+          _playerStatsCache[key] = (_now(), stats);
+        }
+      }
+      return stats;
+    }
+    final future = () async {
+      // المصدران مستقلان ويكملان بعضهما (موسم/مسيرة + عمر/طول/
+      // نادٍ): تشغيلهما معاً يختصر زمن الرد إلى الأبطأ منهما فقط
+      // بدل مجموعهما، وهو الفرق الأكبر على اتصال بطيء.
+      final both = await Future.wait<_PlayerStats?>(<Future<_PlayerStats?>>[
+        _futbalyStats(player),
+        _wikipediaInfoboxStats(player),
+      ]);
+      var stats = both[0];
+      final wiki = both[1];
+      if (wiki != null) {
+        if (stats == null) {
+          stats = wiki;
+        } else {
+          stats.fillFrom(wiki);
         }
       }
       _playerStatsCache[key] = (_now(), stats);
-    }
-    if (allowGrounded && (stats == null || !stats.hasNumericCore)) {
-      final grounded = await _groundedPlayerStats(player);
-      if (grounded != null) {
-        if (stats == null) {
-          stats = grounded;
-        } else {
-          stats.fillFrom(grounded);
+      return stats;
+    }();
+    _playerStatsInFlight[key] = future;
+    try {
+      var stats = await future;
+      if (allowGrounded &&
+          (stats == null ||
+              (requireSeason ? !stats.hasSeasonCore : !stats.hasNumericCore))) {
+        final grounded = await _groundedPlayerStats(player);
+        if (grounded != null) {
+          if (stats == null) {
+            stats = grounded;
+          } else {
+            stats.fillFrom(grounded);
+          }
+          _playerStatsCache[key] = (_now(), stats);
         }
-        _playerStatsCache[key] = (_now(), stats);
+      }
+      return stats;
+    } finally {
+      if (identical(_playerStatsInFlight[key], future)) {
+        _playerStatsInFlight.remove(key);
       }
     }
-    return stats;
   }
 
   Future<String?> _fetchPage(String host, String path,
-      {Map<String, String>? query}) async {
+      {Map<String, String>? query, Duration? timeout}) async {
     try {
       final uri = Uri.https(host, path, query);
-      final body = await _fetchJson(uri).timeout(factTimeout);
+      final body = await _fetchJson(uri).timeout(timeout ?? factTimeout);
       return body.trim().isEmpty ? null : body;
     } catch (_) {
       return null;
@@ -1163,11 +1337,18 @@ class AssistantAnalysis {
     return candidates.toSet().toList(growable: false);
   }
 
+  /// مهلة صفحات اللاعب المفتوحة: 8 ثوانٍ كحد أقصى حتى لا يحبس
+  /// مصدر ميت الرد كله على اتصال بطيء؛ المصدر الآخر يعمل بالتوازي.
+  Duration get _playerPageTimeout => factTimeout > const Duration(seconds: 8)
+      ? const Duration(seconds: 8)
+      : factTimeout;
+
   Future<_PlayerStats?> _futbalyStats(AssistantPlayer player) async {
     final englishName = player.englishName;
     if (englishName == null || englishName.trim().isEmpty) return null;
     for (final slug in _slugCandidates(englishName)) {
-      final body = await _fetchPage('futbaly.com', '/players/$slug');
+      final body = await _fetchPage('futbaly.com', '/players/$slug',
+          timeout: _playerPageTimeout);
       if (body == null) continue;
       final stats = _parseFutbalyPage(body, englishName);
       if (stats != null) return stats;
@@ -1252,14 +1433,16 @@ class AssistantAnalysis {
   Future<_PlayerStats?> _wikipediaInfoboxStats(AssistantPlayer player) async {
     final englishName = player.englishName;
     if (englishName == null || englishName.trim().isEmpty) return null;
-    final body = await _fetchPage('en.wikipedia.org', '/w/api.php', query: {
-      'action': 'parse',
-      'page': englishName,
-      'prop': 'text',
-      'section': '0',
-      'format': 'json',
-      'redirects': '1',
-    });
+    final body = await _fetchPage('en.wikipedia.org', '/w/api.php',
+        timeout: _playerPageTimeout,
+        query: {
+          'action': 'parse',
+          'page': englishName,
+          'prop': 'text',
+          'section': '0',
+          'format': 'json',
+          'redirects': '1',
+        });
     if (body == null) return null;
     var html = body;
     if (body.trimLeft().startsWith('{')) {
@@ -1633,6 +1816,229 @@ class AssistantAnalysis {
   }
 
   // ------------------------------------------------------------------
+  // صور مصغرة لبطاقة المقارنة: صورة لاعب/شعار نادٍ حقيقيان
+  // ------------------------------------------------------------------
+
+  /// صورة اللاعب من صفحة موسوعية مفتوحة بلا مفتاح، بعد تحقق
+  /// عنوان الصفحة ووصفها حتى لا تظهر صورة شخص آخر. التعذر يعيد
+  /// null فتعرض البطاقة بديلها الأنيق ولا تتأثر الأرقام.
+  Future<String?> _playerImageUrl(AssistantPlayer player) {
+    final englishName = player.englishName?.trim() ?? '';
+    final cacheKey =
+        'player:${englishName.isEmpty ? player.arabicName : englishName}'
+            .toLowerCase();
+    return _cachedComparisonImage(cacheKey, () async {
+      if (englishName.isNotEmpty) {
+        final image = await _wikipediaThumbnail(
+          host: 'en.wikipedia.org',
+          titles: <String>[englishName],
+          scorePage: (title, description) {
+            final foldedTitle = _accentFold(title);
+            final foldedName = _accentFold(englishName);
+            final exact = foldedTitle == foldedName;
+            final contains = ' $foldedTitle '.contains(' $foldedName ');
+            if (!exact && !contains) return -1;
+            final desc = description.toLowerCase();
+            final footballer = desc.contains('footballer') ||
+                desc.contains('soccer player') ||
+                desc.contains('football player');
+            if (!exact && !footballer) return -1;
+            return (exact ? 100 : 60) + (footballer ? 50 : 0);
+          },
+        );
+        if (image != null) return image;
+      }
+      return _wikipediaThumbnail(
+        host: 'ar.wikipedia.org',
+        titles: <String>[player.arabicName],
+        scorePage: (title, description) {
+          final normalizedTitle = AssistantTeam.normalizeArabicName(title);
+          final normalizedName =
+              AssistantTeam.normalizeArabicName(player.arabicName);
+          if (!normalizedTitle.contains(normalizedName)) return -1;
+          final desc = AssistantTeam.normalizeArabicName(description);
+          final footballer = desc.contains('لاعب كره قدم') ||
+              desc.contains('لاعبه كره قدم') ||
+              desc.contains('حارس مرمي');
+          return footballer ? 120 : -1;
+        },
+      );
+    });
+  }
+
+  /// شعار النادي من صف الترتيب الحي نفسه أولاً (بيانات التطبيق
+  /// القائمة)، وإن غاب أو لم يكن صورة نقطية صالحة فمن صفحة
+  /// موسوعية مفتوحة بلا مفتاح بعد تحقق أنه نادٍ لا مدينة/معنى آخر.
+  Future<String?> _clubImageUrl(AssistantTeam team, String? standingsLogo) {
+    final logo = standingsLogo?.trim();
+    if (logo != null && _isUsableComparisonImageUrl(logo)) {
+      return Future<String?>.value(logo);
+    }
+    return _cachedComparisonImage('club:${team.key}', () async {
+      final candidates = _clubImageTitleCandidates(team);
+      final candidateNorms = candidates
+          .map(AssistantTeam.normalizeEnglishName)
+          .where((value) => value.isNotEmpty)
+          .toSet();
+      final keyNorm = AssistantTeam.normalizeEnglishName(team.key);
+      return _wikipediaThumbnail(
+        host: 'en.wikipedia.org',
+        titles: candidates,
+        scorePage: (title, description) {
+          final titleNorm = AssistantTeam.normalizeEnglishName(title);
+          final identity = titleNorm == keyNorm ||
+              ' $titleNorm '.contains(' $keyNorm ') ||
+              candidateNorms.contains(titleNorm);
+          if (!identity) return -1;
+          final desc = description.toLowerCase();
+          final footballClub = desc.contains('football club') ||
+              desc.contains('soccer club') ||
+              desc.contains('association football');
+          if (!footballClub) return -1;
+          return 100 +
+              (candidateNorms.contains(titleNorm) ? 30 : 0) +
+              (titleNorm.contains(keyNorm) ? 20 : 0);
+        },
+      );
+    });
+  }
+
+  List<String> _clubImageTitleCandidates(AssistantTeam team) {
+    String titleCase(String value) {
+      const acronyms = <String>{'fc', 'afc', 'cf', 'sc', 'ac', 'rc', 'cd'};
+      return value.trim().split(RegExp(r'\s+')).map((word) {
+        return word.split('-').map((part) {
+          if (part.isEmpty) return part;
+          final lower = part.toLowerCase();
+          if (acronyms.contains(lower)) return lower.toUpperCase();
+          if (part != lower) return part;
+          return '${part[0].toUpperCase()}${part.substring(1)}';
+        }).join('-');
+      }).join(' ');
+    }
+
+    final raw = <String>[
+      ...team.espnNames,
+      team.key,
+      '${team.key} FC',
+      'FC ${team.key}',
+      ...team.aliases.where(
+        (alias) => RegExp(r'^[a-z0-9 .&-]+$', caseSensitive: false)
+            .hasMatch(alias.trim()),
+      ),
+    ];
+    final seen = <String>{};
+    final candidates = <String>[];
+    for (final value in raw) {
+      final candidate = titleCase(value);
+      final folded = _accentFold(candidate);
+      if (candidate.isEmpty || !seen.add(folded)) continue;
+      candidates.add(candidate);
+      if (candidates.length >= 10) break;
+    }
+    return candidates;
+  }
+
+  Future<String?> _cachedComparisonImage(
+    String key,
+    Future<String?> Function() load,
+  ) {
+    final cached = _comparisonImageCache[key];
+    if (cached != null) {
+      final lifetime = cached.$2 == null ? cacheTtl : const Duration(hours: 24);
+      if (_now().difference(cached.$1) < lifetime) {
+        return Future<String?>.value(cached.$2);
+      }
+    }
+    return _comparisonImageInFlight.putIfAbsent(key, () async {
+      try {
+        final image = await load();
+        _comparisonImageCache[key] = (_now(), image);
+        return image;
+      } catch (_) {
+        _comparisonImageCache[key] = (_now(), null);
+        return null;
+      } finally {
+        _comparisonImageInFlight.remove(key);
+      }
+    });
+  }
+
+  /// مصغرة صفحة موسوعية بعرض 240px من API عام بلا مفتاح؛ تُقبل
+  /// فقط صورة نقطية من مضيف الصور نفسه وبعد درجة هوية موجبة من
+  /// [scorePage] لعنوان الصفحة ووصفها القصير.
+  Future<String?> _wikipediaThumbnail({
+    required String host,
+    required List<String> titles,
+    required int Function(String title, String description) scorePage,
+  }) async {
+    if (titles.isEmpty) return null;
+    final uri = Uri.https(host, '/w/api.php', <String, String>{
+      'action': 'query',
+      'titles': titles.join('|'),
+      'prop': 'pageimages|description',
+      'piprop': 'thumbnail',
+      'pithumbsize': '240',
+      'pilicense': 'any',
+      'redirects': '1',
+      'format': 'json',
+      'formatversion': '2',
+    });
+    final timeout = factTimeout > const Duration(seconds: 6)
+        ? const Duration(seconds: 6)
+        : factTimeout;
+    final body = await _fetchJson(uri).timeout(timeout);
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) return null;
+    final query = decoded['query'];
+    if (query is! Map) return null;
+    final rawPages = query['pages'];
+    final pages = <Map<dynamic, dynamic>>[];
+    if (rawPages is List) {
+      pages.addAll(rawPages.whereType<Map<dynamic, dynamic>>());
+    } else if (rawPages is Map) {
+      pages.addAll(rawPages.values.whereType<Map<dynamic, dynamic>>());
+    }
+
+    String? bestImage;
+    var bestScore = -1;
+    for (final page in pages) {
+      if (page.containsKey('missing')) continue;
+      final title = page['title']?.toString().trim() ?? '';
+      final description = page['description']?.toString().trim() ?? '';
+      final thumbnail = page['thumbnail'];
+      if (title.isEmpty || thumbnail is! Map) continue;
+      final source = thumbnail['source']?.toString().trim() ?? '';
+      if (!_isUsableComparisonImageUrl(source, wikimediaOnly: true)) {
+        continue;
+      }
+      final score = scorePage(title, description);
+      if (score > bestScore) {
+        bestScore = score;
+        bestImage = source;
+      }
+    }
+    return bestScore >= 0 ? bestImage : null;
+  }
+
+  bool _isUsableComparisonImageUrl(String value, {bool wikimediaOnly = false}) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      return false;
+    }
+    if (wikimediaOnly && uri.host != 'upload.wikimedia.org') return false;
+    final path = uri.path.toLowerCase();
+    if (path.endsWith('.svg')) return false;
+    if (wikimediaOnly) {
+      return path.endsWith('.jpg') ||
+          path.endsWith('.jpeg') ||
+          path.endsWith('.png') ||
+          path.endsWith('.webp');
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------------
   // بطاقة مقارنة اللاعبين
   // ------------------------------------------------------------------
 
@@ -1649,10 +2055,17 @@ class AssistantAnalysis {
       AnalysisRequest request) async {
     final first = request.players[0];
     final second = request.players[1];
-    final both = await Future.wait(<Future<_PlayerStats?>>[
+    final statsFuture = Future.wait(<Future<_PlayerStats?>>[
       _playerStats(first, allowGrounded: true),
       _playerStats(second, allowGrounded: true),
     ]);
+    // الصور تُجلب بالتوازي مع الأرقام، وفشلها لا يمنع البطاقة.
+    final imagesFuture = Future.wait(<Future<String?>>[
+      _playerImageUrl(first),
+      _playerImageUrl(second),
+    ]);
+    final both = await statsFuture;
+    final images = await imagesFuture;
     final a = both[0];
     final b = both[1];
     final facts = <String>[
@@ -1713,6 +2126,8 @@ class AssistantAnalysis {
       secondName: second.arabicName,
       firstSubtitle: subtitleOf(a),
       secondSubtitle: subtitleOf(b),
+      firstImageUrl: images[0],
+      secondImageUrl: images[1],
       rows: rows,
       conclusion: _sanitize(conclusion),
       footnote: a.hasSeasonCore && b.hasSeasonCore
@@ -1892,14 +2307,23 @@ class AssistantAnalysis {
     final b = standings[1].$1;
     if (a == null || b == null) return null;
 
-    final lasts = await Future.wait(<Future<SportsResultFact?>>[
+    final lastsFuture = Future.wait(<Future<SportsResultFact?>>[
       _resultFor(first),
       _resultFor(second),
     ]);
-    final nexts = await Future.wait(<Future<SportsResultFact?>>[
+    final nextsFuture = Future.wait(<Future<SportsResultFact?>>[
       _nextMatchFor(first),
       _nextMatchFor(second),
     ]);
+    // شعار صف الترتيب الحي أولاً؛ الاحتياط المفتوح بالتوازي فقط
+    // عند غيابه، وفشل الصورة لا يمنع بطاقة الأرقام.
+    final imagesFuture = Future.wait(<Future<String?>>[
+      _clubImageUrl(first, a.logoUrl),
+      _clubImageUrl(second, b.logoUrl),
+    ]);
+    final lasts = await lastsFuture;
+    final nexts = await nextsFuture;
+    final images = await imagesFuture;
 
     final rows = <AssistantComparisonRow>[];
     void numericRow(String label, num firstValue, num secondValue,
@@ -1984,6 +2408,8 @@ class AssistantAnalysis {
       secondName: second.arabicName,
       firstSubtitle: leagueArabicNames[first.leagueKey],
       secondSubtitle: leagueArabicNames[second.leagueKey],
+      firstImageUrl: images[0],
+      secondImageUrl: images[1],
       rows: rows,
       conclusion: _sanitize(conclusion),
       footnote: sameLeague

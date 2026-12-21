@@ -291,6 +291,8 @@ class AssistantComparisonCardData {
     this.subtitle,
     this.firstSubtitle,
     this.secondSubtitle,
+    this.firstImageUrl,
+    this.secondImageUrl,
     this.footnote,
   });
 
@@ -303,6 +305,12 @@ class AssistantComparisonCardData {
   /// سياق كل طرف (ناديه/مركزه للاعب، دوريه للنادي) إن ثبت.
   final String? firstSubtitle;
   final String? secondSubtitle;
+
+  /// صورة مصغرة حقيقية لكل طرف: صورة اللاعب أو شعار النادي من
+  /// مصدر مفتوح بلا مفاتيح/بيانات التطبيق الحية. null عند التعذر،
+  /// فتعرض البطاقة بديلاً أنيقاً ثابت الحجم بدل صورة مختلقة.
+  final String? firstImageUrl;
+  final String? secondImageUrl;
   final List<AssistantComparisonRow> rows;
 
   /// خلاصة التحليل بالعراقية أسفل الجدول.

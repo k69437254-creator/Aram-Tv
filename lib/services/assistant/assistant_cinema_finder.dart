@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../cinema/cinema_catalog_connectors.dart';
+import '../cinema/cinema_catalog_loader.dart';
 import '../cinema/cinema_models.dart';
 
 /// طلب عمل سينمائي مستخرج من سؤال المستخدم.
@@ -965,43 +966,56 @@ class AssistantCinemaFinder {
 
   static Future<List<CinemaWork>> _defaultBrowse(
       CinemaCategory category) async {
-    // عدد محدود من الموصّلات يكفي لترشيح حقيقي دون إغراق الشبكة،
-    // وصفحة ثانية فقط إن كانت الأولى شحيحة.
-    final connectors =
-        CinemaCatalogConnectors.forCategory(category).take(8).toList();
-    Future<List<CinemaWork>> page(int number) async {
-      final jobs = <Future<List<CinemaWork>>>[
-        for (final connector in connectors)
-          connector
-              .browse(category, page: number)
-              .timeout(const Duration(seconds: 8),
-                  onTimeout: () => const <CinemaWork>[])
-              .catchError((_) => const <CinemaWork>[]),
-      ];
-      final responses = await Future.wait(jobs);
-      return responses.expand((e) => e).toList();
+    // نفس كاش/محمّل شاشة السينما: إن كان القسم مجلوباً أو
+    // مجلوباً مسبقاً فالترشيح فوري، وإلا نتائج تدريجية تُلتقط
+    // عند المهلة بدل انتظار أبطأ موصّل.
+    var partial = const <CinemaWork>[];
+    try {
+      final first = await CinemaCatalogLoader.shared.load(category,
+          onProgress: (progress) {
+        if (progress.works.isNotEmpty) partial = progress.works;
+      }).timeout(const Duration(seconds: 12));
+      if (first.length >= 24) return first;
+      partial = first;
+    } on TimeoutException {
+      if (partial.length >= 24) return partial;
+    } catch (_) {
+      if (partial.isNotEmpty) return partial;
     }
-
-    final first = await page(1);
-    if (first.length >= 24) return first;
-    final second = await page(2);
-    return <CinemaWork>[...first, ...second];
+    if (partial.length >= 24) return partial;
+    var secondPartial = const <CinemaWork>[];
+    try {
+      final second = await CinemaCatalogLoader.shared.load(category, page: 2,
+          onProgress: (progress) {
+        if (progress.works.isNotEmpty) secondPartial = progress.works;
+      }).timeout(const Duration(seconds: 8));
+      return <CinemaWork>[...partial, ...second];
+    } catch (_) {
+      return <CinemaWork>[...partial, ...secondPartial];
+    }
   }
 
   static Future<List<CinemaWork>> _defaultSearch(
     String query,
     CinemaCategory category,
   ) async {
-    final jobs = <Future<List<CinemaWork>>>[
-      for (final connector in CinemaCatalogConnectors.forCategory(category))
-        connector
-            .search(query, category)
-            .timeout(const Duration(seconds: 8),
-                onTimeout: () => const <CinemaWork>[])
-            .catchError((_) => const <CinemaWork>[]),
-    ];
-    final responses = await Future.wait(jobs);
-    return responses.expand((e) => e).toList();
+    // حد تزامن: عشرات البحوث دفعة واحدة تخنق اتصالاً بطيئاً
+    // وتؤخر النتائج السريعة نفسها؛ دفعات من 8 بمهلة لكل موصّل.
+    final connectors = CinemaCatalogConnectors.forCategory(category);
+    final output = <CinemaWork>[];
+    for (var start = 0; start < connectors.length; start += 8) {
+      final batch = connectors.skip(start).take(8);
+      final responses = await Future.wait(<Future<List<CinemaWork>>>[
+        for (final connector in batch)
+          connector
+              .search(query, category)
+              .timeout(const Duration(seconds: 8),
+                  onTimeout: () => const <CinemaWork>[])
+              .catchError((_) => const <CinemaWork>[]),
+      ]);
+      output.addAll(responses.expand((e) => e));
+    }
+    return output;
   }
 
   /// تحقق فعلي سريع: تفاصيل العمل، وجود الموسم/الحلقة المطلوبة،

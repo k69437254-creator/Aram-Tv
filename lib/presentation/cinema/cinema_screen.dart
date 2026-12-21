@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_cache_sizing.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
+import '../../services/cinema/cinema_catalog_loader.dart';
 import '../../services/cinema/cinema_library_service.dart';
 import '../../services/cinema/cinema_models.dart';
 import 'cinema_details_screen.dart';
@@ -61,7 +62,12 @@ class CinemaBottomBarVisibilityLogic {
 }
 
 class CinemaScreen extends StatelessWidget {
-  const CinemaScreen({super.key, required this.isTv, this.isActive = true});
+  const CinemaScreen({
+    super.key,
+    required this.isTv,
+    this.isActive = true,
+    this.catalogLoader,
+  });
 
   /// Incremented by the phone shell whenever the cinema tab icon is
   /// tapped, so the catalog returns to the start of the list.
@@ -78,9 +84,16 @@ class CinemaScreen extends StatelessWidget {
   /// scroll-driven work (no page loads, no bottom-bar signals).
   final bool isActive;
 
+  /// للاختبارات: محمّل كتالوج بموصّلات وهمية؛ الافتراضي مشترك
+  /// بكاش يبقى بين الأقسام والتبويبات.
+  final CinemaCatalogLoader? catalogLoader;
+
   @override
-  Widget build(BuildContext context) =>
-      CinemaCatalogScreen(isTv: isTv, isActive: isActive);
+  Widget build(BuildContext context) => CinemaCatalogScreen(
+        isTv: isTv,
+        isActive: isActive,
+        catalogLoader: catalogLoader,
+      );
 }
 
 class CinemaCatalogScreen extends StatefulWidget {
@@ -88,9 +101,11 @@ class CinemaCatalogScreen extends StatefulWidget {
     super.key,
     required this.isTv,
     this.isActive = true,
+    this.catalogLoader,
   });
   final bool isTv;
   final bool isActive;
+  final CinemaCatalogLoader? catalogLoader;
 
   @override
   State<CinemaCatalogScreen> createState() => _CinemaCatalogScreenState();
@@ -102,6 +117,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   List<CinemaWork> _works = const <CinemaWork>[];
   List<_HistoryEntry> _history = const <_HistoryEntry>[];
   bool _loading = true;
+  bool _catalogComplete = false;
+  bool _prefetchStarted = false;
   bool _loadingMore = false;
   bool _hasMore = true;
   String? _error;
@@ -118,6 +135,9 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   /// (category change / reset), so stale responses are discarded instead
   /// of overwriting the current category or appending wrong pages.
   int _requestGeneration = 0;
+
+  CinemaCatalogLoader get _loader =>
+      widget.catalogLoader ?? CinemaCatalogLoader.shared;
 
   @override
   void initState() {
@@ -170,6 +190,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
     if (!widget.isActive ||
         !_scroll.hasClients ||
         _loading ||
+        !_catalogComplete ||
         _loadingMore ||
         !_hasMore) {
       return;
@@ -201,7 +222,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         _bottomBarLogic.onScrollOffset(_scroll.offset);
   }
 
-  Future<void> _load({bool reset = false}) async {
+  Future<void> _load({bool reset = false, bool forceRefresh = false}) async {
     if (_loadingMore && !reset) return;
     // A reset (entry / category change / retry) supersedes any in-flight
     // page load: bump the generation so its late response is discarded
@@ -209,78 +230,126 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
     final generation = ++_requestGeneration;
     final category = _category;
     final page = reset ? 1 : _page;
+    bool isStale() =>
+        !mounted || generation != _requestGeneration || category != _category;
     if (reset) {
+      // كاش القسم يُعرض فوراً عند العودة إليه: لا مسح للقائمة
+      // ولا «0 عمل» أثناء تحديث خلفي.
+      final cached = forceRefresh ? null : _loader.peek(category);
       setState(() {
-        _loading = true;
+        _works = cached ?? const <CinemaWork>[];
+        _loading = _works.isEmpty;
+        _catalogComplete = false;
         _loadingMore = false;
         _error = null;
         _page = 1;
         _hasMore = true;
-        _works = const <CinemaWork>[];
       });
     }
-    bool isStale() =>
-        !mounted || generation != _requestGeneration || category != _category;
+    // تاريخ المشاهدة محلي: يلحق بالعرض ولا يحبس جلب الكتالوج.
+    unawaited(() async {
+      try {
+        await CinemaLibraryService.initialize();
+        if (!isStale()) {
+          setState(() {
+            _history = _parseHistory(
+              CinemaLibraryService.getHistory(limit: 10),
+            );
+          });
+        }
+      } catch (_) {
+        // غياب التاريخ لا يعطّل الكتالوج.
+      }
+    }());
     try {
-      await CinemaLibraryService.initialize();
-      if (isStale()) return;
-      final connectors = CinemaCatalogConnectors.forCategory(category);
-      final responses = await Future.wait(
-        connectors.map((connector) => connector.browse(category, page: page)),
+      // عرض تدريجي: أول موصّلات تصل تظهر أعمالها فوراً، وأبطأ
+      // موصّل لا يحبس القسم كله خلف دائرة تحميل.
+      final works = await _loader.load(
+        category,
+        page: page,
+        forceRefresh: forceRefresh,
+        onProgress: (progress) {
+          if (isStale()) return;
+          if (progress.works.isEmpty && !progress.isComplete) return;
+          setState(() {
+            _works = progress.works;
+            _loading = false;
+            _catalogComplete = progress.isComplete;
+            _error = null;
+          });
+        },
       );
       if (isStale()) return;
-      final unique = cleanCinemaWorks(
-        responses.expand((value) => value),
-      );
-      final history = _parseHistory(
-        CinemaLibraryService.getHistory(limit: 10),
-      );
       setState(() {
-        _works = unique;
-        _history = history;
+        _works = works;
         _loading = false;
+        _catalogComplete = true;
         _loadingMore = false;
-        _hasMore = unique.isNotEmpty && connectors.isNotEmpty;
+        _hasMore = works.isNotEmpty;
         _error = null;
       });
+      _prefetchOtherCategories(category);
     } catch (error) {
       if (isStale()) return;
       setState(() {
         _loading = false;
+        _catalogComplete = true;
         _loadingMore = false;
-        _error = error.toString();
+        if (_works.isEmpty) _error = error.toString();
       });
     }
   }
 
+  /// بعد أول قسم يظهر: بقية الأقسام تُجلب مسبقاً بالخلفية
+  /// واحداً بعد واحد وبأولوية أدنى، فالتنقل إليها فوري من
+  /// الكاش دون إعادة جلب، ودون مزاحمة القسم المعروض.
+  void _prefetchOtherCategories(CinemaCategory current) {
+    if (_prefetchStarted) return;
+    _prefetchStarted = true;
+    final order = <CinemaCategory>[
+      CinemaCategory.series,
+      CinemaCategory.anime,
+      CinemaCategory.cartoon,
+      CinemaCategory.asianDrama,
+      CinemaCategory.movie,
+    ].where((category) => category != current).toList(growable: false);
+    unawaited(_loader.prefetchCategories(order));
+  }
+
   Future<void> _loadMore() async {
-    if (_loading || _loadingMore || !_hasMore) return;
+    if (_loading || !_catalogComplete || _loadingMore || !_hasMore) return;
     final generation = _requestGeneration;
     final category = _category;
+    final baseWorks = _works;
     setState(() => _loadingMore = true);
     final nextPage = _page + 1;
     bool isStale() =>
         !mounted || generation != _requestGeneration || category != _category;
     try {
-      final connectors = CinemaCatalogConnectors.forCategory(category);
-      final responses = await Future.wait(
-        connectors.map(
-          (connector) => connector.browse(category, page: nextPage),
-        ),
+      final additions = await _loader.load(
+        category,
+        page: nextPage,
+        onProgress: (progress) {
+          if (isStale() || progress.works.isEmpty) return;
+          setState(() {
+            _works = cleanCinemaWorks(
+              <CinemaWork>[...baseWorks, ...progress.works],
+            );
+          });
+        },
       );
-      final additions = responses.expand((items) => items).toList();
       if (isStale()) return;
       setState(() {
         _page = nextPage;
-        _works = cleanCinemaWorks(<CinemaWork>[..._works, ...additions]);
-        _hasMore = additions.isNotEmpty && connectors.isNotEmpty;
+        _works = cleanCinemaWorks(<CinemaWork>[...baseWorks, ...additions]);
+        _hasMore = additions.isNotEmpty;
         _loadingMore = false;
       });
     } catch (error) {
       if (isStale()) return;
       setState(() {
         _loadingMore = false;
-        _error = error.toString();
+        if (_works.isEmpty) _error = error.toString();
       });
     }
   }
@@ -385,351 +454,357 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
             child: NotificationListener<ScrollNotification>(
               onNotification: _onScrollNotification,
               child: CustomScrollView(
-              controller: _scroll,
-              // Always scrollable, in both directions, regardless of the
-              // bottom bar: browsing down past the fade and back up must
-              // stay smooth and uninterrupted, never locked.
-              // Clamping parent keeps the native Android feel and avoids
-              // an overscroll spring-back being read as a reverse scroll
-              // that would pop the bottom bar back mid-browse.
-              physics: const AlwaysScrollableScrollPhysics(
-                parent: ClampingScrollPhysics(),
-              ),
-              slivers: <Widget>[
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 0),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: <Widget>[
-                        _OrnateCinemaLogo(size: widget.isTv ? 76 : 62),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              ShaderMask(
-                                shaderCallback: (bounds) =>
-                                    const LinearGradient(
-                                  colors: <Color>[
-                                    Color(0xFFFFE9B0),
-                                    Color(0xFFF0C96A),
-                                    Color(0xFFC99635),
-                                  ],
-                                ).createShader(bounds),
-                                child: Text(
-                                  'سينما أرام',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: widget.isTv ? 30 : 24,
-                                    fontWeight: FontWeight.w900,
-                                    height: 1.1,
+                controller: _scroll,
+                // Always scrollable, in both directions, regardless of the
+                // bottom bar: browsing down past the fade and back up must
+                // stay smooth and uninterrupted, never locked.
+                // Clamping parent keeps the native Android feel and avoids
+                // an overscroll spring-back being read as a reverse scroll
+                // that would pop the bottom bar back mid-browse.
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: ClampingScrollPhysics(),
+                ),
+                slivers: <Widget>[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(horizontal, 12, horizontal, 0),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          _OrnateCinemaLogo(size: widget.isTv ? 76 : 62),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                ShaderMask(
+                                  shaderCallback: (bounds) =>
+                                      const LinearGradient(
+                                    colors: <Color>[
+                                      Color(0xFFFFE9B0),
+                                      Color(0xFFF0C96A),
+                                      Color(0xFFC99635),
+                                    ],
+                                  ).createShader(bounds),
+                                  child: Text(
+                                    'سينما أرام',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: widget.isTv ? 30 : 24,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.1,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(height: 3),
-                              const Text(
-                                'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
-                                style: TextStyle(
-                                  color: Color(0xFFD8C9A8),
-                                  fontSize: 10.5,
+                                const SizedBox(height: 3),
+                                const Text(
+                                  'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
+                                  style: TextStyle(
+                                    color: Color(0xFFD8C9A8),
+                                    fontSize: 10.5,
+                                  ),
                                 ),
+                              ],
+                            ),
+                          ),
+                          // Space for the shell back button at the top corner.
+                          SizedBox(width: widget.isTv ? 8 : 46),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(horizontal, 12, horizontal, 0),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              _ActionIcon(
+                                icon: Icons.search_rounded,
+                                label: 'بحث',
+                                onTap: () {
+                                  Navigator.of(context).push<void>(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => CinemaSearchScreen(
+                                        initialCategory: _category,
+                                        isTv: widget.isTv,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              const SizedBox(width: 10),
+                              _ActionIcon(
+                                icon: Icons.favorite_border_rounded,
+                                label: 'المفضلة',
+                                onTap: _openFavorites,
+                              ),
+                              const SizedBox(width: 10),
+                              _ActionIcon(
+                                icon: Icons.download_rounded,
+                                label: 'التنزيلات',
+                                onTap: _openDownloads,
+                              ),
+                              const SizedBox(width: 10),
+                              _ActionIcon(
+                                icon: Icons.notifications_none_rounded,
+                                label: 'إعدادات السينما',
+                                showDot: true,
+                                onTap: _openSettings,
                               ),
                             ],
                           ),
                         ),
-                        // Space for the shell back button at the top corner.
-                        SizedBox(width: widget.isTv ? 8 : 46),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 0),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Directionality(
-                        textDirection: TextDirection.ltr,
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(horizontal, 16, horizontal, 0),
+                      child: _GoldenHeroBanner(isTv: widget.isTv),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 66,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding:
+                            EdgeInsets.fromLTRB(horizontal, 14, horizontal, 4),
+                        children: <Widget>[
+                          for (final category
+                              in CinemaCategory.values) ...<Widget>[
+                            _CategoryPill(
+                              label: category.labelAr,
+                              icon: _categoryIcon(category),
+                              selected: _category == category,
+                              onTap: () => _selectCategory(category),
+                            ),
+                            const SizedBox(width: 9),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_history.isNotEmpty) ...<Widget>[
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding:
+                            EdgeInsets.fromLTRB(horizontal, 12, horizontal, 10),
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            _ActionIcon(
-                              icon: Icons.search_rounded,
-                              label: 'بحث',
-                              onTap: () {
-                                Navigator.of(context).push<void>(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => CinemaSearchScreen(
-                                      initialCategory: _category,
-                                      isTv: widget.isTv,
+                            const Expanded(
+                              child: Text(
+                                'تابع المشاهدة',
+                                style: TextStyle(
+                                  color: Color(0xFFFFF6E0),
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: _openHistory,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.chevron_left_rounded,
+                                      color: Color(0xFFE8C87E),
+                                      size: 18,
                                     ),
-                                  ),
-                                );
-                              },
-                            ),
-                            const SizedBox(width: 10),
-                            _ActionIcon(
-                              icon: Icons.favorite_border_rounded,
-                              label: 'المفضلة',
-                              onTap: _openFavorites,
-                            ),
-                            const SizedBox(width: 10),
-                            _ActionIcon(
-                              icon: Icons.download_rounded,
-                              label: 'التنزيلات',
-                              onTap: _openDownloads,
-                            ),
-                            const SizedBox(width: 10),
-                            _ActionIcon(
-                              icon: Icons.notifications_none_rounded,
-                              label: 'إعدادات السينما',
-                              showDot: true,
-                              onTap: _openSettings,
+                                    SizedBox(width: 2),
+                                    Text(
+                                      'عرض الكل',
+                                      style: TextStyle(
+                                        color: Color(0xFFE8C87E),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 0),
-                    child: _GoldenHeroBanner(isTv: widget.isTv),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 66,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding:
-                          EdgeInsets.fromLTRB(horizontal, 14, horizontal, 4),
-                      children: <Widget>[
-                        for (final category
-                            in CinemaCategory.values) ...<Widget>[
-                          _CategoryPill(
-                            label: category.labelAr,
-                            icon: _categoryIcon(category),
-                            selected: _category == category,
-                            onTap: () => _selectCategory(category),
-                          ),
-                          const SizedBox(width: 9),
-                        ],
-                      ],
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: widget.isTv ? 146 : 132,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: EdgeInsets.symmetric(horizontal: horizontal),
+                          itemCount: _history.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 11),
+                          itemBuilder: (context, index) {
+                            final entry = _history[index];
+                            return _ContinueWatchingCard(
+                              entry: entry,
+                              isTv: widget.isTv,
+                              onTap: () => _openWork(entry.work),
+                            );
+                          },
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                if (_history.isNotEmpty) ...<Widget>[
+                  ],
                   SliverToBoxAdapter(
                     child: Padding(
                       padding:
-                          EdgeInsets.fromLTRB(horizontal, 12, horizontal, 10),
+                          EdgeInsets.fromLTRB(horizontal, 18, horizontal, 11),
                       child: Row(
                         children: <Widget>[
-                          const Expanded(
+                          const Icon(
+                            Icons.auto_awesome_rounded,
+                            color: Color(0xFFF0C96A),
+                            size: 19,
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
                             child: Text(
-                              'تابع المشاهدة',
-                              style: TextStyle(
+                              _category.labelAr,
+                              style: const TextStyle(
                                 color: Color(0xFFFFF6E0),
-                                fontSize: 17,
+                                fontSize: 19,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
                           ),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: _openHistory,
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: 4, vertical: 4),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Icon(
-                                    Icons.chevron_left_rounded,
-                                    color: Color(0xFFE8C87E),
-                                    size: 18,
-                                  ),
-                                  SizedBox(width: 2),
-                                  Text(
-                                    'عرض الكل',
-                                    style: TextStyle(
-                                      color: Color(0xFFE8C87E),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1A140B).withOpacity(0.88),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color:
+                                    const Color(0xFFC99635).withOpacity(0.55),
                               ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  _works.length.toString() + ' عمل',
+                                  style: const TextStyle(
+                                    color: Color(0xFFF0D397),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.tune_rounded,
+                                  color: Color(0xFFF0D397),
+                                  size: 15,
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: widget.isTv ? 146 : 132,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.symmetric(horizontal: horizontal),
-                        itemCount: _history.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 11),
-                        itemBuilder: (context, index) {
-                          final entry = _history[index];
-                          return _ContinueWatchingCard(
-                            entry: entry,
-                            isTv: widget.isTv,
-                            onTap: () => _openWork(entry.work),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ],
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding:
-                        EdgeInsets.fromLTRB(horizontal, 18, horizontal, 11),
-                    child: Row(
-                      children: <Widget>[
-                        const Icon(
-                          Icons.auto_awesome_rounded,
-                          color: Color(0xFFF0C96A),
-                          size: 19,
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            _category.labelAr,
-                            style: const TextStyle(
-                              color: Color(0xFFFFF6E0),
-                              fontSize: 19,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1A140B).withOpacity(0.88),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: const Color(0xFFC99635).withOpacity(0.55),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                _works.length.toString() + ' عمل',
-                                style: const TextStyle(
-                                  color: Color(0xFFF0D397),
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              const Icon(
-                                Icons.tune_rounded,
-                                color: Color(0xFFF0D397),
-                                size: 15,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_loading)
-                  const SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.accentPrimary,
-                      ),
-                    ),
-                  )
-                else if (_error != null && _works.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _CatalogMessage(
-                      title: 'تعذر جلب المكتبة',
-                      message: _error!,
-                      actionLabel: 'إعادة المحاولة',
-                      onAction: () => _load(reset: true),
-                    ),
-                  )
-                else if (_works.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _CatalogMessage(
-                      title: 'لا توجد نتائج من المصادر الحالية',
-                      message: _category == CinemaCategory.anime
-                          ? 'لم يرجع مصدر أكوام عناصر مصنفة كأنمي في هذه الصفحة. جرّب البحث بعنوان محدد.'
-                          : 'لم تُرجع المصادر أعمالًا لهذا التصنيف في الوقت الحالي.',
-                      actionLabel: 'تحديث',
-                      onAction: () => _load(reset: true),
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      horizontal,
-                      0,
-                      horizontal,
-                      widget.isTv ? 28 : 122,
-                    ),
-                    sliver: SliverGrid(
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columns,
-                        crossAxisSpacing: widget.isTv ? 16 : 12,
-                        mainAxisSpacing: widget.isTv ? 20 : 16,
-                        childAspectRatio: widget.isTv ? 0.56 : 0.50,
-                      ),
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final work = _works[index];
-                        return _WorkCard(
-                          work: work,
-                          isTv: widget.isTv,
-                          onTap: () => _openWork(work),
-                        );
-                      }, childCount: _works.length),
-                    ),
-                  ),
-                if (_loadingMore)
-                  const SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(20),
+                  if (_loading && _works.isEmpty)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
                       child: Center(
                         child: CircularProgressIndicator(
                           color: AppColors.accentPrimary,
                         ),
                       ),
+                    )
+                  else if (_error != null && _works.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _CatalogMessage(
+                        title: 'تعذر جلب المكتبة',
+                        message: _error!,
+                        actionLabel: 'إعادة المحاولة',
+                        onAction: () => _load(reset: true, forceRefresh: true),
+                      ),
+                    )
+                  else if (_works.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _CatalogMessage(
+                        title: 'لا توجد نتائج من المصادر الحالية',
+                        message: _category == CinemaCategory.anime
+                            ? 'لم يرجع مصدر أكوام عناصر مصنفة كأنمي في هذه الصفحة. جرّب البحث بعنوان محدد.'
+                            : 'لم تُرجع المصادر أعمالًا لهذا التصنيف في الوقت الحالي.',
+                        actionLabel: 'تحديث',
+                        onAction: () => _load(reset: true, forceRefresh: true),
+                      ),
+                    )
+                  else
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        horizontal,
+                        0,
+                        horizontal,
+                        widget.isTv ? 28 : 122,
+                      ),
+                      sliver: SliverGrid(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          crossAxisSpacing: widget.isTv ? 16 : 12,
+                          mainAxisSpacing: widget.isTv ? 20 : 16,
+                          childAspectRatio: widget.isTv ? 0.56 : 0.50,
+                        ),
+                        delegate: SliverChildBuilderDelegate((context, index) {
+                          final work = _works[index];
+                          return _WorkCard(
+                            work: work,
+                            isTv: widget.isTv,
+                            onTap: () => _openWork(work),
+                          );
+                        }, childCount: _works.length),
+                      ),
                     ),
-                  ),
-                if (!_hasMore && _works.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.only(bottom: widget.isTv ? 24 : 122),
-                      child: const Center(
-                        child: Text(
-                          'نهاية النتائج المتاحة',
-                          style: TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 11,
+                  if (_loadingMore || (!_catalogComplete && _works.isNotEmpty))
+                    const SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Center(
+                          child: CircularProgressIndicator(
+                            color: AppColors.accentPrimary,
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                  if (!_hasMore && _works.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding:
+                            EdgeInsets.only(bottom: widget.isTv ? 24 : 122),
+                        child: const Center(
+                          child: Text(
+                            'نهاية النتائج المتاحة',
+                            style: TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -1681,8 +1756,8 @@ class _PosterState extends State<_Poster> {
       });
     }
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final displayWidth = widget.width ??
-        screenWidth / (screenWidth > 900 ? 6 : 3);
+    final displayWidth =
+        widget.width ?? screenWidth / (screenWidth > 900 ? 6 : 3);
     final child = value.startsWith('http')
         ? Image.network(
             value,

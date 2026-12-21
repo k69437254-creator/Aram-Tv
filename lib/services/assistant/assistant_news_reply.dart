@@ -383,6 +383,7 @@ extension _AssistantNewsReply on AramAssistantService {
       'مركز',
       'نقاط',
       'احصائيات',
+      'احصاييات',
     ]);
     addGroup(AssistantIntent.nextMatch, const [
       'القادمه',
