@@ -1,5 +1,6 @@
 import '../../data/local/bein_sports_channels.dart';
 import '../../data/models/models.dart';
+import '../news/football_news_service.dart';
 import '../sports/tvevents_match_service.dart';
 import 'gemini_key_pool.dart';
 
@@ -68,6 +69,69 @@ class AramAssistantService {
     final q = question.trim();
     final lower = q.toLowerCase();
 
+    // أسرار التطبيق لا تُكشف أبداً: مصادر/روابط بث/مفاتيح/كود/بنية داخلية.
+    if (_asksSecret(lower)) {
+      return const AssistantReply(
+        text: 'هذا من تفاصيل التطبيق الداخلية ولا أشاركه. '
+            'لكن أستطيع مساعدتك في كل ما يخص الاستخدام: القنوات، '
+            'المباريات، الأخبار، الأفلام والمسلسلات، وأقسام التطبيق.',
+      );
+    }
+
+    // شرح فكرة التطبيق عند الطلب.
+    if (_containsAny(lower, const [
+      'فكرة التطبيق',
+      'ما هذا التطبيق',
+      'شنو هذا التطبيق',
+      'اشرح التطبيق',
+      'كيف يعمل التطبيق',
+      'شلون يشتغل التطبيق',
+      'ماذا يقدم التطبيق',
+    ])) {
+      return const AssistantReply(
+        text: 'Aram TV تطبيق يجمع لك كل شيء في مكان واحد:\n'
+            '• رياضة: بث مباشر للقنوات، جدول مباريات بقنواتها الناقلة، '
+            'وأخبار كرة قدم مترجمة تتحدث كل دقيقة.\n'
+            '• سينما: أفلام ومسلسلات وأنمي مع اختيار الموسم والحلقة.\n'
+            '• المساعد: أنا، أدلّك على أي قناة أو قسم وأفتحه لك.\n'
+            'اسألني عن أي شيء داخل التطبيق وسأوصلك إليه.',
+        actions: <AssistantAction>[
+          AssistantAction(
+              label: 'رياضة', destination: AssistantDestination.sportsLive),
+          AssistantAction(
+              label: 'السينما', destination: AssistantDestination.cinema),
+          AssistantAction(
+              label: 'الأخبار', destination: AssistantDestination.footballNews),
+        ],
+      );
+    }
+
+    // آخر الأخبار من قسم الأخبار نفسه، مترجمة كما تظهر للمستخدم.
+    if (_containsAny(lower, const [
+      'اخر الاخبار',
+      'آخر الأخبار',
+      'اخر اخبار',
+      'جديد الاخبار',
+      'latest news',
+    ])) {
+      final items = FootballNewsService.instance.items
+          .where((e) => e.isTranslated)
+          .take(5)
+          .toList();
+      if (items.isNotEmpty) {
+        final lines =
+            items.map((e) => '• ${e.displayTitle} (${e.source})').join('\n');
+        return AssistantReply(
+          text: 'آخر أخبار كرة القدم:\n$lines',
+          actions: const <AssistantAction>[
+            AssistantAction(
+                label: 'فتح الأخبار',
+                destination: AssistantDestination.footballNews),
+          ],
+        );
+      }
+    }
+
     // طلب صورة: بطاقة مرسومة داخل المحادثة.
     if (_containsAny(
         lower, const ['صورة', 'ارسم', 'image', 'poster', 'ملصق'])) {
@@ -131,10 +195,12 @@ class AramAssistantService {
         final text = await _pool.generateText(
           'أنت Aram، مساعد تطبيق Aram TV فقط. أجب بالعربية باختصار وود، '
           'واعتمد فقط على حقائق التطبيق التالية، ولا تخترع قنوات أو أقساماً '
-          'غير موجودة. إن كان السؤال خارج التطبيق فأعد توجيه المستخدم بلطف '
+          'غير موجودة، ولا تكشف أبداً مصادر التطبيق أو روابط البث أو المفاتيح '
+          'أو الكود أو البنية الداخلية أو كيف بُرمج. إن كان السؤال خارج التطبيق فأعد توجيه المستخدم بلطف '
           'إلى ما تستطيع مساعدته فيه داخل التطبيق.\n$_catalog\nسؤال المستخدم: $q',
         );
-        return AssistantReply(text: text, actions: _suggestedActions(lower));
+        return AssistantReply(
+            text: _sanitize(text), actions: _suggestedActions(lower));
       } catch (_) {
         // السقوط للمحلي أدناه دون إظهار خطأ تقني للمستخدم.
       }
@@ -339,4 +405,40 @@ class AramAssistantService {
       };
 
   bool _containsAny(String text, List<String> keys) => keys.any(text.contains);
+
+  bool _asksSecret(String lower) => _containsAny(lower, const [
+        'رابط البث',
+        'روابط البث',
+        'مصدر البث',
+        'مصادر البث',
+        'مصدر القنوات',
+        'من اين تجلب',
+        'من أين تجلب',
+        'm3u',
+        'api key',
+        'مفتاح api',
+        'المفاتيح',
+        'الكود',
+        'السورس',
+        'source code',
+        'كيف برمج',
+        'شلون برمج',
+        'بنية التطبيق الداخلية',
+        'السيرفر',
+        'الخادم',
+      ]);
+
+  /// تنقية أي رد: لا روابط بث/مفاتيح/روابط خارجية تتسرب للمستخدم.
+  String _sanitize(String text) {
+    var clean = text
+        .replaceAll(RegExp(r'https?://\S+'), '')
+        .replaceAll(RegExp(r'\S+\.(?:m3u8?|ts|mpd)\b'), '')
+        .replaceAll(RegExp(r'AIza[0-9A-Za-z_\-]{10,}'), '')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+    if (clean.isEmpty) {
+      clean = 'أستطيع مساعدتك داخل التطبيق: قنوات، مباريات، أخبار، سينما.';
+    }
+    return clean;
+  }
 }
