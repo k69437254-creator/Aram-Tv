@@ -23,6 +23,7 @@ void main() {
       ''',
       };
       final service = SyriaLiveService(
+        streamVerifier: (url, {required headers}) async => true,
         pageFetcher: (url, {required referer}) async {
           final body = pages[url];
           if (body == null) return null;
@@ -51,10 +52,13 @@ void main() {
     const matchUrl = 'https://getkoora.quest/match/aram-fixture-encoded';
     const mediaUrl = 'https://cdn.example/live2.m3u8?key=encoded';
     final pages = <String, String>{
-      matchUrl: '<div class="servers"><a onclick="setURL(\'//embed.example/player\')">السيرفر</a></div>',
-      'https://embed.example/player': '<script>var file = "https:\\u002f\\u002fcdn.example\\u002flive2.m3u8?key=encoded";</script>',
+      matchUrl:
+          '<div class="servers"><a onclick="setURL(\'//embed.example/player\')">السيرفر</a></div>',
+      'https://embed.example/player':
+          '<script>var file = "https:\\u002f\\u002fcdn.example\\u002flive2.m3u8?key=encoded";</script>',
     };
     final service = SyriaLiveService(
+      streamVerifier: (url, {required headers}) async => true,
       pageFetcher: (url, {required referer}) async {
         final body = pages[url];
         return body == null ? null : SyriaLiveFetchedPage(body: body, url: url);
@@ -71,10 +75,12 @@ void main() {
     expect(streams.map((stream) => stream.url), contains(mediaUrl));
   });
 
-  test('Flash accepts relative media URLs from HTML5 source elements', () async {
+  test('Flash accepts relative media URLs from HTML5 source elements',
+      () async {
     const matchUrl = 'https://getkoora.quest/match/aram-fixture-relative';
     const mediaUrl = 'https://getkoora.quest/streams/live.m3u8?token=relative';
     final service = SyriaLiveService(
+      streamVerifier: (url, {required headers}) async => true,
       pageFetcher: (url, {required referer}) async {
         if (url != matchUrl) return null;
         return const SyriaLiveFetchedPage(
@@ -93,5 +99,55 @@ void main() {
     );
     final streams = await service.fetchStreams(match);
     expect(streams.map((stream) => stream.url), contains(mediaUrl));
+  });
+
+  test('Flash never presents a dead extracted stream', () async {
+    const matchUrl = 'https://getkoora.quest/match/aram-fixture-dead';
+    final service = SyriaLiveService(
+      streamVerifier: (url, {required headers}) async => url.contains('alive'),
+      pageFetcher: (url, {required referer}) async {
+        if (url != matchUrl) return null;
+        return const SyriaLiveFetchedPage(
+          body: '<script>var a="https://cdn.example/dead.m3u8";'
+              'var b="https://cdn.example/alive.m3u8";</script>',
+          url: matchUrl,
+        );
+      },
+    );
+    const match = SyriaLiveMatch(
+      id: matchUrl,
+      title: 'فريق ضد فريق',
+      url: matchUrl,
+      day: 'today',
+      status: 'live',
+    );
+    final streams = await service.fetchStreams(match);
+    expect(
+        streams.map((s) => s.url), <String>['https://cdn.example/alive.m3u8']);
+  });
+
+  test('Flash extracts relative and extensionless HLS from scripts', () async {
+    const matchUrl = 'https://getkoora.quest/match/aram-fixture-ext';
+    final service = SyriaLiveService(
+      streamVerifier: (url, {required headers}) async => true,
+      pageFetcher: (url, {required referer}) async {
+        if (url != matchUrl) return null;
+        return const SyriaLiveFetchedPage(
+          body: '<script>var file="/hls/live.m3u8?token=x";</script>'
+              '<div data-player="https://embed.example/hls/playlist?key=y"></div>',
+          url: matchUrl,
+        );
+      },
+    );
+    const match = SyriaLiveMatch(
+      id: matchUrl,
+      title: 'فريق ضد فريق',
+      url: matchUrl,
+      day: 'today',
+      status: 'live',
+    );
+    final streams = await service.fetchStreams(match);
+    expect(streams.map((s) => s.url),
+        contains('https://getkoora.quest/hls/live.m3u8?token=x'));
   });
 }

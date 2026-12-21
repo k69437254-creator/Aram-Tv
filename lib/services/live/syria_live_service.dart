@@ -63,11 +63,21 @@ typedef SyriaLivePageFetcher = Future<SyriaLiveFetchedPage?> Function(
   required String referer,
 });
 
+/// تحقق فعلي من رابط بث مستخرج قبل عرضه: لا روابط تالفة في Flash.
+typedef SyriaLiveStreamVerifier = Future<bool> Function(
+  String url, {
+  required Map<String, String> headers,
+});
+
 class SyriaLiveService {
-  SyriaLiveService({SyriaLivePageFetcher? pageFetcher})
-    : _pageFetcher = pageFetcher;
+  SyriaLiveService({
+    SyriaLivePageFetcher? pageFetcher,
+    SyriaLiveStreamVerifier? streamVerifier,
+  })  : _pageFetcher = pageFetcher,
+        _streamVerifier = streamVerifier ?? _probeStream;
 
   final SyriaLivePageFetcher? _pageFetcher;
+  final SyriaLiveStreamVerifier _streamVerifier;
 
   static const List<String> _roots = <String>['https://getkoora.quest'];
   static const List<String> _sourceCodeUrls = <String>[
@@ -123,8 +133,7 @@ class SyriaLiveService {
               ? '$team1 ضد $team2'
               : (_text(anchor).isNotEmpty ? _text(anchor) : 'مباراة مباشرة');
           final status = _matchStatus(element.className, stat);
-          final image =
-              element.querySelector('.TM1 .TM_Logo img') ??
+          final image = element.querySelector('.TM1 .TM_Logo img') ??
               element.querySelector('.TM2 .TM_Logo img');
           final poster = _resolveUrl(
             page.url,
@@ -195,7 +204,7 @@ class SyriaLiveService {
       // not the parent page from which this player iframe was discovered.
       final referer = actualUrl;
 
-      for (final mediaUrl in _extractDirectMedia(html)) {
+      for (final mediaUrl in _extractDirectMedia(html, actualUrl)) {
         if (!seenStreams.add(mediaUrl)) continue;
         all.add(
           SyriaLiveStream(
@@ -236,8 +245,7 @@ class SyriaLiveService {
         for (final iframe in document.querySelectorAll(
           '#stream-iframe, .match-stream-box iframe',
         )) {
-          final src =
-              iframe.attributes['data-litespeed-src'] ??
+          final src = iframe.attributes['data-litespeed-src'] ??
               iframe.attributes['data-src'] ??
               iframe.attributes['src'] ??
               '';
@@ -245,9 +253,8 @@ class SyriaLiveService {
           if (resolved.isNotEmpty && resolved != 'about:blank')
             links.add(resolved);
         }
-        final openLink = document
-            .querySelector('#stream-open-link')
-            ?.attributes['href'];
+        final openLink =
+            document.querySelector('#stream-open-link')?.attributes['href'];
         if (openLink != null) {
           final resolved = _resolveUrl(actualUrl, openLink);
           if (resolved.isNotEmpty) links.add(resolved);
@@ -262,8 +269,8 @@ class SyriaLiveService {
       }
       for (final button in document.querySelectorAll('.servers a[onclick]')) {
         final onClick = button.attributes['onclick'] ?? '';
-        final match = RegExp(r'''setURL\(\s*['"]([^'"]+)['"]''')
-            .firstMatch(onClick);
+        final match =
+            RegExp(r'''setURL\(\s*['"]([^'"]+)['"]''').firstMatch(onClick);
         if (match != null) {
           final resolved = _resolveUrl(actualUrl, match.group(1) ?? '');
           if (resolved.isNotEmpty) links.add(resolved);
@@ -273,7 +280,9 @@ class SyriaLiveService {
       // even when another (possibly dead) iframe was already present.
       links.addAll(_extractPlayerLinks(actualUrl, html));
 
-      for (final link in links.toSet()) {
+      final orderedLinks = links.toSet().toList()
+        ..sort((a, b) => _linkScore(b).compareTo(_linkScore(a)));
+      for (final link in orderedLinks) {
         final directMedia = _validMediaUrl(link);
         if (directMedia != null) {
           if (seenStreams.add(directMedia)) {
@@ -301,7 +310,26 @@ class SyriaLiveService {
       }
     }
 
-    final result = List<SyriaLiveStream>.unmodifiable(all.take(_maxServers));
+    // تحقق فعلي من كل رابط مستخرج: التالف لا يُعرض للمستخدم أبداً.
+    final checks = await Future.wait(
+      all.take(_maxServers).map((stream) async {
+        try {
+          return await _streamVerifier(stream.url, headers: stream.headers)
+              .timeout(const Duration(seconds: 8), onTimeout: () => false);
+        } catch (_) {
+          return false;
+        }
+      }),
+    );
+    final verified = <SyriaLiveStream>[
+      for (var i = 0; i < checks.length; i++)
+        if (checks[i]) all[i],
+    ]..sort((a, b) {
+        int rank(SyriaLiveStream s) =>
+            s.forceHls || s.url.toLowerCase().contains('.m3u8') ? 0 : 1;
+        return rank(a).compareTo(rank(b));
+      });
+    final result = List<SyriaLiveStream>.unmodifiable(verified);
     if (result.isNotEmpty) {
       _streamCache[match.url] = result;
       _streamCacheAt[match.url] = DateTime.now();
@@ -374,9 +402,8 @@ class SyriaLiveService {
         ..idleTimeout = const Duration(seconds: 10)
         ..autoUncompress = true;
       try {
-        final request = await client
-            .getUrl(candidate)
-            .timeout(const Duration(seconds: 12));
+        final request =
+            await client.getUrl(candidate).timeout(const Duration(seconds: 12));
         request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
         request.headers.set(
           HttpHeaders.acceptHeader,
@@ -389,8 +416,8 @@ class SyriaLiveService {
         if (referer.isNotEmpty)
           request.headers.set(HttpHeaders.refererHeader, referer);
         final response = await request.close().timeout(
-          const Duration(seconds: 14),
-        );
+              const Duration(seconds: 14),
+            );
         if (response.statusCode < 200 || response.statusCode >= 300) continue;
         final body = await _readBody(response, client);
         var finalUri = candidate;
@@ -424,19 +451,19 @@ class SyriaLiveService {
     return utf8.decode(bytes, allowMalformed: true);
   }
 
-  List<String> _extractDirectMedia(String html) {
+  List<String> _extractDirectMedia(String html, String pageUrl) {
     final result = <String>[];
     final normal = _normaliseHtml(html);
     final regex = RegExp(
-      r'''https?://[^\s"'<>\\]+?\.(?:m3u8|m3u|mp4|mpd)(?:\?[^\s"'<>\\]*)?''',
+      r'''(?:https?://|//|/)[^\s"'<>\\]+?\.(?:m3u8|m3u|mp4|mpd)(?:\?[^\s"'<>\\]*)?''',
       caseSensitive: false,
     );
     for (final match in regex.allMatches(normal)) {
       final value = (match.group(0) ?? '').trim().replaceAll(
-        RegExp(r'[,;]+$'),
-        '',
-      );
-      final url = _validMediaUrl(value);
+            RegExp(r'[,;]+$'),
+            '',
+          );
+      final url = _validMediaUrl(_resolveUrl(pageUrl, value));
       if (url != null && !result.contains(url)) result.add(url);
     }
     return result;
@@ -537,8 +564,8 @@ class SyriaLiveService {
 
     for (final element in candidates) {
       final tag = (element.localName ?? '').toLowerCase();
-      final identity = '${element.id} ${element.className} ${element.text}'
-          .toLowerCase();
+      final identity =
+          '${element.id} ${element.className} ${element.text}'.toLowerCase();
       final hasPlayerAttribute = const <String>[
         'data-player',
         'data-player-url',
@@ -557,13 +584,11 @@ class SyriaLiveService {
         'data-hls',
         'data-m3u8',
       ].any(element.attributes.containsKey);
-      final metaContext =
-          tag == 'meta' &&
+      final metaContext = tag == 'meta' &&
           RegExp(r'og:video|twitter:player', caseSensitive: false).hasMatch(
             '${element.attributes['property'] ?? ''} ${element.attributes['name'] ?? ''}',
           );
-      final playerContext =
-          tag == 'iframe' ||
+      final playerContext = tag == 'iframe' ||
           tag == 'embed' ||
           tag == 'object' ||
           tag == 'video' ||
@@ -628,9 +653,8 @@ class SyriaLiveService {
       }
       for (final match in encodedPattern.allMatches(source)) {
         try {
-          var encoded = (match.group(1) ?? '')
-              .replaceAll('-', '+')
-              .replaceAll('_', '/');
+          var encoded =
+              (match.group(1) ?? '').replaceAll('-', '+').replaceAll('_', '/');
           encoded = encoded.padRight(
             encoded.length + ((4 - encoded.length % 4) % 4),
             '=',
@@ -757,7 +781,8 @@ class SyriaLiveService {
       final pool = cfPools[cfw.group(1)];
       if (pool is List && pool.isNotEmpty) {
         final selectedPoolHost = pool[Random.secure().nextInt(pool.length)];
-        final domain = _string(selectedPoolHost).replaceFirst(RegExp(r'/+$'), '');
+        final domain =
+            _string(selectedPoolHost).replaceFirst(RegExp(r'/+$'), '');
         final signed = _signedPath(
           domain,
           'kooora/${cfw.group(2)}',
@@ -802,9 +827,8 @@ class SyriaLiveService {
       isCloudflarePath = true;
       finalPath = 'kooora/${path.substring(3)}';
     }
-    final domains = isCloudflarePath && cfDomains.isNotEmpty
-        ? cfDomains
-        : activeDomains;
+    final domains =
+        isCloudflarePath && cfDomains.isNotEmpty ? cfDomains : activeDomains;
     if (domains.isEmpty) return null;
     return _signedPath(domains.last, finalPath, !specialQuality, secret);
   }
@@ -840,10 +864,97 @@ class SyriaLiveService {
       ),
     );
     final token = md5.convert(utf8.encode('$tokenPath$sid$secret')).toString();
-    final urlPath = addM3u8 && !tokenPath.endsWith('.m3u8')
-        ? '$tokenPath.m3u8'
-        : tokenPath;
+    final urlPath =
+        addM3u8 && !tokenPath.endsWith('.m3u8') ? '$tokenPath.m3u8' : tokenPath;
     return '$cleanDomain/$urlPath?ts=$ts&nonce=$nonce&token=$token&sid=$sid';
+  }
+
+  /// أولوية روابط المشغّل الحقيقية على روابط التنقل/الأخبار في الصفحة،
+  /// حتى لا تستهلك الصفحات العشوائية مهلة الاستخراج قبل السيرفر الصحيح.
+  int _linkScore(String link) {
+    final lower = link.toLowerCase();
+    var score = 0;
+    for (final key in const [
+      'player',
+      'embed',
+      'server',
+      'stream',
+      'watch',
+      'alba',
+      'siiir',
+      'aplr',
+      'iframe',
+      'broadcast',
+      'live',
+    ]) {
+      if (lower.contains(key)) score += 3;
+    }
+    for (final key in const [
+      '/match',
+      '/matches',
+      '/category',
+      '/tag/',
+      '/news',
+      '/page/',
+      'facebook',
+      'twitter',
+      'telegram',
+      'whatsapp',
+      'ads',
+      'banner',
+    ]) {
+      if (lower.contains(key)) score -= 6;
+    }
+    return score;
+  }
+
+  /// فحص فعلي سريع: استجابة ناجحة، وقائمة HLS تبدأ بـ #EXTM3U إن قُرئت.
+  static Future<bool> _probeStream(
+    String url, {
+    required Map<String, String> headers,
+  }) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasAuthority) return false;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..autoUncompress = true;
+    try {
+      final request =
+          await client.getUrl(uri).timeout(const Duration(seconds: 7));
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-2047');
+      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+      headers.forEach((key, value) {
+        try {
+          request.headers.set(key, value);
+        } catch (_) {}
+      });
+      final response = await request.close().timeout(
+            const Duration(seconds: 7),
+          );
+      if (response.statusCode != 200 && response.statusCode != 206) {
+        await response.drain<void>().catchError((_) {});
+        return false;
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(
+        const Duration(seconds: 7),
+      )) {
+        bytes.addAll(chunk);
+        if (bytes.length >= 2048) break;
+      }
+      final isHls = uri.path.toLowerCase().contains('.m3u8') ||
+          uri.query.toLowerCase().contains('m3u8');
+      if (isHls && bytes.isNotEmpty) {
+        final prefix = utf8.decode(bytes, allowMalformed: true).trimLeft();
+        // قائمة تشغيل حقيقية فقط؛ صفحة HTML/خطأ متنكرة تُرفض.
+        if (!prefix.startsWith('#EXTM3U')) return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   String _matchStatus(String classes, String stat) {
@@ -867,9 +978,7 @@ class SyriaLiveService {
       'إضافي',
       'ترجيح',
     ];
-    if (lowerClasses
-            .split(RegExp(r'\s+'))
-            .any(
+    if (lowerClasses.split(RegExp(r'\s+')).any(
               (c) => <String>{
                 'live',
                 'now',
@@ -892,11 +1001,16 @@ class SyriaLiveService {
       return null;
     }
     final path = uri.path.toLowerCase();
-    if (!(path.endsWith('.m3u8') ||
+    final query = uri.query.toLowerCase();
+    final isMedia = path.endsWith('.m3u8') ||
         path.endsWith('.m3u') ||
         path.endsWith('.mp4') ||
-        path.endsWith('.mpd')))
-      return null;
+        path.endsWith('.mpd') ||
+        path.contains('.m3u8/') ||
+        path.contains('/hls/') ||
+        path.endsWith('/playlist') ||
+        query.contains('m3u8');
+    if (!isMedia) return null;
     return uri.toString();
   }
 
@@ -904,8 +1018,7 @@ class SyriaLiveService {
     final clean = target.trim();
     if (clean.isEmpty ||
         clean == 'about:blank' ||
-        clean.startsWith('javascript:'))
-      return '';
+        clean.startsWith('javascript:')) return '';
     if (clean.startsWith('//')) {
       final scheme = Uri.tryParse(base)?.scheme ?? 'https';
       return '$scheme:$clean';

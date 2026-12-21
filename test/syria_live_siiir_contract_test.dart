@@ -37,6 +37,7 @@ void main() {
         '</script>';
 
     final service = SyriaLiveService(
+      streamVerifier: (url, {required headers}) async => true,
       pageFetcher: (url, {required referer}) async {
         if (url != matchUrl) return null;
         return SyriaLiveFetchedPage(body: html, url: matchUrl);
