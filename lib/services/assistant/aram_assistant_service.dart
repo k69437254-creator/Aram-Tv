@@ -113,6 +113,18 @@ class AssistantReply {
   /// بطاقة مقارنة لاعبين/ناديين بجدول مقسم وخلاصة، إن طلب
   /// المستخدم مقارنة وثبتت أرقام الطرفين.
   final AssistantComparisonCardData? comparisonCard;
+
+  AssistantReply copyWithText(String text) => AssistantReply(
+        text: text,
+        actions: actions,
+        imagePrompt: imagePrompt,
+        channelCard: channelCard,
+        imageCard: imageCard,
+        workCards: workCards,
+        newsCard: newsCard,
+        linkCard: linkCard,
+        comparisonCard: comparisonCard,
+      );
 }
 
 class _Turn {
@@ -317,6 +329,23 @@ class AramAssistantService {
     return options[index % options.length];
   }
 
+  /// منع تكرار الرد الحرفي نفسه مرتين متتاليتين: إن عاد نفس النص
+  /// (سؤال مكرر أو مسار محلي ثابت) تُقدَّم صياغة عراقية متناوبة
+  /// دون تغيير الحقائق أو البطاقات المرفقة.
+  AssistantReply _avoidExactRepeat(AssistantReply reply) {
+    final previous = _history.reversed
+        .where((turn) => !turn.fromUser)
+        .map((turn) => turn.text.trim())
+        .firstOrNull;
+    if (previous == null || previous != reply.text.trim()) return reply;
+    final lead = _pick('repeatLead', const <String>[
+      'نفس الجواب بعده ثابت عندي حبيبي: ',
+      'تفقّدتها من جديد وبعدها هيج: ',
+      'حتى ما أعيد عليك نفس الكلام، الخلاصة: ',
+    ]);
+    return reply.copyWithText('$lead${reply.text}');
+  }
+
   Future<AssistantReply> ask(String question) async {
     await _restoreMemory();
     // فهم القصد أولاً مهما كانت الجملة ناقصة أو مخطئة: النص
@@ -345,7 +374,7 @@ class AramAssistantService {
             : question.trim();
     // تنقية شاملة أخيرة على كل رد مهما كان مصدره (محلي/جدول/
     // إنترنت/نموذج): لا ذكر لمصدر النتائج الداخلي للمستخدم أبداً.
-    final reply = _sanitizeReply(await _ask(effective));
+    final reply = _avoidExactRepeat(_sanitizeReply(await _ask(effective)));
     _history.add(_Turn(true, question.trim()));
     _history.add(_Turn(false, reply.text));
     if (_history.length > 24) {

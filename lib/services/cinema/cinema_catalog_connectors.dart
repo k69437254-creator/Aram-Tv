@@ -145,8 +145,25 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
   final groups = <String, List<CinemaWork>>{};
   final order = <String>[];
   final seenUrls = <String>{};
+  // A poster reused by many different titles is the source logo/ad
+  // banner, not a real cover: strip it so the poster resolver can
+  // fetch the work's real cover instead of showing the logo.
+  final posterUse = <String, Set<String>>{};
   for (final work in works) {
-    if (isBlockedCinemaTitle(work.title)) continue;
+    final poster = (work.posterUrl ?? '').trim();
+    if (poster.isEmpty) continue;
+    posterUse
+        .putIfAbsent(poster, () => <String>{})
+        .add(cinemaTitleGroupKey(work.title));
+  }
+  final logoPosters = <String>{
+    for (final entry in posterUse.entries)
+      if (entry.value.length >= 3) entry.key,
+  };
+  for (final work in works) {
+    if (isBlockedCinemaTitle(work.title) || isFakeCinemaTitle(work.title)) {
+      continue;
+    }
     if (!seenUrls.add(work.url)) continue;
     final key =
         '${work.providerId}|${work.category.name}|'
@@ -160,7 +177,9 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
     final sorted = <CinemaWork>[...group]
       ..sort((a, b) => _workOpenScore(b).compareTo(_workOpenScore(a)));
     final best = sorted.first;
-    String? poster = (best.posterUrl ?? '').trim().isEmpty
+    String? poster = (best.posterUrl ?? '').trim().isEmpty ||
+            logoPosters.contains(best.posterUrl!.trim()) ||
+            _looksLikePlaceholderImage(best.posterUrl!)
         ? null
         : best.posterUrl;
     int? year = best.year;
@@ -168,7 +187,9 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
     var description = best.description;
     var genres = best.genres;
     for (final other in sorted.skip(1)) {
-      poster ??= (other.posterUrl ?? '').trim().isEmpty
+      poster ??= (other.posterUrl ?? '').trim().isEmpty ||
+              logoPosters.contains(other.posterUrl!.trim()) ||
+              _looksLikePlaceholderImage(other.posterUrl!)
           ? null
           : other.posterUrl;
       year ??= other.year;
@@ -202,6 +223,10 @@ bool _looksLikePlaceholderImage(String raw) {
       value.contains('noimage') ||
       value.contains('default-thumb') ||
       value.endsWith('logo.png') ||
+      value.contains('/logo') ||
+      value.contains('banner') ||
+      value.contains('/ads/') ||
+      value.contains('advert') ||
       value.contains('spinner') ||
       value.contains('loading.gif');
 }
@@ -2840,6 +2865,30 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     );
   }
 
+  static const String _desktopUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+  /// Fetch with one retry under a desktop user-agent: several sources
+  /// reject the mobile agent or reset the first connection, and a
+  /// single honest retry keeps the connector working without touching
+  /// any login/paywall/protection challenge.
+  Future<CinemaHttpResponse> _fetchPage(Uri uri) async {
+    try {
+      return await fetch(
+        uri,
+        userAgent: _userAgent,
+        referer: _siteUri.toString(),
+      ).timeout(const Duration(seconds: 12));
+    } catch (_) {
+      return fetch(
+        uri,
+        userAgent: _desktopUserAgent,
+        referer: _siteUri.toString(),
+      ).timeout(const Duration(seconds: 12));
+    }
+  }
+
   @override
   Future<List<CinemaWork>> browse(
     CinemaCategory category, {
@@ -2847,6 +2896,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
   }) async {
     if (!supports(category) || page < 1) return const <CinemaWork>[];
     if (_restrictedApi) return const <CinemaWork>[];
+    // YouTube homepage is not a cinema catalogue; search only.
+    if (provider.id == 'youtube') return const <CinemaWork>[];
     if (_apiV2) {
       try {
         return await _browseApiV2(category, page: page);
@@ -2860,13 +2911,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final seen = <String>{};
     for (final uri in uris.take(2)) {
       try {
-        final response = await fetch(
-          uri,
-          userAgent: _userAgent,
-          referer: _siteUri.toString(),
-        ).timeout(const Duration(seconds: 12));
+        final response = await _fetchPage(uri);
         final document = html_parser.parse(response.body);
-        for (final card in document.querySelectorAll(_profile.cardSelectors)) {
+        for (final card in _cardsFrom(document)) {
           final work = _parseCard(card, response.finalUri, category);
           if (work != null &&
               _matchesCategory(work, category) &&
@@ -2928,6 +2975,18 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     return true;
   }
 
+  /// Profile cards first; if a site changed its markup and the profile
+  /// selectors match nothing, fall back to generic poster anchors so the
+  /// connector keeps working instead of returning an empty library.
+  List<dom.Element> _cardsFrom(dom.Document document) {
+    final cards = document.querySelectorAll(_profile.cardSelectors);
+    if (cards.isNotEmpty) return cards;
+    return document.querySelectorAll(
+      'a[href]:has(img), article, .item, .card, [class*="card"], '
+      '[class*="poster"], [class*="movie"], [class*="show"]',
+    );
+  }
+
   CinemaWork? _parseCard(dom.Element card, Uri base, CinemaCategory category) {
     dom.Element? anchor;
     if ((card.localName ?? '').toLowerCase() == 'a' &&
@@ -2943,6 +3002,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     if (uri.scheme != 'http' && uri.scheme != 'https') return null;
     final titleElement = card.querySelector(_profile.titleSelectors);
     var title = (titleElement?.text ?? '').trim();
+    if (title.isEmpty) {
+      title = (anchor?.attributes['aria-label'] ?? '').trim();
+    }
     if (title.isEmpty) title = (anchor?.text ?? card.text).trim();
     if (title.isEmpty)
       title = (anchor?.attributes['title'] ?? card.attributes['title'] ?? '')
@@ -3085,15 +3147,11 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       );
     }
     try {
-      final response = await fetch(
-        uri,
-        userAgent: _userAgent,
-        referer: _siteUri.toString(),
-      ).timeout(const Duration(seconds: 12));
+      final response = await _fetchPage(uri);
       final document = html_parser.parse(response.body);
       final output = <CinemaWork>[];
       final seen = <String>{};
-      for (final card in document.querySelectorAll(_profile.cardSelectors)) {
+      for (final card in _cardsFrom(document)) {
         final work = _parseCard(card, response.finalUri, category);
         if (work != null &&
             _matchesCategory(work, category) &&
@@ -3167,6 +3225,12 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       final raw = (anchor.attributes['href'] ?? '').trim();
       if (raw.isEmpty || raw == '#' || raw.startsWith('javascript:')) continue;
       final episodeUri = absolute(raw, response.finalUri).removeFragment();
+      // Carateen watch pages mix related shows with real episodes
+      // (/watch/{showId}/{episodeId}); keep only this show's episodes.
+      if (provider.id == 'carateen' &&
+          !episodeUri.path.startsWith('${pageUri.path}/')) {
+        continue;
+      }
       if ((episodeUri.scheme != 'http' && episodeUri.scheme != 'https') ||
           episodeUri.host.isEmpty ||
           episodeUri == response.finalUri ||

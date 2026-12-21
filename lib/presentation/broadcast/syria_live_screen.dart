@@ -86,7 +86,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
         if (streams.isEmpty) {
           _streamError = match.status == 'finished'
               ? 'انتهت هذه المباراة، ولا يوجد بث مباشر لها الآن.'
-              : 'لم يُعثر على رابط بث مباشر قابل للتشغيل لهذه المباراة حالياً.';
+              : 'تعذّر استخراج رابط مباشر موثّق لهذه المباراة حالياً؛ جرّب إعادة المحاولة أو افتح صفحة البث داخل آرام.';
         }
       });
     } catch (error) {

@@ -502,7 +502,7 @@ void main() {
       expect((await s.ask('هل اقدر انزل فيلم واشاهده دون انترنت؟')).text,
           contains('الخلفية'));
       expect((await s.ask('شنو قسم الإعلانات؟')).text, contains('تنبيهات'));
-      expect((await s.ask('شنو استوديو آرام؟')).text, contains('الترددات'));
+      expect((await s.ask('شنو استوديو آرام؟')).text, contains('انحذف'));
     });
 
     test('developer still Aram Aoyal and secrets still guarded', () async {

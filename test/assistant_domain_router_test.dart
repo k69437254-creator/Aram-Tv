@@ -571,9 +571,10 @@ void main() {
       expect(grounded.single, isNot(contains('هداف دوري ريال مدريد')));
     });
 
-    test('adding a channel goes to the existing studio', () async {
+    test('adding a channel: studio removed, honest settings answer', () async {
       final s = _service();
       final reply = await s.ask('شلون أضيف قناة جديدة؟');
+      expect(reply.text, contains('انحذف'));
       expect(reply.text, contains('استوديو آرام'));
       expect(reply.actions.single.destination, AssistantDestination.settings);
     });

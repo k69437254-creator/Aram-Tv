@@ -25,26 +25,17 @@ void main() {
     expect(page, contains('_refreshAllSources'));
   });
 
-  test('studio never preloads or exports stored playback addresses', () {
-    final studio = _source(
-      'lib/presentation/phone/screens/studio_hub_screen.dart',
-    );
+  test('studio section is removed from settings completely', () {
     expect(
-      studio,
-      isNot(contains('TextEditingController(text: channel?.streamUrl')),
+      File('lib/presentation/phone/screens/studio_hub_screen.dart')
+          .existsSync(),
+      isFalse,
     );
-    expect(
-      studio,
-      isNot(contains('TextEditingController(text: channel?.logoUrl')),
+    final settings = _source(
+      'lib/presentation/phone/screens/phone_settings_screen.dart',
     );
-    expect(studio, contains('obscureText: true'));
-    expect(studio, isNot(contains('exportToFile(path)')));
-    expect(studio, isNot(contains('result.errors.join')));
-    expect(studio, contains('s.displayName'));
-    expect(studio, isNot(contains("satellite?.name ?? ''")));
-    expect(studio, isNot(contains("transponder?.label ?? ''")));
-    expect(studio, contains("t.id == 'tp_iptv_internet'"));
-    expect(studio, contains("t.id.startsWith('tp_sport_')"));
+    expect(settings, isNot(contains('استوديو')));
+    expect(settings, isNot(contains('StudioHubScreen')));
   });
 
   test('pairing page bounds extreme text scaling and long status labels', () {

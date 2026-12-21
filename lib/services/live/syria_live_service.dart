@@ -90,7 +90,7 @@ class SyriaLiveService {
   static const int _maxPageBytes = 4 * 1024 * 1024;
   static const int _maxDepth = 6;
   static const int _maxServers = 18;
-  static const int _maxPagesPerMatch = 36;
+  static const int _maxPagesPerMatch = 20;
 
   static String _cachedRoot = _roots.first;
   static DateTime? _sourceDiscoveryAt;
@@ -179,7 +179,7 @@ class SyriaLiveService {
     _streamCache.remove(match.url);
     _streamCacheAt.remove(match.url);
 
-    final deadline = DateTime.now().add(const Duration(seconds: 35));
+    final deadline = DateTime.now().add(const Duration(seconds: 25));
     final all = <SyriaLiveStream>[];
     final seenPages = <String>{};
     final seenStreams = <String>{};
@@ -874,6 +874,12 @@ class SyriaLiveService {
   int _linkScore(String link) {
     final lower = link.toLowerCase();
     var score = 0;
+    // Real player pages first: junk navigation links must not consume
+    // the extraction deadline before the actual server page is visited.
+    if (lower.contains('albaplayer') || lower.contains('siiir')) {
+      score += 30;
+    }
+    if (lower.contains('playerv') || lower.contains('?serv=')) score += 12;
     for (final key in const [
       'player',
       'embed',
@@ -928,12 +934,28 @@ class SyriaLiveService {
           request.headers.set(key, value);
         } catch (_) {}
       });
-      final response = await request.close().timeout(
+      var response = await request.close().timeout(
             const Duration(seconds: 7),
           );
       if (response.statusCode != 200 && response.statusCode != 206) {
         await response.drain<void>().catchError((_) {});
-        return false;
+        // Some HLS origins reject Range probes but serve the playlist
+        // normally; retry once without Range before discarding a
+        // working stream as dead.
+        final retry = await client.getUrl(uri).timeout(
+              const Duration(seconds: 7),
+            );
+        retry.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+        headers.forEach((key, value) {
+          try {
+            retry.headers.set(key, value);
+          } catch (_) {}
+        });
+        response = await retry.close().timeout(const Duration(seconds: 7));
+        if (response.statusCode != 200 && response.statusCode != 206) {
+          await response.drain<void>().catchError((_) {});
+          return false;
+        }
       }
       final bytes = <int>[];
       await for (final chunk in response.timeout(

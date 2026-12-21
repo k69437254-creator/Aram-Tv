@@ -37,18 +37,23 @@ void main() {
       expect(source, contains('GoldenHeader'));
       expect(source, contains('Golden.card'));
     }
-    // Inner settings menus preserved.
+    // Settings reordered, studio removed completely.
+    expect(settings, isNot(contains('استوديو')));
+    expect(settings, isNot(contains('StudioHubScreen')));
     for (final label in [
-      'استوديو آرام',
       'الرقابة الأبوية',
       'الربط بالتلفاز',
       'منفذ الربط المحلي',
       'DeveloperSettingsTile',
-      'StudioHubScreen',
       'PhonePairingScreen',
+      'NewsNotificationsSettingsTile',
     ]) {
       expect(settings, contains(label), reason: label);
     }
+    expect(
+      settings.indexOf('NewsNotificationsSettingsTile'),
+      lessThan(settings.indexOf('_pairingAction(context)')),
+    );
     // Announcements content and link opening preserved.
     for (final label in [
       'تنبيهات القنوات الناقلة للمباريات',

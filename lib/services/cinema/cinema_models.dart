@@ -141,7 +141,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'asia2tv',
     name: 'Asia2TV',
-    homeUrl: 'https://ww1.asia2tv.pw',
+    homeUrl: 'https://ww2.asia2tv.pw',
     categories: {
       CinemaCategory.movie,
       CinemaCategory.series,
@@ -219,7 +219,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'brstej',
     name: 'Brstej',
-    homeUrl: 'https://hd1.brstej.com',
+    homeUrl: 'https://brstejj.hair',
     categories: {
       CinemaCategory.movie,
       CinemaCategory.series,
@@ -230,13 +230,8 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     id: 'carateen',
     name: 'Carateen',
     homeUrl: 'https://carateen.tv',
-    categories: {
-      CinemaCategory.movie,
-      CinemaCategory.series,
-      CinemaCategory.anime,
-      CinemaCategory.cartoon,
-    },
-    notice: 'يدعم الكرتون والأنمي أيضًا',
+    categories: {CinemaCategory.anime, CinemaCategory.cartoon},
+    notice: 'كرتون وأنمي وسبيستون',
   ),
   CinemaProvider(
     id: 'cee',
@@ -248,7 +243,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'cimaclub',
     name: 'CimaClub',
-    homeUrl: 'https://cimacub.com',
+    homeUrl: 'https://w.cimacub.com',
     categories: {CinemaCategory.movie, CinemaCategory.series},
   ),
   CinemaProvider(
@@ -322,11 +317,15 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'faselhd',
     name: 'FaselHD',
-    homeUrl: 'https://web11118x.faselhdx.life',
+    homeUrl: 'https://www.faselhd.cc',
     categories: {
       CinemaCategory.movie,
       CinemaCategory.series,
       CinemaCategory.anime,
+    },
+    categoryPaths: {
+      CinemaCategory.movie: 'movies',
+      CinemaCategory.series: 'series',
     },
   ),
   CinemaProvider(
@@ -335,6 +334,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     homeUrl: 'https://krmzi.org',
     categories: {CinemaCategory.movie, CinemaCategory.series},
     notice: 'وصف المستودع يحذر من أن البحث قد لا يعمل',
+    categoryPaths: {CinemaCategory.series: 'series-list/'},
   ),
   CinemaProvider(
     id: 'larozatv',
@@ -345,7 +345,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'lodynet',
     name: 'LodyNet',
-    homeUrl: 'https://lodynet.watch',
+    homeUrl: 'https://lodynet.top',
     categories: {
       CinemaCategory.movie,
       CinemaCategory.series,
@@ -355,7 +355,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'mycima',
     name: 'MyCima · ماي سيما',
-    homeUrl: 'https://mycima.recipes',
+    homeUrl: 'https://mycima.pizza',
     categories: {
       CinemaCategory.movie,
       CinemaCategory.series,
@@ -371,7 +371,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'shahid4u',
     name: 'Shahid4u',
-    homeUrl: 'https://shahheed4u.co/',
+    homeUrl: 'https://shahied4u.info/',
     categories: {CinemaCategory.movie, CinemaCategory.series},
   ),
   CinemaProvider(
@@ -443,7 +443,7 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'wecima',
     name: 'WeCima · وي سيما',
-    homeUrl: 'https://wecima.lifestyle',
+    homeUrl: 'https://wecima.food',
     categories: {CinemaCategory.movie, CinemaCategory.series},
   ),
   CinemaProvider(
@@ -473,6 +473,34 @@ CinemaProvider? cinemaProviderById(String? id) {
 /// (e.g. anime-phoenix «هذا التطبيق سارق»); such entries are not works.
 bool isBlockedCinemaTitle(String title) =>
     title.replaceAll(RegExp(r'\s+'), ' ').contains('هذا التطبيق سارق');
+
+/// True for non-work cards scraped from source pages: ads/promos,
+/// join-telegram/app-download banners, and schedule/date-only entries
+/// (e.g. date-led rows whose poster is the site logo). Such entries
+/// are not films/series/anime and must not reach the library.
+bool isFakeCinemaTitle(String raw) {
+  final title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (title.length < 2) return true;
+  final lower = title.toLowerCase();
+  const adSignals = <String>[
+    'اعلان', 'إعلان', 'advertisement', 'sponsored', 'promo',
+    'انضم الى قناتنا', 'انضم لقناتنا', 'قناتنا على تيليجرام',
+    'قناتنا على التليجرام', 'telegram channel', 'join our telegram',
+    'حمل التطبيق', 'حمّل التطبيق', 'download our app', 'download app',
+    'اشترك الان', 'اشترك الآن', 'subscribe now', 'تابعنا على',
+    'follow us', 'اضغط هنا', 'click here', 'رابط التحميل المباشر',
+  ];
+  if (adSignals.any(lower.contains)) return true;
+  if (RegExp(r'^\d{4}[-/]\d{1,2}[-/]\d{1,2}\b').hasMatch(title)) {
+    return true;
+  }
+  if (RegExp(r'^\d{1,2}[-/]\d{1,2}[-/]\d{4}\b').hasMatch(title)) {
+    return true;
+  }
+  final letters = RegExp(r'[\p{L}]', unicode: true).allMatches(title).length;
+  if (letters < 2) return true;
+  return false;
+}
 
 /// A rating is only meaningful inside 0..10; years and episode numbers
 /// scraped from card text must never be shown as a rating.
@@ -507,16 +535,21 @@ String cleanCinemaTitle(String raw) {
   // Season/episode markers anywhere after the name.
   title = title.replaceAll(
     RegExp(
-      r'\b[Ss]\d{1,2}\s*[Ee]\d{1,3}\b|\b(?:season|episode|ep)\s*[-#:]?\s*\d+\b',
+      r'\b[Ss]\d{1,2}\s*[Ee]\d{1,3}\b|\b[Ss]\d{1,2}\b|'
+      r'\b(?:season|episode|ep|part)\s*[-#:]?\s*\d+\b',
       caseSensitive: false,
     ),
     ' ',
   );
+  title = title.replaceAllMapped(
+    RegExp(r'[٠-٩]'),
+    (m) => '${'٠١٢٣٤٥٦٧٨٩'.indexOf(m.group(0)!)}',
+  );
   final ordinals = _arabicOrdinals.keys.join('|');
   title = title.replaceAll(
     RegExp(
-      '(?:الموسم|موسم)\\s+(?:$ordinals|\\d+)\\s*(?:كامل|كاملة)?'
-      '|(?:الحلقة|حلقة)\\s+(?:$ordinals|\\d+)',
+      '(?:الموسم|موسم|الجزء|جزء)\\s+(?:$ordinals|\\d+)\\s*(?:كامل|كاملة)?'
+      '|(?:الحلقة|حلقة)\\s+(?:$ordinals|\\d+)\\s*(?:والاخيرة|والأخيرة|الاخيرة|الأخيرة)?',
     ),
     ' ',
   );

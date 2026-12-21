@@ -228,7 +228,9 @@ void main() {
       expect(reply.text, contains('المصادر: كووورة، هاي كورة'));
       expect(reply.text, isNot(contains('ESPN')));
       final again = await s.ask('اذكر لي اخر خبر عن مبابي');
-      expect(again.text, reply.text);
+      // Same cached facts, but never the exact same wording twice.
+      expect(again.text, isNot(reply.text));
+      expect(again.text, contains('مبابي سجل هدفين'));
       expect(prompts, hasLength(1), reason: 'grounded cache rationing');
     });
 

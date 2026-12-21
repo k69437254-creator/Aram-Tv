@@ -135,11 +135,11 @@ cinemaProviderProfiles = <String, CinemaProviderProfile>{
   ),
   'carateen': CinemaProviderProfile(
     id: 'carateen',
-    cardSelectors: '.card, .movie-item, .post, article, a[href*="/watch/"]',
-    titleSelectors: 'h1, h2, h3, .title, a',
+    cardSelectors:
+        '.show-card, .episode-card, .card, .movie-item, .post, article',
+    titleSelectors: '.info.title span, .info.title, h1, h2, h3, .title',
     episodeSelectors:
-        'a[href*="episode"], a[href*="/watch/"], .episodes a[href]',
-    limitation: 'قد يعرض المصدر واجهة API أو صفحة حماية بدل HTML ثابت.',
+        '.episode-card a[href], a.ep-link[href], a[href*="episode"], .episodes a[href]',
   ),
   'cee': CinemaProviderProfile(
     id: 'cee',
@@ -240,7 +240,7 @@ cinemaProviderProfiles = <String, CinemaProviderProfile>{
   ),
   'shahid4u': CinemaProviderProfile(
     id: 'shahid4u',
-    cardSelectors: 'a.show-card, a.show.card, a.glide_post, .shows-container a[href], div.card-content, article',
+    cardSelectors: 'a.show-card, a.show.card, a.glide_post',
     titleSelectors: 'p.title, h5.title, .title, h3, h2, a',
     episodeSelectors:
         'a[href*="episode"], a[href*="/watch/"], .episodes a[href]',
