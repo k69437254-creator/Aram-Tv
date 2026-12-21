@@ -67,6 +67,12 @@ class CinemaScreen extends StatelessWidget {
     required this.isTv,
     this.isActive = true,
     this.catalogLoader,
+    this.allowedCategories,
+    this.sectionTitle = 'سينما أرام',
+    this.sectionSubtitle = 'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
+    this.providerIds,
+    this.autoRefreshInterval,
+    this.phoneBottomBarVisibility,
   });
 
   /// Incremented by the phone shell whenever the cinema tab icon is
@@ -87,12 +93,24 @@ class CinemaScreen extends StatelessWidget {
   /// للاختبارات: محمّل كتالوج بموصّلات وهمية؛ الافتراضي مشترك
   /// بكاش يبقى بين الأقسام والتبويبات.
   final CinemaCatalogLoader? catalogLoader;
+  final List<CinemaCategory>? allowedCategories;
+  final String sectionTitle;
+  final String sectionSubtitle;
+  final List<String>? providerIds;
+  final Duration? autoRefreshInterval;
+  final ValueNotifier<bool>? phoneBottomBarVisibility;
 
   @override
   Widget build(BuildContext context) => CinemaCatalogScreen(
         isTv: isTv,
         isActive: isActive,
         catalogLoader: catalogLoader,
+        allowedCategories: allowedCategories,
+        sectionTitle: sectionTitle,
+        sectionSubtitle: sectionSubtitle,
+        providerIds: providerIds,
+        autoRefreshInterval: autoRefreshInterval,
+        phoneBottomBarVisibility: phoneBottomBarVisibility,
       );
 }
 
@@ -102,10 +120,22 @@ class CinemaCatalogScreen extends StatefulWidget {
     required this.isTv,
     this.isActive = true,
     this.catalogLoader,
+    this.allowedCategories,
+    this.sectionTitle = 'سينما أرام',
+    this.sectionSubtitle = 'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
+    this.providerIds,
+    this.autoRefreshInterval,
+    this.phoneBottomBarVisibility,
   });
   final bool isTv;
   final bool isActive;
   final CinemaCatalogLoader? catalogLoader;
+  final List<CinemaCategory>? allowedCategories;
+  final String sectionTitle;
+  final String sectionSubtitle;
+  final List<String>? providerIds;
+  final Duration? autoRefreshInterval;
+  final ValueNotifier<bool>? phoneBottomBarVisibility;
 
   @override
   State<CinemaCatalogScreen> createState() => _CinemaCatalogScreenState();
@@ -125,6 +155,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   int _page = 1;
   final CinemaBottomBarVisibilityLogic _bottomBarLogic =
       CinemaBottomBarVisibilityLogic();
+  Timer? _autoRefreshTimer;
 
   // Vertical browsing is NEVER gated on the bottom bar: the catalog
   // scrolls freely up and down whether the bar is shown or faded out.
@@ -139,6 +170,12 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   CinemaCatalogLoader get _loader =>
       widget.catalogLoader ?? CinemaCatalogLoader.shared;
 
+  List<CinemaCategory> get _visibleCategories =>
+      widget.allowedCategories ?? CinemaCategory.values;
+
+  ValueNotifier<bool> get _phoneBottomBarVisibility =>
+      widget.phoneBottomBarVisibility ?? CinemaScreen.phoneBottomBarVisible;
+
   @override
   void initState() {
     super.initState();
@@ -147,9 +184,17 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
     // Entering cinema always starts with the phone bottom bar visible.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !widget.isTv) {
-        CinemaScreen.phoneBottomBarVisible.value = true;
+        _phoneBottomBarVisibility.value = true;
       }
     });
+    final interval = widget.autoRefreshInterval;
+    if (interval != null && interval > Duration.zero) {
+      _autoRefreshTimer = Timer.periodic(interval, (_) {
+        if (!mounted || !widget.isActive || _loading) return;
+        if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+        unawaited(_load(reset: true, forceRefresh: true));
+      });
+    }
     unawaited(_load(reset: true));
   }
 
@@ -160,12 +205,13 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       // Leaving or re-entering cinema always starts from a visible bar:
       // a bar hidden on a previous visit must never greet the user.
       _bottomBarLogic.reset();
-      CinemaScreen.phoneBottomBarVisible.value = true;
+      _phoneBottomBarVisibility.value = true;
     }
   }
 
   @override
   void dispose() {
+    _autoRefreshTimer?.cancel();
     CinemaScreen.scrollToTopRequests.removeListener(_scrollToTop);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -173,7 +219,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   }
 
   void _scrollToTop() {
-    if (!widget.isTv) CinemaScreen.phoneBottomBarVisible.value = true;
+    if (!widget.isTv) _phoneBottomBarVisibility.value = true;
     _bottomBarLogic.reset();
     if (!_scroll.hasClients) return;
     unawaited(
@@ -207,7 +253,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         notification is UserScrollNotification &&
         notification.direction == ScrollDirection.reverse) {
       _bottomBarLogic.onReverseUserScroll();
-      CinemaScreen.phoneBottomBarVisible.value = true;
+      _phoneBottomBarVisibility.value = true;
     }
     return false;
   }
@@ -218,7 +264,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
     if (widget.isTv || !_scroll.hasClients) return;
     if (!widget.isActive) return;
     // Only the bar follows direction; scrolling itself stays free.
-    CinemaScreen.phoneBottomBarVisible.value =
+    _phoneBottomBarVisibility.value =
         _bottomBarLogic.onScrollOffset(_scroll.offset);
   }
 
@@ -235,7 +281,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
     if (reset) {
       // كاش القسم يُعرض فوراً عند العودة إليه: لا مسح للقائمة
       // ولا «0 عمل» أثناء تحديث خلفي.
-      final cached = forceRefresh ? null : _loader.peek(category);
+      final cached = forceRefresh ? _works : _loader.peek(category);
       setState(() {
         _works = cached ?? const <CinemaWork>[];
         _loading = _works.isEmpty;
@@ -306,13 +352,9 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   void _prefetchOtherCategories(CinemaCategory current) {
     if (_prefetchStarted) return;
     _prefetchStarted = true;
-    final order = <CinemaCategory>[
-      CinemaCategory.series,
-      CinemaCategory.anime,
-      CinemaCategory.cartoon,
-      CinemaCategory.asianDrama,
-      CinemaCategory.movie,
-    ].where((category) => category != current).toList(growable: false);
+    final order = _visibleCategories
+        .where((category) => category != current)
+        .toList(growable: false);
     unawaited(_loader.prefetchCategories(order));
   }
 
@@ -399,6 +441,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         .map((map) {
           final work = CinemaWork.tryFromMap(map);
           if (work == null) return null;
+          if (widget.providerIds != null &&
+              !widget.providerIds!.contains(work.providerId)) return null;
           final resumeKey =
               (map['lastEpisodeUrl'] ?? map['url'] ?? '').toString();
           return _HistoryEntry(work: work, resumeKey: resumeKey);
@@ -488,7 +532,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                                     ],
                                   ).createShader(bounds),
                                   child: Text(
-                                    'سينما أرام',
+                                    widget.sectionTitle,
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: widget.isTv ? 30 : 24,
@@ -498,9 +542,9 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 3),
-                                const Text(
-                                  'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
-                                  style: TextStyle(
+                                Text(
+                                  widget.sectionSubtitle,
+                                  style: const TextStyle(
                                     color: Color(0xFFD8C9A8),
                                     fontSize: 10.5,
                                   ),
@@ -534,6 +578,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                                       builder: (_) => CinemaSearchScreen(
                                         initialCategory: _category,
                                         isTv: widget.isTv,
+                                        availableCategories: _visibleCategories,
+                                        providerIds: widget.providerIds,
                                       ),
                                     ),
                                   );
@@ -580,7 +626,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                             EdgeInsets.fromLTRB(horizontal, 14, horizontal, 4),
                         children: <Widget>[
                           for (final category
-                              in CinemaCategory.values) ...<Widget>[
+                              in _visibleCategories) ...<Widget>[
                             _CategoryPill(
                               label: category.labelAr,
                               icon: _categoryIcon(category),
@@ -1581,6 +1627,8 @@ class _WorkCard extends StatelessWidget {
 
   String get _providerLabel {
     switch (work.providerId) {
+      case 'cinemana':
+        return 'شبكتي';
       case 'dima-toon':
         return 'Dima Toon';
       case 'akwam':

@@ -455,6 +455,8 @@ class CinemaEpisode {
     this.number,
     this.posterUrl,
     this.cloudStreamData,
+    this.skipIntroStartMilliseconds,
+    this.skipIntroEndMilliseconds,
   });
   final String title;
   final String url;
@@ -464,6 +466,8 @@ class CinemaEpisode {
 
   /// Exact episode payload returned by the CloudStream extension.
   final String? cloudStreamData;
+  final int? skipIntroStartMilliseconds;
+  final int? skipIntroEndMilliseconds;
 }
 
 class CinemaSeason {
@@ -488,6 +492,8 @@ class CinemaDetails {
     this.rating,
     this.genres = const <String>[],
     this.cloudStreamData,
+    this.skipIntroStartMilliseconds,
+    this.skipIntroEndMilliseconds,
   });
   final CinemaWork work;
   final String title;
@@ -500,7 +506,21 @@ class CinemaDetails {
 
   /// Exact movie payload returned by the CloudStream extension, when applicable.
   final String? cloudStreamData;
+  /// Optional intro boundaries explicitly supplied by the source.
+  final int? skipIntroStartMilliseconds;
+  final int? skipIntroEndMilliseconds;
   bool get hasEpisodes => seasons.any((season) => season.episodes.isNotEmpty);
+}
+
+class CinemaSubtitleTrack {
+  const CinemaSubtitleTrack({
+    required this.name,
+    required this.url,
+    required this.headers,
+  });
+  final String name;
+  final String url;
+  final Map<String, String> headers;
 }
 
 class CinemaStreamSource {
@@ -2706,6 +2726,45 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     return Uri.decodeComponent(uri.pathSegments.last);
   }
 
+  int? _apiMilliseconds(Map<String, dynamic> item, List<String> keys) {
+    for (final key in keys) {
+      final raw = item[key];
+      if (raw == null) continue;
+      if (raw is num) return raw.round();
+      final text = raw.toString().trim();
+      if (text.isEmpty) continue;
+      if (text.contains(':')) {
+        final parts = text.split(':');
+        final numbers = parts.map(double.tryParse).toList();
+        if (numbers.any((value) => value == null)) continue;
+        var seconds = 0.0;
+        for (final part in numbers) {
+          seconds = seconds * 60 + part!;
+        }
+        return (seconds * 1000).round();
+      }
+      return int.tryParse(text) ?? double.tryParse(text)?.round();
+    }
+    return null;
+  }
+
+  bool _apiRowLooksLikeAnime(Map<String, dynamic> item) {
+    const fields = <String>[
+      'ar_title', 'en_title', 'title', 'name', 'genre', 'genres',
+      'category', 'categories', 'subCategory', 'sub_category', 'tags',
+      'description', 'ar_content', 'contentType', 'mediaType',
+    ];
+    String flatten(dynamic value) {
+      if (value == null) return '';
+      if (value is Map) return value.values.map(flatten).join(' ');
+      if (value is Iterable) return value.map(flatten).join(' ');
+      return value.toString();
+    }
+    final searchable = fields.map((key) => flatten(item[key])).join(' ').toLowerCase();
+    return RegExp(r'anime|animation|animated|أنمي|انمي|مانغا|manga')
+        .hasMatch(searchable);
+  }
+
   CinemaWork? _apiWorkFromMap(
     Map<String, dynamic> item,
     CinemaCategory category,
@@ -4123,23 +4182,38 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     CinemaCategory category, {
     required int page,
   }) async {
-    if (category != CinemaCategory.movie && category != CinemaCategory.series)
+    if (category != CinemaCategory.movie &&
+        category != CinemaCategory.series &&
+        category != CinemaCategory.anime) {
       return const <CinemaWork>[];
-    final kind = category == CinemaCategory.movie ? '1' : '2';
-    final response = await _apiGet('video/V/2', <String, String>{
-      'videoKind': kind,
-      'langNb': '',
-      'itemsPerPage': '30',
-      'pageNumber': (page - 1).toString(),
-      'level': '0',
-      'sortParam': 'desc',
-    });
-    final raw = _decodeJson(response.body);
+    }
+    final kinds = category == CinemaCategory.movie
+        ? const <String>['1']
+        : category == CinemaCategory.series
+            ? const <String>['2']
+            : const <String>['1', '2'];
     final output = <CinemaWork>[];
     final seen = <String>{};
-    for (final row in _jsonRows(raw)) {
-      final work = _apiWorkFromMap(row, category);
-      if (work != null && seen.add(work.url)) output.add(work);
+    for (final kind in kinds) {
+      try {
+        final response = await _apiGet('video/V/2', <String, String>{
+          'videoKind': kind,
+          'langNb': '',
+          'itemsPerPage': '30',
+          'pageNumber': (page - 1).toString(),
+          'level': '0',
+          'sortParam': 'desc',
+        });
+        for (final row in _jsonRows(_decodeJson(response.body))) {
+          if (category == CinemaCategory.anime && !_apiRowLooksLikeAnime(row)) {
+            continue;
+          }
+          final work = _apiWorkFromMap(row, category);
+          if (work != null && seen.add(work.url)) output.add(work);
+        }
+      } catch (_) {
+        // Preserve rows from the other content kind if one API call fails.
+      }
     }
     return output;
   }
@@ -4149,24 +4223,40 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     CinemaCategory category, {
     required int page,
   }) async {
-    if (category != CinemaCategory.movie && category != CinemaCategory.series)
+    if (category != CinemaCategory.movie &&
+        category != CinemaCategory.series &&
+        category != CinemaCategory.anime) {
       return const <CinemaWork>[];
+    }
     final year = DateTime.now().year;
-    final params = <String, String>{
-      'level': '0',
-      'videoTitle': query,
-      'staffTitle': query,
-      'year': '1900,$year',
-      'page': (page - 1).toString(),
-      'type': category == CinemaCategory.movie ? 'movies' : 'series',
-      'itemsPerPage': '30',
-    };
-    final response = await _apiGet('AdvancedSearch', params);
+    final types = category == CinemaCategory.movie
+        ? const <String>['movies']
+        : category == CinemaCategory.series
+            ? const <String>['series']
+            : const <String>['movies', 'series'];
     final output = <CinemaWork>[];
     final seen = <String>{};
-    for (final row in _jsonRows(_decodeJson(response.body))) {
-      final work = _apiWorkFromMap(row, category);
-      if (work != null && seen.add(work.url)) output.add(work);
+    for (final type in types) {
+      try {
+        final response = await _apiGet('AdvancedSearch', <String, String>{
+          'level': '0',
+          'videoTitle': query,
+          'staffTitle': query,
+          'year': '1900,$year',
+          'page': (page - 1).toString(),
+          'type': type,
+          'itemsPerPage': '30',
+        });
+        for (final row in _jsonRows(_decodeJson(response.body))) {
+          if (category == CinemaCategory.anime && !_apiRowLooksLikeAnime(row)) {
+            continue;
+          }
+          final work = _apiWorkFromMap(row, category);
+          if (work != null && seen.add(work.url)) output.add(work);
+        }
+      } catch (_) {
+        // Search results from the other kind are still useful.
+      }
     }
     return output;
   }
@@ -4259,6 +4349,14 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
                       title: epTitle,
                       url: _apiItemUrl(episodeId, episode: true),
                       season: seasonNumber,
+                      skipIntroStartMilliseconds: _apiMilliseconds(epMap, <String>[
+                        'skipIntroStartMilliseconds', 'skipIntroStartMs', 'introStartMs',
+                        'intro_start_ms',
+                      ]),
+                      skipIntroEndMilliseconds: _apiMilliseconds(epMap, <String>[
+                        'skipIntroEndMilliseconds', 'skipIntroEndMs', 'introEndMs',
+                        'intro_end_ms',
+                      ]),
                       number:
                           int.tryParse(
                             _firstText(epMap, <String>[
@@ -4301,6 +4399,14 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
                       title: epTitle,
                       url: _apiItemUrl(episodeId, episode: true),
                       season: seasonNumber,
+                      skipIntroStartMilliseconds: _apiMilliseconds(row, <String>[
+                        'skipIntroStartMilliseconds', 'skipIntroStartMs', 'introStartMs',
+                        'intro_start_ms',
+                      ]),
+                      skipIntroEndMilliseconds: _apiMilliseconds(row, <String>[
+                        'skipIntroEndMilliseconds', 'skipIntroEndMs', 'introEndMs',
+                        'intro_end_ms',
+                      ]),
                       number:
                           int.tryParse(
                             _firstText(row, <String>[
@@ -4363,6 +4469,14 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       year: updated.year,
       rating: updated.rating,
       seasons: seasons,
+      skipIntroStartMilliseconds: _apiMilliseconds(nested, <String>[
+        'skipIntroStartMilliseconds', 'skipIntroStartMs', 'introStartMs',
+        'intro_start_ms',
+      ]),
+      skipIntroEndMilliseconds: _apiMilliseconds(nested, <String>[
+        'skipIntroEndMilliseconds', 'skipIntroEndMs', 'introEndMs',
+        'intro_end_ms',
+      ]),
     );
   }
 
@@ -4431,6 +4545,74 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       );
     }
     return output;
+  }
+
+  /// Returns the best Arabic VTT/SRT track exposed by Cinemana for this item.
+  /// The returned URL is passed directly to Aram's native subtitle renderer.
+  Future<CinemaSubtitleTrack?> arabicSubtitleFor(String mediaPageUrl) async {
+    if (provider.id != 'cinemana' || !_apiV2) return null;
+    final itemId = _apiIdFromUrl(mediaPageUrl);
+    if (itemId.isEmpty) return null;
+    final response = await _apiGet(
+      'translationFiles/id/${Uri.encodeComponent(itemId)}',
+    );
+    final decoded = _decodeJson(response.body);
+    var root = _stringMap(decoded);
+    if (root['data'] is Map) root = _stringMap(root['data']);
+    dynamic rawTracks = root['translations'];
+    rawTracks ??= root['data'];
+    rawTracks ??= decoded is List ? decoded : null;
+    if (rawTracks is! List) return null;
+
+    final tracks = <CinemaSubtitleTrack>[];
+    for (final value in rawTracks) {
+      final row = _stringMap(value);
+      final rawFile = _firstText(row, <String>[
+        'file', 'url', 'subtitleUrl', 'subtitle_url', 'src',
+      ]);
+      if (rawFile.isEmpty ||
+          RegExp(r'defaultImages/loading\.gif', caseSensitive: false)
+              .hasMatch(rawFile)) {
+        continue;
+      }
+      final language = _firstText(row, <String>[
+        'type', 'name', 'language', 'lang', 'label', 'langCode',
+      ]);
+      if (!RegExp(
+        r'(^|[^a-z])ar(?:a|abic)?([^a-z]|$)|عربي|العربية',
+        caseSensitive: false,
+      ).hasMatch(language)) {
+        continue;
+      }
+      final target = absolute(rawFile, _siteUri);
+      if ((target.scheme != 'http' && target.scheme != 'https') ||
+          target.host.isEmpty) {
+        continue;
+      }
+      final format = _firstText(row, <String>[
+        'ext', 'extension', 'format', 'fileType',
+      ]).toLowerCase();
+      final extension = '${target.path} $format'.toLowerCase();
+      if (!RegExp(r'\.(srt|vtt)(?:$|[^a-z])|\b(srt|vtt)\b')
+          .hasMatch(extension)) {
+        continue;
+      }
+      tracks.add(CinemaSubtitleTrack(
+        name: language,
+        url: target.toString(),
+        headers: <String, String>{
+          HttpHeaders.userAgentHeader: _userAgent,
+          HttpHeaders.refererHeader: mediaPageUrl,
+        },
+      ));
+    }
+    if (tracks.isEmpty) return null;
+    tracks.sort((a, b) {
+      final avtt = Uri.tryParse(a.url)?.path.toLowerCase().endsWith('.vtt') ?? false;
+      final bvtt = Uri.tryParse(b.url)?.path.toLowerCase().endsWith('.vtt') ?? false;
+      return avtt == bvtt ? 0 : (avtt ? -1 : 1);
+    });
+    return tracks.first;
   }
 }
 

@@ -78,22 +78,24 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       );
       final connector = CinemaCatalogConnectors.forWork(widget.work);
       CinemaDetails? details;
-      try {
-        details = await CloudStreamCinemaBridge.loadDetails(work: widget.work)
-            .timeout(const Duration(seconds: 45), onTimeout: () => null);
-      } catch (cloudStreamError) {
-        debugPrint(
-          'CloudStream metadata failed; using bounded source fallback: $cloudStreamError',
-        );
-      }
-      if (details != null &&
-          !details.hasEpisodes &&
-          details.cloudStreamData == null &&
-          widget.work.category != CinemaCategory.movie) {
-        debugPrint(
-          'CloudStream returned no episode payloads; trying the existing source connector.',
-        );
-        details = null;
+      if (connector?.id != 'cinemana') {
+        try {
+          details = await CloudStreamCinemaBridge.loadDetails(work: widget.work)
+              .timeout(const Duration(seconds: 45), onTimeout: () => null);
+        } catch (cloudStreamError) {
+          debugPrint(
+            'CloudStream metadata failed; using bounded source fallback: $cloudStreamError',
+          );
+        }
+        if (details != null &&
+            !details.hasEpisodes &&
+            details.cloudStreamData == null &&
+            widget.work.category != CinemaCategory.movie) {
+          debugPrint(
+            'CloudStream returned no episode payloads; trying the existing source connector.',
+          );
+          details = null;
+        }
       }
       if (details == null) {
         if (connector == null) {
@@ -303,7 +305,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     final connectorPageUrl = _connectorPageUrl(details, episode);
     return CinemaPlaybackResolver.resolve(
       providerId: details.work.providerId,
-      cloudStream: () async {
+      cloudStream: details.work.providerId == 'cinemana'
+          ? () async => const <CinemaStreamSource>[]
+          : () async {
         final resolved = await CloudStreamCinemaBridge.resolve(
           providerId: details.work.providerId,
           title: details.title,
@@ -322,7 +326,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           'Cinema CloudStream result: provider=${details.work.providerId}, streams=${resolved.length}',
         );
         return resolved;
-      },
+          },
       sourceConnector: connector == null
           ? null
           : () => connector.resolve(connectorPageUrl).timeout(
@@ -331,22 +335,45 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                   'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
                 ),
               ),
-      concealedWebView: () async {
-        final media = await _resolveInsideAram(connectorPageUrl, title);
-        if (media == null) return const <CinemaStreamSource>[];
-        return <CinemaStreamSource>[
-          CinemaStreamSource(
-            name: media.name,
-            url: media.url,
-            format: _webResolvedFormat(media),
-            headers: media.headers,
-            verified: false,
-            verificationNote:
-                'تم التحقق من استجابة الوسائط داخل المستخرج المخفي؛ سيعيد المشغّل تهيئتها قبل بدء العرض.',
-          ),
-        ];
-      },
+      concealedWebView: details.work.providerId == 'cinemana'
+          ? () async => const <CinemaStreamSource>[]
+          : () async {
+              final media = await _resolveInsideAram(connectorPageUrl, title);
+              if (media == null) return const <CinemaStreamSource>[];
+              return <CinemaStreamSource>[
+                CinemaStreamSource(
+                  name: media.name,
+                  url: media.url,
+                  format: _webResolvedFormat(media),
+                  headers: media.headers,
+                  verified: false,
+                  verificationNote:
+                      'تم التحقق من استجابة الوسائط داخل المستخرج المخفي؛ سيعيد المشغّل تهيئتها قبل بدء العرض.',
+                ),
+              ];
+            },
     );
+  }
+
+  Future<CinemaSubtitleTrack?> _arabicSubtitleFor(
+    CinemaEpisode? episode,
+  ) async {
+    final connector = _connector;
+    final details = _details;
+    if (connector is! CinemaConfiguredProviderConnector ||
+        connector.id != 'cinemana' ||
+        details == null) {
+      return null;
+    }
+    final pageUrl = episode?.url ?? details.work.url;
+    try {
+      return await connector
+          .arabicSubtitleFor(pageUrl)
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Subtitles are optional; a subtitle API failure must never block playback.
+      return null;
+    }
   }
 
   Future<void> _play(CinemaEpisode? episode) async {
@@ -357,6 +384,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     setState(() => _resolving = true);
 
     try {
+      final subtitleFuture = _arabicSubtitleFor(episode);
       final sources = await _resolveSources(details, episode, title);
       if (!mounted) return;
       if (sources.isEmpty) {
@@ -392,6 +420,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       final sortedSources =
           orderedSources.map((entry) => entry.value).toList(growable: false);
       final selected = sortedSources.first;
+      final subtitle = await subtitleFuture;
+      if (!mounted) return;
       await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => CinemaPlayerScreen(
@@ -405,6 +435,13 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 .where((source) => !identical(source, selected))
                 .toList(growable: false),
             resumeKey: connectorPageUrl,
+            externalSubtitleUrl: subtitle?.url,
+            externalSubtitleHeaders:
+                subtitle?.headers ?? const <String, String>{},
+            skipIntroStartMilliseconds: episode?.skipIntroStartMilliseconds ??
+                (episode == null ? details.skipIntroStartMilliseconds : null),
+            skipIntroEndMilliseconds: episode?.skipIntroEndMilliseconds ??
+                (episode == null ? details.skipIntroEndMilliseconds : null),
             onPlaybackFailure:
                 (playerContext, requestHeaders, attemptedUrls) async {
               final recovered = <CinemaStreamSource>[];
@@ -430,7 +467,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 }
               }
               if (recovered.isNotEmpty) return recovered;
-              if (!playerContext.mounted) return recovered;
+              if (!playerContext.mounted ||
+                  details.work.providerId == 'cinemana') return recovered;
               final media = await _resolveInsideAram(
                 connectorPageUrl,
                 title,

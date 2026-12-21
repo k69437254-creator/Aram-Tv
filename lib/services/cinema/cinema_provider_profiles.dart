@@ -166,7 +166,7 @@ cinemaProviderProfiles = <String, CinemaProviderProfile>{
     id: 'cinemana',
     cardSelectors: 'article, .card',
     apiKind: 'catalogV2',
-    baseUrl: 'https://cinemana.shabakaty.cc',
+    baseUrl: 'https://cinemana.shabakaty.com',
     limitation:
         'المصدر مقيّد حسب إضافة CloudStream الأصلية بشبكات مدعومة داخل العراق.',
   ),

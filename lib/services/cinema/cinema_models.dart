@@ -254,8 +254,8 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   CinemaProvider(
     id: 'cinemana',
     name: 'Shabakaty Cinemana',
-    homeUrl: 'https://cinemana.shabakaty.cc',
-    categories: {CinemaCategory.movie, CinemaCategory.series},
+    homeUrl: 'https://cinemana.shabakaty.com',
+    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime},
     notice: 'بحسب تعريف الإضافة: يحتاج شبكة مدعومة داخل العراق',
   ),
   CinemaProvider(

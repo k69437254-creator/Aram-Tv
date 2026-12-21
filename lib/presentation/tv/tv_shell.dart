@@ -56,7 +56,7 @@ class _TvShellState extends State<TvShell> {
     final screens = <Widget>[
       tab(0, () => SportsHubScreen(isTv: true, isActive: _index == 0)),
       tab(1, () => CinemaScreen(isTv: true, isActive: _index == 1)),
-      tab(2, () => const ShabakatyScreen(isTv: true)),
+      tab(2, () => ShabakatyScreen(isTv: true, isActive: _index == 2)),
       tab(
         3,
         () => AramAssistantScreen(

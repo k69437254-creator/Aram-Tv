@@ -211,7 +211,7 @@ class _PhoneShellState extends State<PhoneShell> {
     final screens = <Widget>[
       tab(0, () => SportsHubScreen(isTv: false, isActive: _index == 0)),
       tab(1, () => CinemaScreen(isTv: false, isActive: _index == 1)),
-      tab(2, () => const ShabakatyScreen(isTv: false)),
+      tab(2, () => ShabakatyScreen(isTv: false, isActive: _index == 2)),
       tab(
         3,
         () => AramAssistantScreen(

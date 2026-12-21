@@ -13,9 +13,13 @@ class CinemaSearchScreen extends StatefulWidget {
     super.key,
     required this.initialCategory,
     this.isTv = false,
+    this.availableCategories,
+    this.providerIds,
   });
   final CinemaCategory initialCategory;
   final bool isTv;
+  final List<CinemaCategory>? availableCategories;
+  final List<String>? providerIds;
 
   @override
   State<CinemaSearchScreen> createState() => _CinemaSearchScreenState();
@@ -57,13 +61,27 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     if (_scroll.position.extentAfter < 500) unawaited(_loadMore());
   }
 
-  List<CinemaCategory> get _scopeCategories =>
-      _category == null ? CinemaCategory.values : <CinemaCategory>[_category!];
+  List<CinemaCategory> get _availableCategories =>
+      widget.availableCategories ?? CinemaCategory.values;
+
+  List<CinemaCategory> get _scopeCategories {
+    if (_category == null) return _availableCategories;
+    return _availableCategories
+        .where((category) => category == _category)
+        .toList(growable: false);
+  }
+
+  List<CinemaCatalogConnector> _connectorsFor(CinemaCategory category) =>
+      CinemaCatalogConnectors.forCategory(category)
+          .where((connector) =>
+              widget.providerIds == null ||
+              widget.providerIds!.contains(connector.id))
+          .toList(growable: false);
 
   Future<List<CinemaWork>> _fetchPage(String term, int page) async {
     final jobs = <Future<List<CinemaWork>>>[];
     for (final category in _scopeCategories) {
-      for (final connector in CinemaCatalogConnectors.forCategory(category)) {
+      for (final connector in _connectorsFor(category)) {
         jobs.add(
           connector.search(term, category, page: page).catchError(
             (_) => const <CinemaWork>[],
@@ -76,9 +94,8 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   }
 
   bool get _scopeHasPaging => _scopeCategories.any(
-        (category) => CinemaCatalogConnectors.forCategory(
-          category,
-        ).any((connector) => connector.id == 'akwam'),
+        (category) => _connectorsFor(category)
+            .any((connector) => connector.id == 'akwam'),
       );
 
   Future<void> _search({bool reset = true}) async {
@@ -259,7 +276,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
                       onTap: () => _selectScope(null),
                     ),
                     const SizedBox(width: 9),
-                    for (final category in CinemaCategory.values) ...<Widget>[
+                    for (final category in _availableCategories) ...<Widget>[
                       GoldenPill(
                         label: category.labelAr,
                         icon: _categoryIcon(category),
