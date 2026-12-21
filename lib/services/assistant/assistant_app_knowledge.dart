@@ -331,6 +331,7 @@ extension _AssistantAppKnowledge on AramAssistantService {
               label: 'فتح الإعدادات',
               destination: AssistantDestination.settings),
         ],
+        linkCard: _developerCard,
       );
     }
 
@@ -377,6 +378,7 @@ extension _AssistantAppKnowledge on AramAssistantService {
               label: 'فتح الإعدادات',
               destination: AssistantDestination.settings),
         ],
+        linkCard: _developerCard,
       );
     }
 

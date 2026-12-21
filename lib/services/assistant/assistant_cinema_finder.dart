@@ -176,6 +176,101 @@ class AssistantCinemaFinder {
     'النمر المقنع': 'tiger mask',
     'غرندايزر': 'grendizer',
     'جريندايزر': 'grendizer',
+    // مسلسلات/أفلام عالمية تُطلب بالعربي كثيراً («مسلسل ديكستر»).
+    'ديكستر': 'dexter',
+    'دكستر': 'dexter',
+    'ديكستر نيو بلود': 'dexter new blood',
+    'لوست': 'lost',
+    'فريندز': 'friends',
+    'الاصدقاء': 'friends',
+    'اوفيس': 'the office',
+    'ذا اوفيس': 'the office',
+    'بيكي بلايندرز': 'peaky blinders',
+    'فايكنجز': 'vikings',
+    'ذا بويز': 'the boys',
+    'الاولاد': 'the boys',
+    'ويست وورلد': 'westworld',
+    'دارك': 'dark',
+    'مستر روبوت': 'mr robot',
+    'ترو ديتيكتيف': 'true detective',
+    'بيتر كول سول': 'better call saul',
+    'سوبرانوز': 'the sopranos',
+    'ذا سوبرانوز': 'the sopranos',
+    'هاوس اوف دراغون': 'house of the dragon',
+    'بيت التنين': 'house of the dragon',
+    'ذا لاست اوف اس': 'the last of us',
+    'فول اوت': 'fallout',
+    'شوغون': 'shogun',
+    'سيفيرانس': 'severance',
+    'تيد لاسو': 'ted lasso',
+    'ييلوستون': 'yellowstone',
+    'ذا ووكينغ ديد': 'the walking dead',
+    'الموتى السائرون': 'the walking dead',
+    'سترينجر ثينغز': 'stranger things',
+    'اشياء غريبة': 'stranger things',
+    'ناركوس': 'narcos',
+    'فارغو': 'fargo',
+    'هانيبال': 'hannibal',
+    'شيرلوك هولمز': 'sherlock',
+    'لوثر': 'luther',
+    'مايند هانتر': 'mindhunter',
+    'ذا كراون': 'the crown',
+    'التاج': 'the crown',
+    'بريجرتون': 'bridgerton',
+    'ايميلي في باريس': 'emily in paris',
+    'جون سنو': 'game of thrones',
+    'ذا ماندالوريان': 'the mandalorian',
+    'اندور': 'andor',
+    'لوكي': 'loki',
+    'واندا فيجن': 'wandavision',
+    'ذا بانشر': 'the punisher',
+    'المعاقب': 'the punisher',
+    'ديرديفل': 'daredevil',
+    'ذا فلاش': 'the flash',
+    'ارو': 'arrow',
+    'سوبر ناتشورال': 'supernatural',
+    'خارق للطبيعة': 'supernatural',
+    'ذا بيغ بانغ ثيوري': 'the big bang theory',
+    'هاو اي ميت يور مذر': 'how i met your mother',
+    'بروجكت': 'the project',
+    'غود فاذر': 'the godfather',
+    'العراب': 'the godfather',
+    'بالب فيكشن': 'pulp fiction',
+    'فايت كلوب': 'fight club',
+    'نادي القتال': 'fight club',
+    'فوريست غامب': 'forrest gump',
+    'ذا شاوشانك': 'the shawshank redemption',
+    'شاوشانك': 'the shawshank redemption',
+    'ذا ماتريكس': 'the matrix',
+    'الماتريكس': 'the matrix',
+    'جون ويك 4': 'john wick 4',
+    'توب غان': 'top gun',
+    'دون': 'dune',
+    'كثيب': 'dune',
+    'كوكو': 'coco',
+    'انكانتو': 'encanto',
+    'فروزن': 'frozen',
+    'ملكة الثلج': 'frozen',
+    'موانا': 'moana',
+    'زوتوبيا': 'zootopia',
+    'توي ستوري': 'toy story',
+    'حكاية لعبة': 'toy story',
+    'ذا ليون كينغ': 'the lion king',
+    'الاسد الملك': 'the lion king',
+    'هجوم على العمالقة': 'attack on titan',
+    'جوجوتسو كايسن': 'jujutsu kaisen',
+    'كيميتسو': 'demon slayer',
+    'ماي هيرو': 'my hero academia',
+    'اكاديمية بطلي': 'my hero academia',
+    'ون بيس لايف اكشن': 'one piece',
+    'سولو ليفلينغ': 'solo leveling',
+    'فرييرين': 'frieren',
+    'كايجو نمبر ايت': 'kaiju no 8',
+    'دان دا دان': 'dan da dan',
+    'ري زيرو': 're zero',
+    'موب سايكو': 'mob psycho 100',
+    'سباي فاميلي': 'spy x family',
+    'عائلة الجاسوس': 'spy x family',
   };
 
   /// هل السؤال عن عمل سينمائي محدد؟ يعيد الطلب أو null.
@@ -426,6 +521,43 @@ class AssistantCinemaFinder {
     return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
+  /// صيغ صوتية من النقحرة العربية: «ديكستر» ← dykstr ثم dexter
+  /// (y→e وks→x)، و«لوست» ← lwst ثم lost (w→o). تُجرَّب في البحث
+  /// والمطابقة معاً حتى يُفهم الاسم العربي أياً كانت كتابته.
+  static Set<String> phoneticForms(String text) {
+    final base = transliterate(text);
+    if (base.isEmpty) return const <String>{};
+    final forms = <String>{base};
+    void add(String value) {
+      final clean = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (clean.isNotEmpty) forms.add(clean);
+    }
+
+    for (final seed in List<String>.of(forms)) {
+      add(seed.replaceAll('ks', 'x'));
+      add(seed.replaceAll('y', 'e'));
+      add(seed.replaceAll('y', 'i'));
+      add(seed.replaceAll('w', 'o'));
+      add(seed.replaceAll('w', 'u'));
+      add(seed.replaceAll('ks', 'x').replaceAll('y', 'e').replaceAll('w', 'o'));
+      add(seed.replaceAll('ks', 'x').replaceAll('y', 'i').replaceAll('w', 'u'));
+      // حروف مكررة/هاء أخيرة من الكتابة العربية لا تقابل شيئاً لاتينياً.
+      add(seed.replaceAll(RegExp(r'(.)\1+'), r'$1'));
+      if (seed.endsWith('h')) add(seed.substring(0, seed.length - 1));
+      add(seed.replaceAll('ph', 'f').replaceAll('kh', 'k'));
+      // العربية لا تكتب كل الحركات: «ديكستر» dextr والمقصود dexter.
+      for (final form in List<String>.of(forms)) {
+        if (form.length > 3) {
+          add('${form.substring(0, form.length - 1)}e'
+              '${form.substring(form.length - 1)}');
+          add('${form}e');
+        }
+      }
+      add(seed.replaceAll('gh', 'g').replaceAll('sh', 'ch'));
+    }
+    return forms;
+  }
+
   static int _levenshtein(String a, String b) {
     if (a == b) return 0;
     if (a.isEmpty) return b.length;
@@ -596,7 +728,7 @@ class AssistantCinemaFinder {
     final c = normalizeTitle(cleanCinemaTitle(candidate));
     var best = (score: 0.0, coverage: 0.0, precision: 0.0, weakest: 0.0);
     if (q.isEmpty || c.isEmpty) return best;
-    final qForms = <String>{q, transliterate(q), ..._aliasForms(q)};
+    final qForms = <String>{q, ...phoneticForms(q), ..._aliasForms(q)};
     final cForms = <String>{c, transliterate(c)};
     for (final qForm in qForms) {
       for (final cForm in cForms) {
@@ -637,7 +769,9 @@ class AssistantCinemaFinder {
     for (final form in _aliasForms(normalized)) {
       add(form);
     }
-    add(transliterate(title));
+    for (final form in phoneticForms(title)) {
+      add(form);
+    }
     return variants;
   }
 

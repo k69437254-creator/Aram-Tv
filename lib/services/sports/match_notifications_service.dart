@@ -788,20 +788,27 @@ void _emitGoals(
   }
 }
 
-/// صياغة إشعار الحدث: الفريقان حاضران دائماً، ولا يُذكر مصدر
-/// النتائج أبداً؛ الإشعار من Aram TV وحده.
-({String title, String body}) formatMatchNotification(MatchEvent event) {
+/// صياغة إشعار الحدث بشكل فخم مميز: عنوان مزيّن، ومتن موسّع
+/// متعدد الأسطر يليق بـ BigText (الحدث، ثم النتيجة بارزة، ثم
+/// البطولة). الفريقان حاضران دائماً، ولا يُذكر مصدر النتائج
+/// أبداً؛ الإشعار من Aram TV وحده.
+({String title, String body, String summary}) formatMatchNotification(
+    MatchEvent event) {
   final home = arabicTeamName(event.match.homeTeam);
   final away = arabicTeamName(event.match.awayTeam);
   final league = arabicLeagueName(event.match.leagueKey);
   final homeScore = event.homeScore ?? event.match.homeScore ?? 0;
   final awayScore = event.awayScore ?? event.match.awayScore ?? 0;
   final scoreLine = '$home $homeScore - $awayScore $away';
+  final summary = 'Aram TV ✦ $league';
   switch (event.kind) {
     case MatchEventKind.kickoff:
       return (
-        title: 'بداية المباراة: $home ضد $away',
-        body: 'انطلقت الآن • $league • تابعها في Aram TV',
+        title: '✦ انطلاق المباراة: $home ضد $away',
+        body: 'انطلقت المواجهة الآن، والحماس بدأ 🏟️\n'
+            '◆ $home × $away\n'
+            '🏆 $league • تابعها لحظة بلحظة في Aram TV',
+        summary: summary,
       );
     case MatchEventKind.goal:
       final scoring = (event.scoringTeamIsHome ?? true) ? home : away;
@@ -815,18 +822,27 @@ void _emitGoals(
           : 'سجّل ${arabicPlayerName(scorer)} لصالح $scoring ضد '
               '$other$minuteText';
       return (
-        title: '⚽ هدف! $home ضد $away',
-        body: '$scorerText • النتيجة الآن: $scoreLine • $league',
+        title: '⚽ هـدف! $home ضد $away',
+        body: '$scorerText ⚽\n'
+            '◆ النتيجة الآن: $scoreLine\n'
+            '🏆 $league • Aram TV',
+        summary: summary,
       );
     case MatchEventKind.halftime:
       return (
-        title: 'نهاية الشوط الأول: $home ضد $away',
-        body: 'النتيجة: $scoreLine • $league',
+        title: '✦ نهاية الشوط الأول: $home ضد $away',
+        body: 'استراحة قصيرة بعد شوط حافل ⏸️\n'
+            '◆ النتيجة: $scoreLine\n'
+            '🏆 $league • يعود الحماس بعد قليل في Aram TV',
+        summary: summary,
       );
     case MatchEventKind.fulltime:
       return (
-        title: 'نهاية المباراة: $home ضد $away',
-        body: 'النتيجة النهائية: $scoreLine • $league',
+        title: '✦ صافرة النهاية: $home ضد $away',
+        body: 'انتهت المواجهة وحُسمت النتيجة 🏁\n'
+            '◆ النتيجة النهائية: $scoreLine\n'
+            '🏆 $league • Aram TV',
+        summary: summary,
       );
   }
 }
@@ -965,6 +981,7 @@ class MatchNotificationsService with WidgetsBindingObserver {
           'id': event.dedupeKey.hashCode & 0x7fffffff,
           'title': text.title,
           'body': text.body,
+          'summary': text.summary,
           'eventKey': event.dedupeKey,
         });
       }

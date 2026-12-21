@@ -62,7 +62,7 @@ void main() {
       result = _detect(result.snapshots, [live], result.seenKeys);
       expect(result.events.map((e) => e.kind), [MatchEventKind.kickoff]);
       var text = formatMatchNotification(result.events.single);
-      expect(text.title, 'بداية المباراة: برشلونة ضد إشبيلية');
+      expect(text.title, '✦ انطلاق المباراة: برشلونة ضد إشبيلية');
       expect(text.body, contains('الدوري الإسباني'));
 
       final goal = _match(
@@ -108,7 +108,7 @@ void main() {
       result = _detect(result.snapshots, [halftime], result.seenKeys);
       expect(result.events.map((e) => e.kind), [MatchEventKind.halftime]);
       text = formatMatchNotification(result.events.single);
-      expect(text.title, 'نهاية الشوط الأول: برشلونة ضد إشبيلية');
+      expect(text.title, '✦ نهاية الشوط الأول: برشلونة ضد إشبيلية');
       expect(text.body, contains('برشلونة 1 - 0 إشبيلية'));
 
       final secondHalf = _match(
@@ -136,7 +136,7 @@ void main() {
       result = _detect(result.snapshots, [fulltime], result.seenKeys);
       expect(result.events.map((e) => e.kind), [MatchEventKind.fulltime]);
       text = formatMatchNotification(result.events.single);
-      expect(text.title, 'نهاية المباراة: برشلونة ضد إشبيلية');
+      expect(text.title, '✦ صافرة النهاية: برشلونة ضد إشبيلية');
       expect(text.body, contains('النتيجة النهائية: برشلونة 1 - 0 إشبيلية'));
 
       // Finished match re-polled: nothing repeats.

@@ -370,39 +370,34 @@ extension _AssistantContext on AramAssistantService {
         (synopsis.isEmpty
             ? AssistantSynopsisSource.unavailable
             : AssistantSynopsisSource.library);
-    if (synopsis.isEmpty && allowGemini && _pool.hasKeys) {
-      final cacheKey =
-          '${work.category.name}|${work.displayTitle}|${work.year ?? ''}';
-      final cached = _synopsisCache[cacheKey];
-      if (cached != null) {
-        synopsis = cached;
-        source = AssistantSynopsisSource.gemini;
-      } else {
-        try {
-          final text = _sanitize(await _pool
-              .generateText(
-                'اكتب نبذة قصيرة جداً (جملتان بالكثير) وباللهجة '
-                'العراقية فقط عن العمل «${work.displayTitle}» '
-                '(${work.category.labelAr}'
-                '${work.year == null ? '' : '، ${work.year}'}'
-                '${work.genres.isEmpty ? '' : '، ${work.genres.join('، ')}'}) '
-                'تشرح فكرته الأساسية فقط دون ما تحرق النهاية أو أي '
-                'مفاجأة، ودون اختراع تقييم أو سنة أو أبطال. إذا ما '
-                'تعرف هذا العمل بيقين گول بالضبط: ما أعرف هذا العمل '
-                'بيقين — ولا تخترع نبذة لعمل ثاني.',
-              )
-              .timeout(const Duration(seconds: 8)));
-          if (text.isNotEmpty && !_geminiUnsure(text)) {
-            synopsis = assistantWorkSynopsis(text);
-            if (synopsis.isNotEmpty) {
-              if (_synopsisCache.length >= 24) _synopsisCache.clear();
-              _synopsisCache[cacheKey] = synopsis;
-              source = AssistantSynopsisSource.gemini;
+    double? researchedRating;
+    // نبذة أو تقييم ناقصان: بحث إنترنت تلقائي عن العمل نفسه
+    // (مصادر مجانية ثم Gemini مُسند، كاش دائم وترشيد حصة) دون
+    // ذكر أي مصدر للمستخدم. للعمل الرئيسي فقط حتى لا تستهلك
+    // البدائل الطلبات.
+    if (allowGemini &&
+        (synopsis.isEmpty || sanitizeCinemaRating(work.rating) == null)) {
+      try {
+        final researched = await _workResearch
+            .research(
+              work,
+              needSynopsis: synopsis.isEmpty,
+              needRating: sanitizeCinemaRating(work.rating) == null,
+              requireArabicSynopsis: true,
+            )
+            .timeout(const Duration(seconds: 20));
+        if (researched != null) {
+          if (synopsis.isEmpty && researched.hasSynopsis) {
+            final clean = assistantWorkSynopsis(researched.synopsis!);
+            if (clean.isNotEmpty && !_geminiUnsure(clean)) {
+              synopsis = clean;
+              source = AssistantSynopsisSource.researched;
             }
           }
-        } catch (_) {
-          // غياب النبذة يُعلن على البطاقة بصدق أدناه.
+          researchedRating = researched.rating;
         }
+      } catch (_) {
+        // غياب النبذة/التقييم يُعلن على البطاقة بصدق.
       }
     }
     return AssistantWorkCardData(
@@ -413,6 +408,7 @@ extension _AssistantContext on AramAssistantService {
       season: season,
       episode: episode,
       isAlternative: isAlternative,
+      researchedRating: researchedRating,
     );
   }
 

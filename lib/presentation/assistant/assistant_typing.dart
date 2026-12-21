@@ -11,9 +11,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/theme/golden_design.dart';
 
-/// تأثير كتابة سينمائي بدل الدائرة/النقطة: فقاعة ذهبية داكنة فيها
-/// أعمدة موجة تتراقص كشريط فيلم، نص يُكتب حرفاً حرفاً بلمعة ذهبية
-/// ومؤشر وامض، وخط زمني رفيع ينساب أسفلها. يحترم تقليل الحركة.
+/// مؤشر كتابة صغير أنيق: كبسولة ذهبية داكنة مضغوطة فيها ثلاث
+/// شرطات فيلم تتراقص ونص قصير بلمعة، بلا بطاقة كبيرة وبلا دائرة.
+/// صوت الكتابة يبقى كما هو في [AssistantTypingSound].
 class CinematicTypingIndicator extends StatefulWidget {
   const CinematicTypingIndicator({super.key});
 
@@ -24,15 +24,9 @@ class CinematicTypingIndicator extends StatefulWidget {
 
 class _CinematicTypingIndicatorState extends State<CinematicTypingIndicator>
     with SingleTickerProviderStateMixin {
-  static const List<String> _phrases = <String>[
-    'Aram دا يكتب لك…',
-    'دا يجهز لك الرد…',
-    'لحظة، دا يتحقق ويكتب…',
-  ];
-
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 4200),
+    duration: const Duration(milliseconds: 1400),
   );
 
   @override
@@ -40,7 +34,7 @@ class _CinematicTypingIndicatorState extends State<CinematicTypingIndicator>
     super.didChangeDependencies();
     if (MediaQuery.of(context).disableAnimations) {
       _controller.stop();
-      _controller.value = 0.35;
+      _controller.value = 0.4;
     } else if (!_controller.isAnimating) {
       _controller.repeat();
     }
@@ -57,25 +51,23 @@ class _CinematicTypingIndicatorState extends State<CinematicTypingIndicator>
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.84,
-        ),
-        margin: const EdgeInsets.symmetric(vertical: 5),
-        padding: const EdgeInsets.fromLTRB(16, 13, 16, 11),
+        key: const ValueKey<String>('compact-typing-indicator'),
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         decoration: BoxDecoration(
           gradient: Golden.panelGradient,
           borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
-            bottomLeft: Radius.circular(20),
-            bottomRight: Radius.circular(6),
+            topLeft: Radius.circular(999),
+            topRight: Radius.circular(999),
+            bottomLeft: Radius.circular(999),
+            bottomRight: Radius.circular(8),
           ),
-          border: Border.all(color: Golden.gold.withOpacity(0.55)),
+          border: Border.all(color: Golden.gold.withOpacity(0.5)),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Golden.gold.withOpacity(0.20),
-              blurRadius: 22,
-              offset: const Offset(0, 8),
+              color: Golden.gold.withOpacity(0.16),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
             ),
           ],
         ),
@@ -83,57 +75,55 @@ class _CinematicTypingIndicatorState extends State<CinematicTypingIndicator>
           animation: _controller,
           builder: (context, _) {
             final t = _controller.value;
-            // كل عبارة تأخذ ثلث الدورة: كتابة حرفاً حرفاً ثم ثبات قصير.
-            final phraseIndex = (t * _phrases.length).floor() % _phrases.length;
-            final phrase = _phrases[phraseIndex];
-            final local = (t * _phrases.length) % 1.0;
-            final typedCount = (phrase.length *
-                    Curves.easeOut.transform((local / 0.72).clamp(0.0, 1.0)))
-                .ceil()
-                .clamp(0, phrase.length);
-            final caretOn = (t * 14).floor().isEven;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            return Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    _waveBars(t),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: ShaderMask(
-                        shaderCallback: (bounds) => LinearGradient(
-                          begin: Alignment(-1.4 + 2.8 * t, 0),
-                          end: Alignment(-0.2 + 2.8 * t, 0),
-                          colors: const <Color>[
-                            Golden.goldLight,
-                            Color(0xFFFFFFFF),
-                            Golden.gold,
-                          ],
-                        ).createShader(bounds),
-                        child: Text(
-                          '${phrase.substring(0, typedCount)}'
-                          '${caretOn ? '▌' : ' '}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.cairo(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900,
-                            height: 1.4,
+                // ثلاث شرطات ذهبية صغيرة تتراقص كموجة فيلم.
+                SizedBox(
+                  key: const ValueKey<String>('cinematic-typing-wave'),
+                  width: 22,
+                  height: 16,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      for (var i = 0; i < 3; i++)
+                        Container(
+                          width: 3.5,
+                          height: 5 +
+                              10 *
+                                  (0.5 +
+                                      0.5 *
+                                          math.sin(
+                                              (t * math.pi * 4) + i * 1.2)),
+                          decoration: BoxDecoration(
+                            gradient: Golden.goldGradient,
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 10),
-                // خط زمني سينمائي رفيع ينساب ذهابه وإيابه.
-                SizedBox(
-                  width: 190,
-                  height: 3,
-                  child: CustomPaint(painter: _TimelinePainter(t)),
+                const SizedBox(width: 9),
+                ShaderMask(
+                  shaderCallback: (bounds) => LinearGradient(
+                    begin: Alignment(-1.4 + 2.8 * t, 0),
+                    end: Alignment(-0.2 + 2.8 * t, 0),
+                    colors: const <Color>[
+                      Golden.goldLight,
+                      Color(0xFFFFFFFF),
+                      Golden.gold,
+                    ],
+                  ).createShader(bounds),
+                  child: Text(
+                    'دا يكتب${'.' * (1 + (t * 3).floor() % 3)}',
+                    style: GoogleFonts.cairo(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      height: 1.3,
+                    ),
+                  ),
                 ),
               ],
             );
@@ -142,79 +132,6 @@ class _CinematicTypingIndicatorState extends State<CinematicTypingIndicator>
       ),
     );
   }
-
-  /// أعمدة موجة كأعمدة صوت/ثقوب شريط فيلم، لا نقاط دائرية.
-  Widget _waveBars(double t) {
-    return SizedBox(
-      key: const ValueKey<String>('cinematic-typing-wave'),
-      width: 34,
-      height: 26,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          for (var i = 0; i < 5; i++)
-            Container(
-              width: 4,
-              height:
-                  7 + 17 * (0.5 + 0.5 * math.sin((t * math.pi * 6) + i * 1.15)),
-              decoration: BoxDecoration(
-                gradient: Golden.goldGradient,
-                borderRadius: BorderRadius.circular(999),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: Golden.gold.withOpacity(0.45),
-                    blurRadius: 7,
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TimelinePainter extends CustomPainter {
-  const _TimelinePainter(this.t);
-
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final track = Paint()
-      ..color = Golden.goldDeep.withOpacity(0.28)
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(0, size.height / 2),
-      Offset(size.width, size.height / 2),
-      track,
-    );
-    // مقطع مضيء يتحرك ذهاباً وإياباً كرأس تشغيل فيلم.
-    final pingPong = t < 0.5 ? t * 2 : (1 - t) * 2;
-    final segment = size.width * 0.34;
-    final start = (size.width - segment) * pingPong;
-    final glow = Paint()
-      ..shader = const LinearGradient(
-        colors: <Color>[
-          Colors.transparent,
-          Golden.goldLight,
-          Colors.transparent
-        ],
-      ).createShader(Rect.fromLTWH(start, 0, segment, size.height))
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(start, size.height / 2),
-      Offset(start + segment, size.height / 2),
-      glow,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _TimelinePainter oldDelegate) =>
-      oldDelegate.t != t;
 }
 
 /// توليد صوت كتابة خفيف محلياً (لا أصل صوتي محمي): نقرات مفاتيح

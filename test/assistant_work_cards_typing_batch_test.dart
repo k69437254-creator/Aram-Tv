@@ -5,6 +5,7 @@ import 'package:aram_tv/presentation/assistant/assistant_typing.dart';
 import 'package:aram_tv/presentation/assistant/assistant_work_card.dart';
 import 'package:aram_tv/services/assistant/aram_assistant_service.dart';
 import 'package:aram_tv/services/assistant/assistant_cinema_finder.dart';
+import 'package:aram_tv/services/assistant/assistant_work_research.dart';
 import 'package:aram_tv/services/assistant/gemini_key_pool.dart';
 import 'package:aram_tv/services/cinema/cinema_catalog_connectors.dart';
 import 'package:aram_tv/services/cinema/cinema_models.dart';
@@ -48,6 +49,11 @@ AramAssistantService service({
 }) =>
     AramAssistantService(
       pool: pool,
+      workResearch: AssistantWorkResearch(
+        pool: pool,
+        httpGet: (_) async => '',
+        cache: InMemoryWorkResearchCache(),
+      ),
       cinemaFinder: cinemaFinder ?? finder(),
       streamProbe: (_) async => true,
       channelCatalog: () => const [],
@@ -127,10 +133,15 @@ void main() {
       final prompts = <String>[];
       final pool = GeminiKeyPool.forTest(
         const <String>['key-a'],
-        transport: (key, prompt) async {
+        transport: (key, prompt) async => const GeminiReply(''),
+        groundedTransport: (key, prompt) async {
           prompts.add(prompt);
-          return const GeminiReply(
-              'فارس وحيد يحمي قرية صغيرة من عصابة تخوف أهلها.');
+          return const GeminiGroundedReply(
+            '{"found":true,"title":"Quiet Knight","year":2021,'
+            '"synopsis":"فارس وحيد يحمي قرية صغيرة من عصابة تخوف أهلها.",'
+            '"rating":null}',
+            <String>[],
+          );
         },
       );
       final s = service(
@@ -143,17 +154,18 @@ void main() {
       final reply = await s.ask('رشح لي فلم');
       final card = reply.workCards.single;
       expect(card.synopsis, contains('فارس وحيد'));
-      expect(card.synopsisSource, AssistantSynopsisSource.gemini);
-      expect(prompts.single, contains('دون ما تحرق النهاية'));
-      expect(prompts.single, contains('ما أعرف هذا العمل بيقين'));
+      expect(card.synopsisSource, AssistantSynopsisSource.researched);
+      expect(prompts.single, contains('دون حرق النهاية'));
+      expect(prompts.single, contains('لا تخمّن'));
       expect(prompts.single, contains('Quiet Knight'));
     });
 
     test('Gemini unsure: honest empty synopsis, nothing fabricated', () async {
       final pool = GeminiKeyPool.forTest(
         const <String>['key-a'],
-        transport: (key, prompt) async =>
-            const GeminiReply('ما أعرف هذا العمل بيقين.'),
+        transport: (key, prompt) async => const GeminiReply(''),
+        groundedTransport: (key, prompt) async =>
+            const GeminiGroundedReply('{"found":false}', <String>[]),
       );
       final s = service(
         pool: pool,
@@ -307,7 +319,7 @@ void main() {
         find.byKey(const ValueKey<String>('cinematic-typing-wave')),
         findsOneWidget,
       );
-      expect(find.textContaining('Aram'), findsOneWidget);
+      expect(find.textContaining('دا يكتب'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

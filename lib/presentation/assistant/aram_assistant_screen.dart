@@ -16,6 +16,7 @@ import '../bein_sports_screen.dart';
 import '../cinema/cinema_details_screen.dart';
 import '../news/news_reader_screen.dart';
 import '../phone/player/phone_player_screen.dart';
+import 'assistant_link_card.dart';
 import 'assistant_typing.dart';
 import 'assistant_work_card.dart';
 
@@ -44,6 +45,7 @@ class _Message {
     this.imageCard,
     this.workCards = const <AssistantWorkCardData>[],
     this.newsCard,
+    this.linkCard,
   });
 
   final bool fromUser;
@@ -54,6 +56,7 @@ class _Message {
   final AssistantImageCardData? imageCard;
   final List<AssistantWorkCardData> workCards;
   final AssistantNewsCardData? newsCard;
+  final AssistantLinkCardData? linkCard;
 }
 
 class _AramAssistantScreenState extends State<AramAssistantScreen>
@@ -128,6 +131,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
           imageCard: reply.imageCard,
           workCards: reply.workCards,
           newsCard: reply.newsCard,
+          linkCard: reply.linkCard,
         ));
       });
     } catch (_) {
@@ -162,11 +166,13 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
     final channelId = message.channelCard?.channel.id;
     final workUrls = message.workCards.map((card) => card.work.url).toSet();
     final newsKey = message.newsCard?.item.uniqueKey;
+    final linkUrl = message.linkCard?.url;
     return message.actions
         .where((a) =>
-            a.channel?.id != channelId &&
+            (channelId == null || a.channel?.id != channelId) &&
             (a.cinemaWork == null || !workUrls.contains(a.cinemaWork!.url)) &&
-            a.newsItem?.uniqueKey != newsKey)
+            (newsKey == null || a.newsItem?.uniqueKey != newsKey) &&
+            (linkUrl == null || a.url != linkUrl))
         .toList(growable: false);
   }
 
@@ -297,7 +303,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                _busy ? 'دا يكتب…' : 'متصل',
+                                'متصل',
                                 style: Golden.subtitle(12),
                               ),
                             ],
@@ -396,6 +402,16 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
                 card: message.workCards[i],
                 index: i,
                 onOpen: () => _openWorkCard(message.workCards[i]),
+              ),
+            ],
+            if (message.linkCard != null) ...<Widget>[
+              const SizedBox(height: 12),
+              AssistantLinkCard(
+                card: message.linkCard!,
+                onOpen: () => _runAction(AssistantAction(
+                  label: message.linkCard!.buttonLabel,
+                  url: message.linkCard!.url,
+                )),
               ),
             ],
             if (_visibleActions(message).isNotEmpty) ...<Widget>[

@@ -1,9 +1,6 @@
 package com.aramtv.app
 
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -75,10 +72,17 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "showNewsNotification" -> {
-                        val id = call.argument<Int>("id") ?: 7001
-                        val title = call.argument<String>("title") ?: "أخبار كرة القدم"
-                        val body = call.argument<String>("body") ?: ""
-                        result.success(showNewsNotification(id, title, body))
+                        // الشكل الفخم والصورة الكبيرة في LuxuryNotifications؛
+                        // تنزيل الصورة في الخلفية وفشله لا يعطّل الإشعار.
+                        LuxuryNotifications.showNews(
+                            this,
+                            call.argument<Int>("id") ?: 7001,
+                            call.argument<String>("title") ?: "✦ خبر: كرة القدم",
+                            call.argument<String>("body") ?: "",
+                            call.argument<String>("summary") ?: "Aram TV ✦ أخبار كرة القدم",
+                            call.argument<String>("imageUrl")
+                        )
+                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }
@@ -96,7 +100,8 @@ class MainActivity : FlutterActivity() {
                             call.argument<Int>("id") ?: 9001,
                             call.argument<String>("title") ?: "Aram TV",
                             call.argument<String>("body") ?: "",
-                            call.argument<String>("eventKey") ?: ""
+                            call.argument<String>("eventKey") ?: "",
+                            call.argument<String>("summary") ?: "Aram TV ✦"
                         )
                         result.success(shown)
                     }
@@ -113,48 +118,6 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
-    }
-
-    private fun showNewsNotification(id: Int, title: String, body: String): Boolean {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "football_news"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (manager.getNotificationChannel(channelId) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(
-                        channelId,
-                        "أخبار كرة القدم",
-                        NotificationManager.IMPORTANCE_DEFAULT
-                    ).apply { description = "إشعارات أخبار الدوريات الكبرى" }
-                )
-            }
-        }
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            this,
-            id,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, channelId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_SOCIAL)
-            .build()
-        manager.notify(id, notification)
-        return true
     }
 
     private fun isRunningOnTv(): Boolean {

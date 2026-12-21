@@ -68,6 +68,10 @@ enum AssistantSynopsisSource {
   /// شرح Gemini عن هذا العمل بعينه عند غياب وصف المكتبة.
   gemini,
 
+  /// نبذة جُلبت تلقائياً ببحث الإنترنت عن العمل نفسه؛ لا يُذكر
+  /// مصدرها للمستخدم أبداً، تظهر كنبذة فقط.
+  researched,
+
   /// لا نبذة مؤكدة؛ البطاقة تقول ذلك بدل اختلاق واحدة.
   unavailable,
 }
@@ -85,6 +89,7 @@ class AssistantWorkCardData {
     this.season,
     this.episode,
     this.isAlternative = false,
+    this.researchedRating,
   });
 
   final CinemaWork work;
@@ -100,6 +105,10 @@ class AssistantWorkCardData {
 
   /// بديل قريب لا يُقدَّم على أنه العمل المطلوب نفسه أبداً.
   final bool isAlternative;
+
+  /// تقييم جُلب ببحث الإنترنت عند غيابه من المكتبة وثبوته عن
+  /// العمل نفسه؛ مصدره لا يُذكر للمستخدم.
+  final double? researchedRating;
 
   String get title => work.displayTitle;
 
@@ -117,22 +126,26 @@ class AssistantWorkCardData {
         CinemaCategory.asianDrama => 'دراما آسيوية',
       };
 
-  double? get rating => sanitizeCinemaRating(work.rating);
+  double? get rating =>
+      sanitizeCinemaRating(work.rating) ??
+      sanitizeCinemaRating(researchedRating);
 
   String get ratingLabel => rating == null
-      ? 'التقييم: غير متوفر بالمكتبة'
+      ? 'التقييم: غير متوفر هسه'
       : 'التقييم ${rating!.toStringAsFixed(1)}';
 
   /// المكتبة تحمل سنة الصدور فقط؛ لا تاريخ يوم/شهر مخترع.
   String get releaseLabel => work.year == null
-      ? 'سنة الصدور: غير متوفرة بالمكتبة'
+      ? 'سنة الصدور: غير متوفرة هسه'
       : 'سنة الصدور ${work.year}';
 
+  /// تسمية النبذة دون ذكر أي مصدر للمستخدم أبداً.
   String get synopsisSourceLabel => switch (synopsisSource) {
-        AssistantSynopsisSource.library => 'نبذة دون حرق — من بيانات المكتبة',
-        AssistantSynopsisSource.gemini => 'نبذة دون حرق — شرح Aram عن العمل',
-        AssistantSynopsisSource.unavailable =>
-          'النبذة غير متوفرة ببيانات المكتبة هسه',
+        AssistantSynopsisSource.library ||
+        AssistantSynopsisSource.gemini ||
+        AssistantSynopsisSource.researched =>
+          'نبذة دون حرق',
+        AssistantSynopsisSource.unavailable => 'النبذة دا تُجهَّز لك',
       };
 
   String get openLabel =>
@@ -239,4 +252,32 @@ class AssistantNewsCardData {
 
   /// شرح صدق قصير يظهر على البطاقة عند المقاربة («أقرب خبر لوصفك»).
   final String? matchNote;
+}
+
+/// نوع بطاقة الرابط الفخمة المدمجة بالرسالة.
+enum AssistantLinkCardKind { developer, download }
+
+/// بطاقة رابط احترافية فخمة داخل رسالة المساعد: تواصل المطوّر أو
+/// تحميل التطبيق. الرابط نفسه لا يُكتب نصياً في المحادثة أبداً؛
+/// الزر وحده يفتحه فعلياً.
+class AssistantLinkCardData {
+  const AssistantLinkCardData({
+    required this.kind,
+    required this.title,
+    required this.subtitle,
+    required this.buttonLabel,
+    required this.url,
+    this.steps = const <String>[],
+  });
+
+  final AssistantLinkCardKind kind;
+  final String title;
+  final String subtitle;
+  final String buttonLabel;
+
+  /// وجهة الزر فقط؛ لا تُعرض على البطاقة ولا في نص الرسالة.
+  final String url;
+
+  /// خطوات قصيرة (تحميل هاتف/تلفاز) تظهر داخل البطاقة.
+  final List<String> steps;
 }

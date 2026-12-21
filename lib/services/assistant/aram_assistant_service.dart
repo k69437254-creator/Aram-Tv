@@ -9,9 +9,13 @@ import '../news/football_news_service.dart';
 import '../cinema/cinema_catalog_connectors.dart';
 import '../cinema/cinema_models.dart';
 import '../sports/tvevents_match_service.dart';
+import 'assistant_analysis.dart';
 import 'assistant_cards.dart';
 import 'assistant_cinema_finder.dart';
 import 'assistant_intent.dart';
+import 'assistant_memory.dart';
+import 'assistant_understanding.dart';
+import 'assistant_work_research.dart';
 import 'assistant_news_finder.dart';
 import 'assistant_sports_facts.dart';
 import 'gemini_key_pool.dart';
@@ -76,6 +80,7 @@ class AssistantReply {
     this.imageCard,
     this.workCards = const <AssistantWorkCardData>[],
     this.newsCard,
+    this.linkCard,
   });
 
   final String text;
@@ -98,6 +103,10 @@ class AssistantReply {
   /// بطاقة خبر تيليغرام من أخبار التطبيق بزر قراءة داخلي، إن طابق
   /// خبرٌ حقيقي وصف المستخدم (دقيقاً أو مقاربة مُسمّاة).
   final AssistantNewsCardData? newsCard;
+
+  /// بطاقة رابط فخمة مدمجة بالرسالة (تواصل المطوّر/تحميل التطبيق)؛
+  /// رابطها لا يظهر نصياً أبداً والزر وحده يفتحه.
+  final AssistantLinkCardData? linkCard;
 }
 
 class _Turn {
@@ -134,6 +143,9 @@ class AramAssistantService {
     List<Channel> Function()? channelCatalog,
     List<FootballNewsItem> Function()? newsItems,
     Future<List<FootballNewsItem>> Function()? newsRefresh,
+    AssistantMemory? memory,
+    AssistantAnalysis? analysis,
+    AssistantWorkResearch? workResearch,
   })  : _pool = pool ?? GeminiKeyPool.instance,
         _matches = matches ?? TvEventsMatchService(),
         _cinemaFinder = cinemaFinder ?? AssistantCinemaFinder(),
@@ -142,7 +154,10 @@ class AramAssistantService {
         _streamProbe = streamProbe ?? probeStreamUrl,
         _channelCatalogOverride = channelCatalog,
         _newsItemsOverride = newsItems,
-        _newsRefreshOverride = newsRefresh;
+        _newsRefreshOverride = newsRefresh,
+        _memory = memory ?? AssistantMemory(),
+        _workResearch = workResearch ?? AssistantWorkResearch(pool: pool),
+        _analysisOverride = analysis;
 
   final GeminiKeyPool _pool;
   final TvEventsMatchService _matches;
@@ -162,6 +177,23 @@ class AramAssistantService {
   final List<FootballNewsItem> Function()? _newsItemsOverride;
   final Future<List<FootballNewsItem>> Function()? _newsRefreshOverride;
   final AssistantNewsFinder _newsFinder = const AssistantNewsFinder();
+
+  /// ذاكرة محلية دائمة تربط الحديث بالرسائل السابقة بعد إعادة الفتح.
+  final AssistantMemory _memory;
+
+  /// بحث تلقائي عن نبذة/تقييم العمل الناقصين دون ذكر مصدر.
+  final AssistantWorkResearch _workResearch;
+  bool _memoryRestored = false;
+
+  /// فهم الجمل الناقصة/المخطئة/غير المفهومة قبل أي رد.
+  final AssistantUnderstandingEngine _understanding =
+      const AssistantUnderstandingEngine();
+
+  /// تحليل/مقارنات كرة قدم أوروبية وسينما بحقائق حقيقية.
+  final AssistantAnalysis? _analysisOverride;
+  AssistantAnalysis? _analysisCache;
+  AssistantAnalysis get _analysis => _analysisCache ??= _analysisOverride ??
+      AssistantAnalysis(sportsFacts: _facts, gemini: _pool);
 
   bool get hasGemini => _pool.hasKeys;
 
@@ -219,9 +251,6 @@ class AramAssistantService {
       <String, (DateTime, AssistantReply)>{};
   DateTime? _lastNewsRefreshAt;
 
-  /// كاش نبذات Gemini حسب العمل: نفس العمل لا يستهلك الحصة مرتين.
-  final Map<String, String> _synopsisCache = <String, String>{};
-
   static const _catalog = _AssistantAppKnowledge.appCatalog;
 
   /// حساب المطوّر على تيليغرام؛ يفتحه الزر فقط ولا يُكتب بالمحادثة.
@@ -232,6 +261,38 @@ class AramAssistantService {
         url: developerTelegramUrl,
       );
 
+  /// بطاقة تواصل المطوّر الفخمة المدمجة بالرسالة؛ الرابط لا يظهر.
+  AssistantLinkCardData get _developerCard => const AssistantLinkCardData(
+        kind: AssistantLinkCardKind.developer,
+        title: 'Aram Aoyal',
+        subtitle: 'مطوّر Aram TV وصاحب التطبيق',
+        buttonLabel: 'التواصل على تيليغرام',
+        url: developerTelegramUrl,
+      );
+
+  /// صفحة تحميل التطبيق الرسمية؛ تفتحها البطاقة فقط ولا تُكتب نصياً.
+  static const downloadPortalUrl =
+      'https://k69437254-creator.github.io/aram-tv-download-portal/';
+
+  AssistantLinkCardData get _downloadCard => const AssistantLinkCardData(
+        kind: AssistantLinkCardKind.download,
+        title: 'تحميل Aram TV',
+        subtitle: 'آخر إصدار للهاتف والتلفاز من صفحة التحميل الرسمية',
+        buttonLabel: 'فتح صفحة التحميل',
+        url: downloadPortalUrl,
+        steps: <String>[
+          '📱 الهاتف: اضغط الزر، ومن الصفحة اختر تحميل أندرويد، '
+              'ثم ثبّت الملف ووافق على التثبيت من هذا المصدر إذا طلب.',
+          '📺 التلفاز: ثبّت تطبيق Downloader من متجر التلفاز، وافتح '
+              'صفحة التحميل من الزر واختر قسم التلفاز؛ الكود المعروض '
+              'هناك اكتبه داخل Downloader وراح ينزّل التطبيق ويثبّته. '
+              'وإذا ما عندك Downloader، افتح الصفحة بمتصفح التلفاز '
+              'ونزّل منها مباشرة.',
+          '🔄 التحديث: نزّل أحدث إصدار من نفس الصفحة وثبّته فوق '
+              'القديم، إعداداتك تبقى مثل ما هي.',
+        ],
+      );
+
   /// تنويع صياغات محلي بالتناوب: نفس السؤال لا يأخذ نفس الرد المنسوخ.
   String _pick(String key, List<String> options) {
     final index = _variantCursor[key] ?? 0;
@@ -240,15 +301,99 @@ class AramAssistantService {
   }
 
   Future<AssistantReply> ask(String question) async {
+    await _restoreMemory();
+    // فهم القصد أولاً مهما كانت الجملة ناقصة أو مخطئة: النص
+    // المصحَّح يُغذّى للخدمة عند ثقة كافية، والسؤال التوضيحي
+    // الواحد يظهر فقط عند استحالة الحسم فعلاً.
+    final understanding = _understanding.understand(
+      question.trim(),
+      contextTeam: _lastTeam,
+      contextIntent: _lastIntent,
+      lastSubjectLabel: _lastCinemaWork?.displayTitle ??
+          _lastTeam?.arabicName ??
+          _lastChannel?.name,
+    );
+    if (understanding.needsClarification &&
+        understanding.clarificationQuestion != null &&
+        _history.isEmpty) {
+      final clarify = AssistantReply(
+        text: understanding.clarificationQuestion!,
+      );
+      await _rememberTurn(question.trim(), clarify.text);
+      return clarify;
+    }
+    final effective =
+        understanding.corrections.isNotEmpty && understanding.confidence >= 0.6
+            ? understanding.corrected
+            : question.trim();
     // تنقية شاملة أخيرة على كل رد مهما كان مصدره (محلي/جدول/
     // إنترنت/نموذج): لا ذكر لمصدر النتائج الداخلي للمستخدم أبداً.
-    final reply = _sanitizeReply(await _ask(question.trim()));
+    final reply = _sanitizeReply(await _ask(effective));
     _history.add(_Turn(true, question.trim()));
     _history.add(_Turn(false, reply.text));
     if (_history.length > 24) {
       _history.removeRange(0, _history.length - 24);
     }
+    await _rememberTurn(question.trim(), reply.text);
     return reply;
+  }
+
+  /// استرجاع ذاكرة المحادثة المحلية مرة واحدة: آخر الأدوار تعود
+  /// لسياق الجلسة فيتواصل الحديث عن نفس الموضوع بعد إعادة الفتح.
+  Future<void> _restoreMemory() async {
+    if (_memoryRestored) return;
+    _memoryRestored = true;
+    try {
+      await _memory.load();
+      if (_history.isEmpty) {
+        for (final turn in _memory.turns) {
+          _history.add(_Turn(
+            turn.role == AssistantMemoryRole.user,
+            turn.text,
+          ));
+        }
+      }
+    } catch (_) {
+      // غياب الذاكرة لا يعطّل المحادثة أبداً.
+    }
+  }
+
+  /// حفظ الدور وآخر موضوع حقيقي في الذاكرة المحلية المنقّاة.
+  Future<void> _rememberTurn(String question, String replyText) async {
+    try {
+      final (kind, label, key) = switch (_lastSubject) {
+        _AssistantSubject.team => (
+            AssistantMemorySubjectKind.team,
+            _lastTeam?.arabicName,
+            _lastTeam?.key,
+          ),
+        _AssistantSubject.work => (
+            AssistantMemorySubjectKind.work,
+            _lastCinemaWork?.displayTitle,
+            _lastCinemaWork?.url,
+          ),
+        _AssistantSubject.channel => (
+            AssistantMemorySubjectKind.channel,
+            _lastChannel?.name,
+            _lastChannel?.id,
+          ),
+        _AssistantSubject.news => (
+            AssistantMemorySubjectKind.news,
+            _lastNewsItem?.displayTitle,
+            _lastNewsItem?.uniqueKey,
+          ),
+        _ => (null, null, null),
+      };
+      await _memory.rememberUser(
+        question,
+        subjectKind: kind,
+        subjectLabel: label,
+        subjectKey: key,
+      );
+      await _memory.rememberAssistant(replyText);
+    } catch (_) {
+      // الحفظ أفضل جهد؛ فشله لا يكسر الرد.
+    }
   }
 
   /// حذف ذكر ESPN بصيغه كلها (ESPN/E.S.P.N/espn.com/espncdn
@@ -331,8 +476,10 @@ class AramAssistantService {
             season: card.season,
             episode: card.episode,
             isAlternative: card.isAlternative,
+            researchedRating: card.researchedRating,
           ),
       ],
+      linkCard: reply.linkCard,
       newsCard: newsCard == null
           ? null
           : AssistantNewsCardData(
@@ -382,6 +529,7 @@ class AramAssistantService {
               'وياه على تيليغرام اضغط الزر 👇',
         ]),
         actions: <AssistantAction>[_developerContactAction],
+        linkCard: _developerCard,
       );
     }
 
@@ -406,6 +554,7 @@ class AramAssistantService {
               'وإذا تريد تتواصل وياه فزر تيليغرام الجوه يوصلك إله 👇',
         ]),
         actions: <AssistantAction>[_developerContactAction],
+        linkCard: _developerCard,
       );
     }
 
@@ -494,6 +643,26 @@ class AramAssistantService {
       );
     }
 
+    // تحميل التطبيق/آخر تحديث: بطاقة فخمة بزر يفتح صفحة التحميل
+    // الرسمية دون إظهار رابطها، وشرح هاتف/تلفاز وDownloader.
+    if (_asksAppDownload(norm)) {
+      _lastAppTopic = 'appDownload';
+      _lastSubject = _AssistantSubject.appTopic;
+      return AssistantReply(
+        text: _pick('appDownload', const <String>[
+          'هاي بطاقة تحميل Aram TV الرسمية 👇 اضغط الزر وراح توصلك '
+              'لصفحة التحميل، وهناك تلقى نسخة الهاتف وقسم التلفاز '
+              'وكود Downloader. الخطوات مكتوبة بالبطاقة نفسها.',
+          'حاضر! من هالبطاقة تنزّل آخر إصدار من Aram TV للهاتف أو '
+              'التلفاز 👇 وشرح Downloader للتلفاز موجود بيها خطوة بخطوة.',
+          'آخر تحديث من Aram TV ينزل من صفحة التحميل الرسمية، '
+              'وهاي بطاقتها 👇 للهاتف مباشرة، وللتلفاز عبر Downloader '
+              'مثل ما مشروح بالبطاقة.',
+        ]),
+        linkCard: _downloadCard,
+      );
+    }
+
     // معرفة التطبيق الشاملة: تلفاز/ربط/تواصل مع المطوّر/تنزيلات...
     // جواب مباشر من الكتالوج دون هروب، بعد حارس الأسرار أعلاه.
     final knowledge = _appKnowledgeReply(norm);
@@ -539,11 +708,45 @@ class AramAssistantService {
       );
     }
 
+    // وصف/نبذة قصة بدل الاسم: بحث إنترنت يحدد العمل المقصود ثم
+    // بحثه في المكتبة برابط عامل، أو صدق باسمه إن لم يتوفر.
+    final byDescription = await _workByDescriptionReply(q, norm);
+    if (byDescription != null) return byDescription;
+
     // متابعة من سياق المحادثة: «اشرح قصة الأنمي» بعد عمل، «افتحها»
     // بعد قناة/عمل، «من سجل؟» بعد نتيجة، «اشرح الخبر» بعد أخبار.
     // الضمير يُحل من آخر موضوع حقيقي، لا من بحث بكلمات الرسالة.
     final followUp = await _contextFollowUpReply(q, norm);
     if (followUp != null) return followUp;
+
+    // تحليل/مقارنة كرة قدم أوروبية أو سينما بحقائق حقيقية من
+    // مصادر مجانية وربط بمحتوى التطبيق، لا من ذاكرة النموذج.
+    final analysisRequest = _analysis.detect(norm);
+    if (analysisRequest != null &&
+        (analysisRequest.teams.isNotEmpty ||
+            analysisRequest.players.isNotEmpty ||
+            analysisRequest.leagueKeys.isNotEmpty ||
+            analysisRequest.cinemaWorks.length >= 2)) {
+      final result = await _analysis.run(
+        analysisRequest,
+        appLink: AnalysisAppLink(
+          channelName: _lastChannel?.name,
+          cinemaWork: _lastCinemaWork == null
+              ? null
+              : AnalysisCinemaWork(
+                  title: _lastCinemaWork!.displayTitle,
+                  categoryLabel: _lastCinemaWork!.category.labelAr,
+                  year: _lastCinemaWork!.year,
+                  rating: _lastCinemaWork!.rating,
+                  genres: _lastCinemaWork!.genres,
+                  description: _lastCinemaWork!.description,
+                ),
+        ),
+      );
+      if (result.text.trim().isNotEmpty) {
+        return AssistantReply(text: result.text);
+      }
+    }
 
     // سؤال مركّب بقصدين («نتيجة الريال وترتيبه؟»): جواب كل قصد
     // من مصدره الحقيقي في رد واحد، لا إسقاط نصف السؤال.
@@ -834,6 +1037,7 @@ class AramAssistantService {
         .skip(_history.length > 10 ? _history.length - 10 : 0)
         .map((t) => '${t.fromUser ? 'المستخدم' : 'Aram'}: ${t.text}')
         .join('\n');
+    final memoryContext = _memory.promptContext();
     return 'أنت Aram، مساعد تطبيق Aram TV ورفيق محادثة ذكي ومبدع. '
         'قبل ما ترد: استنتج قصد المستخدم الحقيقي من رسالته وسياق '
         'المحادثة (الضمائر ترجع لآخر موضوع، والتصحيح «لا أقصد…» يلغي '
@@ -860,7 +1064,7 @@ class AramAssistantService {
         'نفذت شيئاً، ولا تذكر ESPN أبداً بأي صيغة. مطوّر التطبيق هو '
         'Aram Aoyal وأنت المساعد Aram ولست '
         'المطوّر؛ إن سُئلت عن المطوّر فجوابك دائماً Aram Aoyal.\n'
-        'حقائق التطبيق:\n$_catalog'
+        'ذاكرة حديثنا السابق (اربط كلامك بيها وافهم قصده منها):\n$memoryContext\nحقائق التطبيق:\n$_catalog'
         '${history.isEmpty ? '' : 'سياق المحادثة حتى الآن:\n$history\n'}'
         'رسالة المستخدم الآن: $q';
   }
@@ -945,6 +1149,119 @@ class AramAssistantService {
   Future<bool> _probe(String url) => _streamProbe(url)
       .timeout(const Duration(seconds: 7), onTimeout: () => false)
       .catchError((_) => false);
+
+  /// هل الرسالة وصف قصة عمل لا اسمه؟ («فلم عن رجل يرجع بالزمن...»)
+  bool _isWorkDescription(String norm) {
+    final words = norm.split(' ').where((w) => w.isNotEmpty).length;
+    if (words < 5) return false;
+    return _containsAny(norm, const [
+      'قصته عن',
+      'قصتها عن',
+      'قصته',
+      'يحكي عن',
+      'تحكي عن',
+      'يدور عن',
+      'تدور عن',
+      'تدور احداثه',
+      'يدور احداثه',
+      'فلم عن',
+      'فيلم عن',
+      'مسلسل عن',
+      'انمي عن',
+      'عن رجل',
+      'عن امراه',
+      'عن امرأة',
+      'عن ولد',
+      'عن بنت',
+      'عن شاب',
+      'عن فتاة',
+      'عن قاتل',
+      'عن محقق',
+      'عن بطل',
+      'نبذه بسيطه',
+      'وصف العمل',
+      'ما اسم الفلم',
+      'ما اسم المسلسل',
+      'شنو اسم الفلم',
+      'شنو اسم المسلسل',
+      'ابحث عن عمل',
+    ]);
+  }
+
+  /// تحديد عمل من وصف قصته ببحث إنترنت مُسند، ثم إرساله من
+  /// المكتبة إن توفر برابط عامل، وإلا صدق باسمه الذي فُهم.
+  Future<AssistantReply?> _workByDescriptionReply(String q, String norm) async {
+    if (!_isWorkDescription(norm) || !_pool.hasKeys) return null;
+    final category = norm.contains('انمي')
+        ? CinemaCategory.anime
+        : norm.contains('مسلسل')
+            ? CinemaCategory.series
+            : norm.contains('فلم') || norm.contains('فيلم')
+                ? CinemaCategory.movie
+                : null;
+    try {
+      final grounded = await _pool
+          .generateGroundedText(
+            'ابحث في الإنترنت وحدّد العمل السينمائي (فيلم/مسلسل/أنمي) '
+            'الذي يطابق هذا الوصف من المستخدم: «$q». تحقق متقاطعاً '
+            'قبل الجواب. جاوب بهذه الأسطر فقط دون شرح: '
+            'TITLE_EN: الاسم الأصلي بالإنجليزية\n'
+            'TITLE_AR: الاسم بالعربية إن وجد\n'
+            'YEAR: سنة الصدور\n'
+            'إن لم تثق بالعمل گول حرفياً: غير مؤكد — ولا تخمّن.',
+          )
+          .timeout(const Duration(seconds: 35));
+      if (grounded == null) return null;
+      final text = grounded.text;
+      if (text.contains('غير مؤكد')) {
+        return const AssistantReply(
+          text: 'دوّرت بالإنترنت عن العمل اللي وصفته وما ثبت عندي '
+              'اسمه بيقين، فما راح أخمّن وأرسل لك عملاً غلط. زيدني '
+              'تفصيلاً من القصة أو سنة تقريبية وأعيد البحث رأساً.',
+        );
+      }
+      String? field(String name) {
+        final match =
+            RegExp('$name:\\s*(.+)', caseSensitive: false).firstMatch(text);
+        final value = match?.group(1)?.trim();
+        return (value == null || value.isEmpty) ? null : value;
+      }
+
+      final titleEn = field('TITLE_EN');
+      final titleAr = field('TITLE_AR');
+      final understood = titleEn ?? titleAr;
+      if (understood == null) return null;
+      final displayName =
+          titleAr == null ? understood : '$understood ($titleAr)';
+      // البحث في المكتبة بالاسم الأصلي ثم العربي، برابط عامل فقط.
+      for (final title in <String>[
+        if (titleEn != null) titleEn,
+        if (titleAr != null) titleAr,
+      ]) {
+        final reply = await _cinemaReply(
+          CinemaRequest(title: title, category: category),
+          norm,
+        );
+        if (reply.workCards.isNotEmpty &&
+            !reply.workCards.first.isAlternative) {
+          return AssistantReply(
+            text: 'من وصفك فهمت أنك تقصد «$displayName»، '
+                'ودوّرت عليه بالمكتبة ولكيته برابط شغال 👇',
+            actions: reply.actions,
+            workCards: reply.workCards,
+          );
+        }
+      }
+      return AssistantReply(
+        text: 'من وصفك فهمت أنك تقصد «$displayName»، ودوّرت عليه '
+            'بمكتبة التطبيق وما لكيته متوفراً برابط شغال هسه، فما '
+            'راح أرسل لك عملاً ثانياً بدلاً عنه. إذا تريد أرشح لك '
+            'عملاً قريباً من قصته گول «رشح لي».',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<AssistantReply> _cinemaReply(
       CinemaRequest request, String norm) async {
@@ -1615,6 +1932,43 @@ class AramAssistantService {
         .trim();
   }
 
+  /// طلب تحميل التطبيق نفسه أو آخر تحديثه، لا تنزيل فيلم/حلقة:
+  /// يلزم ذكر التطبيق/التحديث صراحة حتى لا يبتلع قصد السينما.
+  bool _asksAppDownload(String norm) {
+    final aboutApp = _containsAny(norm, const [
+      'التطبيق',
+      'aram tv',
+      'ارام تي في',
+      'ارام tv',
+    ]);
+    final wantsDownload = _containsAny(norm, const [
+      'تحميل',
+      'تنزيل',
+      'نزل',
+      'انزل',
+      'رابط',
+      'download',
+      'downloader',
+      'داونلودر',
+    ]);
+    if (aboutApp && wantsDownload) return true;
+    if (_containsAny(norm, const [
+      'اخر تحديث',
+      'آخر تحديث',
+      'احدث اصدار',
+      'أحدث إصدار',
+      'تحديث التطبيق',
+      'اصدار جديد',
+      'إصدار جديد',
+      'كود داونلودر',
+      'كود downloader',
+      'رابط التحميل',
+    ])) {
+      return true;
+    }
+    return false;
+  }
+
   bool _asksDeveloper(String norm) => _containsAny(norm, const [
         'المطور',
         'مطور التطبيق',
@@ -1677,6 +2031,8 @@ class AramAssistantService {
         'السيرفر',
         'الخادم',
         'مصدر الاخبار',
+        'مصادر اخبار',
+        'مصدر اخبار',
         'مصادر الاخبار',
         'روابط الاخبار',
         'رابط الخبر الاصلي',

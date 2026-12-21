@@ -191,12 +191,11 @@ void main() {
     test('notification is خبر: headline only, never the source', () {
       final item = news('برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
       final text = formatNewsNotification(item);
-      expect(text.title, 'خبر: برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
+      expect(text.title, '✦ خبر: برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
       expect(text.title, isNot(contains('المنتخب')));
       expect(text.body, isNot(contains('المنتخب')));
-      final service = File('lib/services/news/football_news_service.dart')
-          .readAsStringSync();
-      expect(service, isNot(contains('أخبار كرة القدم\'')));
+      // الشكل الفخم: متن موسّع من ملخص الخبر نفسه دون اسم مصدره.
+      expect(text.body, contains('Aram TV'));
     });
 
     test('selection caps, dedupes titles and skips old news', () {
