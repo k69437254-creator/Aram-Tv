@@ -57,6 +57,7 @@ class AramAssistantService {
   bool get hasGemini => _pool.hasKeys;
 
   static const _catalog = '''
+مطوّر التطبيق: Aram Aoyal.
 أقسام تطبيق Aram TV:
 - رياضة: داخله البث المباشر (قنوات آرام مقفلة مؤقتاً للصيانة، القنوات المفتوحة، beIN SPORTS، VIP2، Flash، قنوات رياضية عربية، VIP3)، وجدول المباريات، والأخبار.
 - سينما: أفلام ومسلسلات وأنمي وكرتون ودراما آسيوية، مع اختيار الموسم والحلقة، وتنزيلات ومكتبة.
@@ -68,6 +69,11 @@ class AramAssistantService {
   Future<AssistantReply> ask(String question) async {
     final q = question.trim();
     final lower = q.toLowerCase();
+
+    // سؤال المطوّر بأي صيغة: جواب محلي حتمي قبل Gemini دائماً.
+    if (_asksDeveloper(lower)) {
+      return const AssistantReply(text: 'مطوّر التطبيق هو Aram Aoyal.');
+    }
 
     // أسرار التطبيق لا تُكشف أبداً: مصادر/روابط بث/مفاتيح/كود/بنية داخلية.
     if (_asksSecret(lower)) {
@@ -405,6 +411,59 @@ class AramAssistantService {
       };
 
   bool _containsAny(String text, List<String> keys) => keys.any(text.contains);
+
+  /// تطبيع عربي خفيف حتى تُكشف صيغ سؤال المطوّر مهما كُتبت.
+  String _normalize(String text) => text
+      .replaceAll(RegExp(r'[\u064B-\u0652\u0640]'), '')
+      .replaceAll(RegExp(r'[إأآ]'), 'ا')
+      .replaceAll('ة', 'ه')
+      .replaceAll('ى', 'ي')
+      .replaceAll(RegExp(r'[؟?!.،,:;«»"()]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  bool _asksDeveloper(String lower) {
+    final text = _normalize(lower);
+    if (_containsAny(text, const [
+      'المطور',
+      'مطور التطبيق',
+      'مطورك',
+      'من طور',
+      'منو طور',
+      'من يطور',
+      'قام بتطوير',
+      'من برمج',
+      'منو برمج',
+      'قام ببرمجه',
+      'من صنع',
+      'منو صنع',
+      'من انشا',
+      'منو انشا',
+      'من صمم',
+      'منو صمم',
+      'من صاحب التطبيق',
+      'منو صاحب التطبيق',
+      'صاحب التطبيق',
+      'من مالك التطبيق',
+      'مالك التطبيق',
+      'من وراء التطبيق',
+      'من خلف التطبيق',
+      'developer',
+      'developed this',
+      'developed the app',
+      'who made',
+      'who created',
+      'who built',
+      'who designed',
+      'creator of',
+      'author of',
+      'owner of',
+      'who owns',
+    ])) {
+      return true;
+    }
+    return false;
+  }
 
   bool _asksSecret(String lower) => _containsAny(lower, const [
         'رابط البث',

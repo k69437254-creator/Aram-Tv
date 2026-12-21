@@ -103,6 +103,21 @@ void main() {
       expect(secret.text, isNot(contains('http')));
     });
 
+    test('assistant answers Aram Aoyal when asked about developer', () async {
+      final service = AramAssistantService();
+      for (final question in const [
+        'من هو مطور التطبيق؟',
+        'من طوّر هذا التطبيق؟',
+        'منو برمج التطبيق؟',
+        'من صاحب التطبيق؟',
+        'Who developed this app?',
+        'Who is the developer?',
+      ]) {
+        final reply = await service.ask(question);
+        expect(reply.text, contains('Aram Aoyal'), reason: question);
+      }
+    });
+
     test('on-device translation wired without keys', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
       expect(pubspec, contains('google_mlkit_translation'));
