@@ -1797,8 +1797,9 @@ class _PosterState extends State<_Poster> {
     final primary = widget.url?.trim() ?? '';
     final value = _resolvedUrl ??
         (!_primaryFailed && primary.startsWith('http') ? primary : '');
-    if (value.isEmpty) {
-      // No cover from the source: look one up in the background.
+    if (value.isEmpty && !_resolveStarted) {
+      // No cover from the source: look one up once in the
+      // background (not a fresh post-frame callback per rebuild).
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _resolveFallback();
       });
@@ -1811,6 +1812,8 @@ class _PosterState extends State<_Poster> {
             value,
             cacheWidth: imageCacheWidthFor(context, displayWidth),
             fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
             errorBuilder: (_, __, ___) {
               if (_resolvedUrl == null && !_primaryFailed) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {

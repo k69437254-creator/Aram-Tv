@@ -138,8 +138,12 @@ cinemaProviderProfiles = <String, CinemaProviderProfile>{
     cardSelectors:
         '.show-card, .episode-card, .card, .movie-item, .post, article',
     titleSelectors: '.info.title span, .info.title, h1, h2, h3, .title',
+    // صفحة العمل الحالية: روابط الحلقات a.episode-row نحو
+    // /watch/{showId}/{episodeId} (تحقق حي 2026-12-22)؛ المحددات
+    // القديمة لم تطابق شيئاً فظهر العمل بلا حلقات ولا تشغيل.
     episodeSelectors:
-        '.episode-card a[href], a.ep-link[href], a[href*="episode"], .episodes a[href]',
+        'a.episode-row[href], .episode-card a[href], a.ep-link[href], '
+        'a[href*="episode"], .episodes a[href]',
   ),
   'cee': CinemaProviderProfile(
     id: 'cee',

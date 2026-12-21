@@ -83,187 +83,203 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
     final scaleFactor =
         (media.textScaler.scale(16) / 16).clamp(0.9, 1.15).toDouble();
 
-    return MediaQuery(
-      data: media.copyWith(textScaler: TextScaler.linear(scaleFactor)),
-      child: GoldenBackground(
-        child: SafeArea(
-          bottom: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const GoldenHeader(
-                  icon: Icons.cast_connected_rounded,
-                  title: 'الربط بالتلفاز',
-                  subtitle: 'اقتران الهاتف بالتلفاز ومزامنة مكتبة القنوات',
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: Golden.card(radius: 20),
-                  child: Row(
-                    children: [
-                      Icon(
-                        connected
-                            ? Icons.check_circle
-                            : Icons.radio_button_unchecked,
-                        color:
-                            connected ? AppColors.success : AppColors.textMuted,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          connected
-                              ? 'متصل بالتلفاز بنجاح'
-                              : _statusLabel(state),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Golden.text,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+    // Scaffold/Material ضروريان هنا: بدونهما يسري أسلوب النص
+    // الافتراضي الأصفر المسطّر على كل نص خارج الأزرار والحقول.
+    return Scaffold(
+      backgroundColor: Golden.bg,
+      body: DefaultTextStyle.merge(
+        // الخط العربي نفسه من ثيم التطبيق (IBM Plex Sans Arabic)؛
+        // نلغي التسطير فقط ونثبّت لون النص الذهبي.
+        style: const TextStyle(
+          decoration: TextDecoration.none,
+          color: Golden.text,
+        ),
+        child: MediaQuery(
+          data: media.copyWith(textScaler: TextScaler.linear(scaleFactor)),
+          child: GoldenBackground(
+            child: SafeArea(
+              bottom: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const GoldenHeader(
+                      icon: Icons.cast_connected_rounded,
+                      title: 'الربط بالتلفاز',
+                      subtitle: 'اقتران الهاتف بالتلفاز ومزامنة مكتبة القنوات',
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: Golden.card(radius: 20),
+                      child: Row(
+                        children: [
+                          Icon(
+                            connected
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            color: connected
+                                ? AppColors.success
+                                : AppColors.textMuted,
                           ),
-                        ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              connected
+                                  ? 'متصل بالتلفاز بنجاح'
+                                  : _statusLabel(state),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Golden.text,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (connected) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        style: _goldOutlineStyle(),
+                        onPressed: () => _syncLibrary(),
+                        icon: const Icon(Icons.sync_rounded),
+                        label: const Text('مزامنة مكتبة القنوات مع التلفاز'),
                       ),
                     ],
-                  ),
-                ),
-                if (connected) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    style: _goldOutlineStyle(),
-                    onPressed: () => _syncLibrary(),
-                    icon: const Icon(Icons.sync_rounded),
-                    label: const Text('مزامنة مكتبة القنوات مع التلفاز'),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                if (_scanning)
-                  AspectRatio(
-                    aspectRatio: 1,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: MobileScanner(
-                        onDetect: (capture) {
-                          final barcode = capture.barcodes.firstOrNull;
-                          final raw = barcode?.rawValue;
-                          if (raw == null) return;
-                          final payload = PairingQrPayload.tryDecode(raw);
-                          if (payload != null) {
-                            setState(() => _scanning = false);
-                            _connect(payload.ip, payload.port, payload.code);
-                          }
-                        },
+                    const SizedBox(height: 16),
+                    if (_scanning)
+                      AspectRatio(
+                        aspectRatio: 1,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: MobileScanner(
+                            onDetect: (capture) {
+                              final barcode = capture.barcodes.firstOrNull;
+                              final raw = barcode?.rawValue;
+                              if (raw == null) return;
+                              final payload = PairingQrPayload.tryDecode(raw);
+                              if (payload != null) {
+                                setState(() => _scanning = false);
+                                _connect(
+                                    payload.ip, payload.port, payload.code);
+                              }
+                            },
+                          ),
+                        ),
+                      )
+                    else
+                      FilledButton.icon(
+                        style: _goldFilledStyle(),
+                        icon: const Icon(Icons.qr_code_scanner),
+                        label: const Text(
+                          'مسح رمز QR من شاشة التلفاز',
+                          maxLines: 2,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                        onPressed: () => setState(() => _scanning = true),
                       ),
-                    ),
-                  )
-                else
-                  FilledButton.icon(
-                    style: _goldFilledStyle(),
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text(
-                      'مسح رمز QR من شاشة التلفاز',
+                    const SizedBox(height: 18),
+                    const Text(
+                      'أو الاكتشاف التلقائي على الشبكة',
                       maxLines: 2,
-                      textAlign: TextAlign.center,
-                      style:
-                          TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                    ),
-                    onPressed: () => setState(() => _scanning = true),
-                  ),
-                const SizedBox(height: 18),
-                const Text(
-                  'أو الاكتشاف التلقائي على الشبكة',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Golden.goldLight,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: _goldOutlineStyle(),
-                  icon: _discovering
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.wifi_find),
-                  label: Text(
-                    _discovering
-                        ? 'جارِ البحث...'
-                        : 'بحث عن أجهزة تلفاز على شبكتي',
-                  ),
-                  onPressed: _discovering ? null : _runDiscovery,
-                ),
-                for (final tv in _discovered)
-                  Card(
-                    color: Golden.panel,
-                    margin: const EdgeInsets.only(top: 8),
-                    child: ListTile(
-                      leading: const Icon(
-                        Icons.tv,
-                        color: Golden.gold,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Golden.goldLight,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
                       ),
-                      title: Text(
-                        tv.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Golden.text,
-                          fontSize: 14,
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      style: _goldOutlineStyle(),
+                      icon: _discovering
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.wifi_find),
+                      label: Text(
+                        _discovering
+                            ? 'جارِ البحث...'
+                            : 'بحث عن أجهزة تلفاز على شبكتي',
+                      ),
+                      onPressed: _discovering ? null : _runDiscovery,
+                    ),
+                    for (final tv in _discovered)
+                      Card(
+                        color: Golden.panel,
+                        margin: const EdgeInsets.only(top: 8),
+                        child: ListTile(
+                          leading: const Icon(
+                            Icons.tv,
+                            color: Golden.gold,
+                          ),
+                          title: Text(
+                            tv.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Golden.text,
+                              fontSize: 14,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${tv.ip}:${tv.port}',
+                            style: AppTypography.tabularNumbers(size: 11),
+                          ),
+                          trailing: const Icon(Icons.chevron_left),
+                          onTap: () => _showCodeEntryFor(tv),
                         ),
                       ),
-                      subtitle: Text(
-                        '${tv.ip}:${tv.port}',
-                        style: AppTypography.tabularNumbers(size: 11),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'أو إدخال يدوي',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Golden.goldLight,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
                       ),
-                      trailing: const Icon(Icons.chevron_left),
-                      onTap: () => _showCodeEntryFor(tv),
                     ),
-                  ),
-                const SizedBox(height: 18),
-                const Text(
-                  'أو إدخال يدوي',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Golden.goldLight,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _ipCtrl,
+                      style: const TextStyle(fontSize: 14, color: Golden.text),
+                      decoration: _goldInput('عنوان IP الخاص بالتلفاز'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _codeCtrl,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      style: const TextStyle(fontSize: 14, color: Golden.text),
+                      decoration: _goldInput('كود الاقتران (6 أرقام)'),
+                    ),
+                    FilledButton(
+                      style: _goldFilledStyle(),
+                      onPressed: () {
+                        final ip = _ipCtrl.text.trim();
+                        final code = _codeCtrl.text.trim();
+                        if (ip.isEmpty || code.length != 6) return;
+                        _connect(ip, 41820, code);
+                      },
+                      child: const Text(
+                        'اتصال',
+                        style: TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _ipCtrl,
-                  style: const TextStyle(fontSize: 14, color: Golden.text),
-                  decoration: _goldInput('عنوان IP الخاص بالتلفاز'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _codeCtrl,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  style: const TextStyle(fontSize: 14, color: Golden.text),
-                  decoration: _goldInput('كود الاقتران (6 أرقام)'),
-                ),
-                FilledButton(
-                  style: _goldFilledStyle(),
-                  onPressed: () {
-                    final ip = _ipCtrl.text.trim();
-                    final code = _codeCtrl.text.trim();
-                    if (ip.isEmpty || code.length != 6) return;
-                    _connect(ip, 41820, code);
-                  },
-                  child: const Text(
-                    'اتصال',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -312,7 +328,13 @@ class _PhonePairingScreenState extends ConsumerState<PhonePairingScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Golden.panel,
-        title: Text('أدخل كود الاقتران المعروض على ${tv.name}'),
+        title: Text(
+          'أدخل كود الاقتران المعروض على ${tv.name}',
+          style: const TextStyle(
+            color: Golden.text,
+            decoration: TextDecoration.none,
+          ),
+        ),
         content: TextField(
           controller: _codeCtrl,
           keyboardType: TextInputType.number,

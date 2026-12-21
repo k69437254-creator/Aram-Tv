@@ -36,7 +36,7 @@ void main() {
         'lib/presentation/widgets/web_stream_resolver_screen.dart',
       ).readAsStringSync();
       expect(concealedResolver, contains('opacity: 0.01'));
-      expect(concealedResolver, contains('لن تظهر صفحة المصدر'));
+      expect(concealedResolver, contains('source website is never shown'));
       expect(details, contains('CloudStreamCinemaBridge.loadDetails'));
       expect(details, contains('episodeData:'));
       expect(details, contains('work: widget.work'));
@@ -151,11 +151,14 @@ void main() {
     },
   );
 
-  test('Flash empty/error results expose the same interactive fallback', () {
+  test('Flash tap autoplays and auto-opens the internal resolver', () {
     final source = File('lib/presentation/broadcast/syria_live_screen.dart')
         .readAsStringSync();
     expect(source, contains('WebStreamResolverScreen('));
-    expect(source, contains('فتح صفحة البث داخل أرام'));
     expect(source, contains('WebResolvedMedia'));
+    expect(source, contains('FlashAutoplayPolicy'));
+    // No manual server choice / open-page step any more.
+    expect(source, isNot(contains('فتح صفحة البث')));
+    expect(source, isNot(contains('سيرفرات البث')));
   });
 }

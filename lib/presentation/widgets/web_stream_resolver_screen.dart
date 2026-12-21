@@ -239,6 +239,28 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
           if (promise && typeof promise.catch === 'function') promise.catch(() => {});
         });
 
+        // مشغلات تحمل الفيديو بلا src وتجلب رابطه عند أول ضغطة
+        // (مثل carateen: video.vod-video preload=none): اضغط
+        // الفيديو نفسه وزر التشغيل فوقه حتى يصدر طلب الوسائط
+        // فيلتقطه المراقب، بدل انتظار مهلة بلا أي طلب.
+        if (!window.__aramEmptyVideoActivated) {
+          const emptyVideo = Array.from(document.querySelectorAll('video'))
+            .find((v) => !v.currentSrc && !v.getAttribute('src') &&
+              !v.querySelector('source[src]'));
+          if (emptyVideo) {
+            window.__aramEmptyVideoActivated = true;
+            try { emptyVideo.click(); } catch (_) {}
+            const holder = emptyVideo.parentElement;
+            if (holder) {
+              const control = holder.querySelector(
+                'button, [role="button"], [class*="play"]');
+              if (control) {
+                try { control.click(); } catch (_) {}
+              }
+            }
+          }
+        }
+
         // The current Anime-Phoenix page exposes nine .server-link controls but
         // no data-server attributes. Activate those controls anyway: their
         // handlers may create an iframe or request the actual player URL.
@@ -536,7 +558,8 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
                     <UserScript>[
                       UserScript(
                         source: _observerScript,
-                        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                        injectionTime:
+                            UserScriptInjectionTime.AT_DOCUMENT_START,
                         forMainFrameOnly: false,
                       ),
                     ],
@@ -599,75 +622,67 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
               ),
             ),
           ),
+          // شاشة انتظار صامتة: مؤشر صغير فقط أثناء الفحص، وبلا أي
+          // عبارة شرح؛ عند العثور على رابط يُفتح المشغّل فوراً.
+          // النص يظهر فقط عند خطأ فعلي مع إعادة محاولة/عودة.
           Positioned.fill(
             child: ColoredBox(
               color: AppColors.backgroundDeep,
               child: SafeArea(
                 child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        if (_pageError == null && _media.isEmpty)
-                          const SizedBox(
-                            width: 42,
-                            height: 42,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 3,
-                              color: AppColors.accentGold,
-                            ),
-                          )
-                        else
-                          Icon(
-                            _pageError == null
-                                ? Icons.video_file_rounded
-                                : Icons.link_off_rounded,
-                            size: 42,
-                            color: _pageError == null
-                                ? AppColors.accentGold
-                                : AppColors.warning,
+                  child: _pageError == null
+                      ? const SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: AppColors.accentGold,
                           ),
-                        const SizedBox(height: 18),
-                        Text(
-                          _pageError != null
-                              ? 'تعذّر استخراج رابط التشغيل'
-                              : _media.isNotEmpty
-                                  ? 'تم العثور على رابط، يجري فتح المشغّل'
-                                  : 'جارٍ فحص روابط البث',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const Icon(
+                                Icons.link_off_rounded,
+                                size: 42,
+                                color: AppColors.warning,
+                              ),
+                              const SizedBox(height: 18),
+                              const Text(
+                                'تعذّر استخراج رابط التشغيل',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _pageError!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 12,
+                                  height: 1.6,
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              OutlinedButton.icon(
+                                onPressed: _retry,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('إعادة المحاولة'),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.of(context).maybePop(),
+                                child: const Text('العودة'),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _pageError ??
-                              'تُحلّل طلبات المشغّل داخل التطبيق، ثم يُمرّر رابط الوسائط إلى مشغّل أرام. لن تظهر صفحة المصدر.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 12,
-                            height: 1.6,
-                          ),
-                        ),
-                        if (_pageError != null) ...<Widget>[
-                          const SizedBox(height: 18),
-                          OutlinedButton.icon(
-                            onPressed: _retry,
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('إعادة المحاولة'),
-                          ),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            child: const Text('العودة'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
                 ),
               ),
             ),
@@ -695,7 +710,6 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     _armDeadline();
     _controller?.reload();
   }
-
 
   Future<void> _finishDeadlineWithDiagnostics() async {
     if (!mounted || _resolved) return;
@@ -878,12 +892,14 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
   }
 
   void _scheduleCandidateProcessing() {
-    if (!mounted || _resolved || _processingCandidates || _media.isEmpty) return;
+    if (!mounted || _resolved || _processingCandidates || _media.isEmpty) {
+      return;
+    }
+    // فوري بلا تأخير مصطنع: أول مرشح يُفحص حالاً، والبقية تنتظر
+    // دورها داخل الطابور نفسه.
     _selectionTimer?.cancel();
-    _selectionTimer = Timer(const Duration(milliseconds: 450), () {
-      _selectionTimer = null;
-      unawaited(_processCandidateQueue());
-    });
+    _selectionTimer = null;
+    unawaited(_processCandidateQueue());
   }
 
   Future<Map<String, String>> _headersFor(_WebMediaCandidate item) async {
@@ -917,9 +933,9 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
   }
 
   bool _hasMediaExtension(Uri uri) => RegExp(
-    r'\.(?:m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)$',
-    caseSensitive: false,
-  ).hasMatch(uri.path);
+        r'\.(?:m3u8?|mpd|mp4|m4v|webm|mov|mkv|ts)$',
+        caseSensitive: false,
+      ).hasMatch(uri.path);
 
   bool _isPlayerPageCandidate(_WebMediaCandidate item, Uri uri) {
     if (_hasMediaExtension(uri)) return false;
@@ -1000,8 +1016,8 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
             }
           }
 
-          final stillWithinDeadline = _deadlineAt != null &&
-              DateTime.now().isBefore(_deadlineAt!);
+          final stillWithinDeadline =
+              _deadlineAt != null && DateTime.now().isBefore(_deadlineAt!);
           if (manifestIsValid && stillWithinDeadline) {
             _resolved = true;
             _deadlineTimer?.cancel();
@@ -1066,7 +1082,8 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
       if (mounted &&
           !_resolved &&
           !_waitingForPlayerPage &&
-          _media.any((item) => !_attempted.contains('${item.url}\n${item.pageUrl}'))) {
+          _media.any(
+              (item) => !_attempted.contains('${item.url}\n${item.pageUrl}'))) {
         _scheduleCandidateProcessing();
       }
     }
@@ -1087,7 +1104,6 @@ class _WebStreamResolverScreenState extends State<WebStreamResolverScreen> {
     }
     return 'ملف فيديو مباشر';
   }
-
 }
 
 class _WebMediaCandidate {

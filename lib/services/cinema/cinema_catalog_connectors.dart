@@ -8,6 +8,7 @@ import 'package:hive/hive.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:path_provider/path_provider.dart';
 
+import 'cinema_cover_identity.dart';
 import 'cinema_models.dart';
 import 'cinema_provider_profiles.dart';
 
@@ -397,6 +398,8 @@ class CinemaPosterResolver {
     await _acquire();
     try {
       final found = await _fetchPoster(work);
+      // سقف ذاكرة: لا نمو بلا حد مع تصفح طويل.
+      if (_memory.length >= 400) _memory.remove(_memory.keys.first);
       _memory[key] = found;
       try {
         await box?.put(key, <String, dynamic>{
@@ -413,6 +416,32 @@ class CinemaPosterResolver {
     }
   }
 
+  /// بوابة ترشيد لطلبات مصادر الأغلفة الخارجية: طلب واحد كل
+  /// 700ms على الأكثر مهما كثرت البطاقات بلا غلاف، فوق سيمافور
+  /// التوازي القائم ودمج الطلبات المتطابقة والكاش الدائم.
+  static Future<void> _apiGate = Future<void>.value();
+  static DateTime? _lastApiCallAt;
+
+  static Future<T> _throttledApi<T>(Future<T> Function() call) {
+    final completer = Completer<T>();
+    _apiGate = _apiGate.then((_) async {
+      final last = _lastApiCallAt;
+      if (last != null) {
+        final wait =
+            const Duration(milliseconds: 700) -
+            DateTime.now().difference(last);
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+      }
+      _lastApiCallAt = DateTime.now();
+      try {
+        completer.complete(await call());
+      } catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
+
   static Future<String?> _fetchPoster(CinemaWork work) async {
     const headers = <String, String>{
       'User-Agent':
@@ -420,45 +449,200 @@ class CinemaPosterResolver {
           '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml',
     };
-    // 1) The work page itself.
+    // 1) صفحة العمل نفسها: og:image/twitter:image فقط، لا أول صورة
+    // في الصفحة (قد تكون عملاً مقترحاً أو شعاراً).
     try {
       final uri = Uri.tryParse(work.url);
       if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
         final body = await _get(uri, headers);
         if (body != null) {
           final document = html_parser.parse(body);
-          final root = document.body ?? document.documentElement;
-          if (root != null) {
-            final poster = extractCinemaPosterUrl(root, uri);
-            if (poster.startsWith('http')) return poster;
+          for (final meta in document.querySelectorAll(
+            'meta[property="og:image"], meta[name="twitter:image"]',
+          )) {
+            final raw = (meta.attributes['content'] ?? '').trim();
+            if (raw.isEmpty || _looksLikePlaceholderImage(raw)) continue;
+            final parsed = Uri.tryParse(raw);
+            final absolute = parsed == null
+                ? null
+                : (parsed.hasScheme ? parsed : uri.resolveUri(parsed));
+            if (absolute != null &&
+                (absolute.scheme == 'http' || absolute.scheme == 'https')) {
+              return absolute.toString();
+            }
           }
         }
       }
     } catch (_) {}
-    // 2) General web image search by clean title (no API key).
+    // 2) مصدر مفتوح بلا مفتاح مع تحقق هوية عنوان+سنة. العناوين
+    // العربية وحدها لا تُبحث خارجياً (نتائجها غير موثوقة الهوية).
+    final title = work.displayTitle;
+    if (!RegExp(r'[A-Za-z]{3,}').hasMatch(title)) return null;
     try {
-      final query = Uri.encodeQueryComponent(
-        '${work.displayTitle} poster',
+      final candidates = switch (work.category) {
+        CinemaCategory.anime || CinemaCategory.cartoon =>
+          await _animeCoverCandidates(title),
+        CinemaCategory.series || CinemaCategory.asianDrama =>
+          await _seriesCoverCandidates(title),
+        CinemaCategory.movie => const <CinemaCoverCandidate>[],
+      };
+      final picked = pickVerifiedCover(
+        title: title,
+        year: work.year,
+        candidates: candidates,
       );
-      final uri = Uri.parse(
-        'https://www.bing.com/images/search?q=$query&form=HDRSC2',
-      );
-      final body = await _get(uri, headers);
-      if (body != null) {
-        for (final match in RegExp(
-          r'"murl"\s*:\s*"(https?://[^"]+)"',
-        ).allMatches(body)) {
-          final candidate = (match.group(1) ?? '')
-              .replaceAll(r'\/', '/')
-              .trim();
-          if (candidate.startsWith('http') &&
-              !_looksLikePlaceholderImage(candidate)) {
-            return candidate;
-          }
-        }
-      }
+      if (picked != null) return picked.imageUrl;
     } catch (_) {}
     return null;
+  }
+
+  /// AniList GraphQL العام أولاً ثم Jikan/MyAnimeList، كلاهما بلا
+  /// مفتاح. الفشل/الحجب من شبكة ما يعني لا غلاف، لا صورة عشوائية.
+  static Future<List<CinemaCoverCandidate>> _animeCoverCandidates(
+    String title,
+  ) async {
+    final aniList = await _throttledApi(() async {
+      final body = await _postJson(
+        Uri.parse('https://graphql.anilist.co'),
+        jsonEncode(<String, dynamic>{
+          'query':
+              'query(\$s:String){Page(perPage:5){media(search:\$s,'
+              'type:ANIME){title{romaji english native} synonyms '
+              'seasonYear coverImage{extraLarge large}}}}',
+          'variables': <String, String>{'s': title},
+        }),
+      );
+      final decoded = body == null ? null : jsonDecode(body);
+      final media = decoded is Map
+          ? (((decoded['data'] as Map?)?['Page'] as Map?)?['media'])
+          : null;
+      if (media is! List) return const <CinemaCoverCandidate>[];
+      return media.whereType<Map>().map((row) {
+        final titles = row['title'] is Map
+            ? (row['title'] as Map).values
+            : const <dynamic>[];
+        final synonyms = row['synonyms'] is List
+            ? row['synonyms'] as List
+            : const <dynamic>[];
+        final cover = row['coverImage'] is Map
+            ? row['coverImage'] as Map
+            : const <String, dynamic>{};
+        return CinemaCoverCandidate(
+          titles: <String>[
+            for (final name in <dynamic>[...titles, ...synonyms])
+              if (name != null && name.toString().trim().isNotEmpty)
+                name.toString(),
+          ],
+          imageUrl: (cover['extraLarge'] ?? cover['large'] ?? '').toString(),
+          year: (row['seasonYear'] as num?)?.toInt(),
+        );
+      }).toList(growable: false);
+    }).catchError((_) => const <CinemaCoverCandidate>[]);
+    if (aniList.isNotEmpty) return aniList;
+    return _throttledApi(() async {
+      final uri = Uri.parse('https://api.jikan.moe/v4/anime').replace(
+        queryParameters: <String, String>{
+          'q': title,
+          'limit': '5',
+          'sfw': 'true',
+        },
+      );
+      final body = await _get(uri, const <String, String>{
+        'Accept': 'application/json',
+      });
+      final decoded = body == null ? null : jsonDecode(body);
+      final data = decoded is Map ? decoded['data'] : null;
+      if (data is! List) return const <CinemaCoverCandidate>[];
+      return data.whereType<Map>().map((row) {
+        final images = row['images'] is Map
+            ? ((row['images'] as Map)['jpg'] as Map? ?? const {})
+            : const <String, dynamic>{};
+        final airedYear = row['aired'] is Map
+            ? ((((row['aired'] as Map)['prop'] as Map?)?['from']
+                      as Map?)?['year'] as num?)
+                  ?.toInt()
+            : null;
+        return CinemaCoverCandidate(
+          titles: <String>[
+            for (final name in <dynamic>[
+              row['title'],
+              row['title_english'],
+              row['title_japanese'],
+              ...(row['title_synonyms'] is List
+                  ? row['title_synonyms'] as List
+                  : const <dynamic>[]),
+            ])
+              if (name != null && name.toString().trim().isNotEmpty)
+                name.toString(),
+          ],
+          imageUrl: (images['large_image_url'] ?? images['image_url'] ?? '')
+              .toString(),
+          year: (row['year'] as num?)?.toInt() ?? airedYear,
+        );
+      }).toList(growable: false);
+    }).catchError((_) => const <CinemaCoverCandidate>[]);
+  }
+
+  /// TVMaze العام للمسلسلات، بلا مفتاح.
+  static Future<List<CinemaCoverCandidate>> _seriesCoverCandidates(
+    String title,
+  ) {
+    return _throttledApi(() async {
+      final uri = Uri.parse('https://api.tvmaze.com/search/shows').replace(
+        queryParameters: <String, String>{'q': title},
+      );
+      final body = await _get(uri, const <String, String>{
+        'Accept': 'application/json',
+      });
+      final decoded = body == null ? null : jsonDecode(body);
+      if (decoded is! List) return const <CinemaCoverCandidate>[];
+      return decoded.whereType<Map>().map((row) {
+        final show = row['show'] is Map
+            ? row['show'] as Map
+            : const <String, dynamic>{};
+        final image = show['image'] is Map
+            ? show['image'] as Map
+            : const <String, dynamic>{};
+        final premiered = (show['premiered'] ?? '').toString();
+        return CinemaCoverCandidate(
+          titles: <String>[(show['name'] ?? '').toString()],
+          imageUrl: (image['original'] ?? image['medium'] ?? '').toString(),
+          year: premiered.length >= 4
+              ? int.tryParse(premiered.substring(0, 4))
+              : null,
+        );
+      }).toList(growable: false);
+    }).catchError((_) => const <CinemaCoverCandidate>[]);
+  }
+
+  static Future<String?> _postJson(Uri uri, String payload) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final request = await client.postUrl(uri).timeout(
+        const Duration(seconds: 10),
+      );
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.write(payload);
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 400) {
+        await response.drain<void>();
+        return null;
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(
+        const Duration(seconds: 12),
+      )) {
+        bytes.addAll(chunk);
+        if (bytes.length > 1500000) break;
+      }
+      return utf8.decode(bytes, allowMalformed: true);
+    } finally {
+      client.close(force: true);
+    }
   }
 
   static Future<String?> _get(Uri uri, Map<String, String> headers) async {
@@ -3179,11 +3363,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         (pageUri.scheme != 'http' && pageUri.scheme != 'https')) {
       throw const FormatException('رابط صفحة العمل غير صالح.');
     }
-    final response = await fetch(
-      pageUri,
-      userAgent: _userAgent,
-      referer: _siteUri.toString(),
-    ).timeout(const Duration(seconds: 12));
+    // نفس إعادة محاولة وكيل سطح المكتب المستعملة في التصفح/البحث:
+    // بعض المصادر ترفض وكيل الهاتف أو تقطع أول اتصال.
+    final response = await _fetchPage(pageUri);
     final document = html_parser.parse(response.body);
     final documentText = document.text ?? '';
     final title =
@@ -3227,8 +3409,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       final episodeUri = absolute(raw, response.finalUri).removeFragment();
       // Carateen watch pages mix related shows with real episodes
       // (/watch/{showId}/{episodeId}); keep only this show's episodes.
+      final showPath = pageUri.path.replaceFirst(RegExp(r'/+$'), '');
       if (provider.id == 'carateen' &&
-          !episodeUri.path.startsWith('${pageUri.path}/')) {
+          !episodeUri.path.startsWith('$showPath/')) {
         continue;
       }
       if ((episodeUri.scheme != 'http' && episodeUri.scheme != 'https') ||
@@ -3254,9 +3437,11 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (episodeTitle.isEmpty)
         episodeTitle = (anchor.querySelector('img')?.attributes['alt'] ?? '')
             .trim();
-      final parsedEpisodeNumber = episodeNumber(
-        '${anchor.text} ${anchor.parent?.text ?? ''}',
-      );
+      // رقم الحلقة من نص الرابط نفسه أولاً: نص الحاوية الأب يجمع
+      // كل الحلقات فيعطي آخر رقم لكل رابط ويكسر الترتيب.
+      final parsedEpisodeNumber =
+          episodeNumber(anchor.text) ??
+          episodeNumber(anchor.parent?.text ?? '');
       if (episodeTitle.isEmpty && parsedEpisodeNumber != null)
         episodeTitle = 'الحلقة $parsedEpisodeNumber';
       if (episodeTitle.isEmpty || episodeTitle.length > 240) continue;

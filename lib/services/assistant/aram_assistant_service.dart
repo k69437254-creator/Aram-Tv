@@ -337,7 +337,18 @@ class AramAssistantService {
         .where((turn) => !turn.fromUser)
         .map((turn) => turn.text.trim())
         .firstOrNull;
-    if (previous == null || previous != reply.text.trim()) return reply;
+    if (previous == null) return reply;
+    // مقارنة مطبّعة لا حرفية: اختلاف ترقيم/تشكيل/مقدمة قصيرة لا
+    // يجعل الرد نفسه «جديداً».
+    String fold(String value) =>
+        AssistantUnderstandingEngine.normalizeIraqi(value);
+    final foldedPrevious = fold(previous);
+    final foldedReply = fold(reply.text);
+    final same = foldedPrevious == foldedReply ||
+        (foldedReply.length > 40 &&
+            (foldedPrevious.contains(foldedReply) ||
+                foldedReply.contains(foldedPrevious)));
+    if (!same) return reply;
     final lead = _pick('repeatLead', const <String>[
       'نفس الجواب بعده ثابت عندي حبيبي: ',
       'تفقّدتها من جديد وبعدها هيج: ',

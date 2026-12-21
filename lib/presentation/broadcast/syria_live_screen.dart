@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/golden_design.dart';
 import '../../core/utils/image_cache_sizing.dart';
+import '../../services/live/flash_autoplay_policy.dart';
 import '../../services/live/live_source_player.dart';
 import '../../services/live/syria_live_service.dart';
 import '../widgets/web_stream_resolver_screen.dart';
@@ -18,15 +19,17 @@ class SyriaLiveScreen extends ConsumerStatefulWidget {
 
 class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
   final SyriaLiveService _service = SyriaLiveService();
+  final FlashAutoplayPolicy _autoplay = FlashAutoplayPolicy();
   String _day = 'today';
   List<SyriaLiveMatch> _matches = const <SyriaLiveMatch>[];
-  SyriaLiveMatch? _selectedMatch;
-  List<SyriaLiveStream> _streams = const <SyriaLiveStream>[];
   bool _loading = false;
-  bool _loadingStreams = false;
   String? _error;
-  String? _streamError;
-  String? _playingId;
+
+  /// المباراة التي يجري تشغيلها الآن بضغطة واحدة (مؤشر صغير على
+  /// بطاقتها فقط، دون لوحة تفاصيل أو اختيار سيرفر).
+  String? _busyMatchId;
+  String? _failedMatchId;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -35,121 +38,94 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
   }
 
   Future<void> _loadMatches() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
-      _selectedMatch = null;
-      _streams = const <SyriaLiveStream>[];
-      _streamError = null;
+      _failedMatchId = null;
     });
     try {
       final matches = await _service.fetchMatches(day: _day);
-      if (!mounted) return;
+      // رد قديم ليوم سابق لا يطغى على اختيار أحدث.
+      if (!mounted || generation != _loadGeneration) return;
       setState(() => _matches = matches);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() => _error = error.toString());
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _loading = false);
+      }
     }
   }
 
-  Future<void> _selectMatch(
-    SyriaLiveMatch match, {
-    bool forceReload = false,
-  }) async {
-    if (_selectedMatch?.id == match.id && _loadingStreams) return;
-    if (_selectedMatch?.id == match.id && !_loadingStreams && !forceReload) {
-      setState(() {
-        _selectedMatch = null;
-        _streams = const <SyriaLiveStream>[];
-        _streamError = null;
-      });
-      return;
-    }
+  /// ضغطة واحدة على المباراة تشغّل البث داخل آرام مباشرة: تُجلب
+  /// السيرفرات وتُجرَّب بالترتيب تلقائياً، وإن فشل الاستخراج
+  /// المباشر يُفتح محلل الويب الداخلي تلقائياً دون زر إضافي.
+  Future<void> _autoPlay(SyriaLiveMatch match) async {
+    if (_busyMatchId != null) return;
     setState(() {
-      _selectedMatch = match;
-      _streams = const <SyriaLiveStream>[];
-      _loadingStreams = true;
-      _streamError = null;
+      _busyMatchId = match.id;
+      _failedMatchId = null;
     });
     try {
-      final streams = await _service.fetchStreams(match).timeout(
-            const Duration(seconds: 45),
-            onTimeout: () => throw const SyriaLiveException(
-              'انتهت مهلة تحليل صفحات البث بعد 45 ثانية؛ أعد المحاولة.',
+      final outcome = await _autoplay.run(
+        matchId: match.id,
+        fetchStreams: () => _service.fetchStreams(match).timeout(
+              const Duration(seconds: 45),
+              onTimeout: () => throw const SyriaLiveException(
+                'انتهت مهلة تحليل صفحات البث بعد 45 ثانية.',
+              ),
             ),
-          );
+        play: (stream) => _playStream(match, stream),
+        resolveViaWeb: () => _resolveViaWeb(match),
+      );
       if (!mounted) return;
-      setState(() {
-        _streams = streams;
-        if (streams.isEmpty) {
-          _streamError = match.status == 'finished'
-              ? 'انتهت هذه المباراة، ولا يوجد بث مباشر لها الآن.'
-              : 'تعذّر استخراج رابط مباشر موثّق لهذه المباراة حالياً؛ جرّب إعادة المحاولة أو افتح صفحة البث داخل آرام.';
-        }
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _streamError = error.toString());
+      if (outcome == FlashAutoplayOutcome.failed) {
+        setState(() => _failedMatchId = match.id);
+      }
     } finally {
-      if (mounted) setState(() => _loadingStreams = false);
+      if (mounted) setState(() => _busyMatchId = null);
     }
   }
 
-  Future<void> _openBrowserResolver(SyriaLiveMatch match) async {
-    try {
-      final resolved = await Navigator.of(context).push<WebResolvedMedia>(
-        MaterialPageRoute<WebResolvedMedia>(
-          builder: (_) => WebStreamResolverScreen(
-            title: '${match.title} • Flash',
-            initialUrl: match.url,
-          ),
+  /// محلل الويب الداخلي: يفتح تلقائياً عند فشل المباشر، ويمرّر
+  /// الرابط المستخرج إلى مشغّل آرام دون أن تظهر صفحة المصدر.
+  Future<bool> _resolveViaWeb(SyriaLiveMatch match) async {
+    final resolved = await Navigator.of(context).push<WebResolvedMedia>(
+      MaterialPageRoute<WebResolvedMedia>(
+        builder: (_) => WebStreamResolverScreen(
+          title: '${match.title} • Flash',
+          initialUrl: match.url,
         ),
-      );
-      if (resolved == null || !mounted) return;
-      await _playStream(
-        match,
-        SyriaLiveStream(
-          name: resolved.name,
-          url: resolved.url,
-          headers: resolved.headers,
-          forceHls: resolved.name == 'قائمة بث HLS',
-        ),
-      );
-    } catch (error) {
-      if (mounted) {
-        setState(() => _streamError = 'تعذّر فتح مشغّل المصدر: $error');
-      }
-    }
+      ),
+    );
+    if (resolved == null || !mounted) return false;
+    await _playStream(
+      match,
+      SyriaLiveStream(
+        name: resolved.name,
+        url: resolved.url,
+        headers: resolved.headers,
+        forceHls: resolved.name == 'قائمة بث HLS',
+      ),
+    );
+    return true;
   }
 
-  Future<void> _playStream(SyriaLiveMatch match, SyriaLiveStream stream) async {
-    if (_playingId != null) return;
-    setState(() {
-      _playingId = stream.url;
-      _streamError = null;
-    });
-    try {
-      await playLiveSourceStream(
-        context: context,
-        ref: ref,
-        isTv: widget.isTv,
-        sourceKey: 'syria_live',
-        sourceName: 'Flash',
-        channelName: '${match.title} • ${stream.name}',
-        streamUrl: stream.url,
-        logoUrl: match.posterUrl,
-        headers: stream.headers,
-        forceHls: stream.forceHls,
-      );
-    } catch (error) {
-      if (mounted) {
-        setState(() => _streamError = 'تعذّر فتح السيرفر المحدد: $error');
-      }
-    } finally {
-      if (mounted) setState(() => _playingId = null);
-    }
+  Future<void> _playStream(SyriaLiveMatch match, SyriaLiveStream stream) {
+    return playLiveSourceStream(
+      context: context,
+      ref: ref,
+      isTv: widget.isTv,
+      sourceKey: 'syria_live',
+      sourceName: 'Flash',
+      channelName: '${match.title} • ${stream.name}',
+      streamUrl: stream.url,
+      logoUrl: match.posterUrl,
+      headers: stream.headers,
+      forceHls: stream.forceHls,
+    );
   }
 
   @override
@@ -158,15 +134,18 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
     return Scaffold(
       backgroundColor: Golden.bg,
       body: GoldenBackground(
+        // مضمّنة تحت ترويسة رياضة التي تستهلك حافة الأعلى أصلاً؛
+        // SafeArea ثانية كانت تترك فراغاً كبيراً فوق ترويسة Flash.
         child: SafeArea(
+          top: false,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 12),
+                padding: EdgeInsets.fromLTRB(horizontal, 6, horizontal, 10),
                 child: GoldenHeader(
                   title: 'Flash',
-                  subtitle: 'اختر مباراة ثم اختر أحد سيرفرات البث',
+                  subtitle: 'اضغط المباراة ويشتغل البث مباشرة داخل آرام',
                   icon: Icons.sports_soccer_rounded,
                   actions: [
                     GoldenIconButton(
@@ -192,7 +171,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
               ),
               Padding(
                 padding:
-                    EdgeInsets.fromLTRB(horizontal + 4, 14, horizontal + 4, 10),
+                    EdgeInsets.fromLTRB(horizontal + 4, 10, horizontal + 4, 8),
                 child: Row(
                   children: [
                     Expanded(
@@ -242,9 +221,10 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
               else
                 Expanded(
                   child: ListView.separated(
+                    cacheExtent: 720,
                     padding: EdgeInsets.fromLTRB(
                       widget.isTv ? 28 : 13,
-                      4,
+                      2,
                       widget.isTv ? 28 : 13,
                       28,
                     ),
@@ -252,8 +232,9 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
                     separatorBuilder: (_, __) => SizedBox(
                       height: widget.isTv ? 14 : 10,
                     ),
-                    itemBuilder: (context, index) =>
-                        _matchCard(_matches[index]),
+                    itemBuilder: (context, index) => RepaintBoundary(
+                      child: _matchCard(_matches[index]),
+                    ),
                   ),
                 ),
             ],
@@ -282,15 +263,15 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
   }
 
   Widget _matchCard(SyriaLiveMatch match) {
-    final selected = _selectedMatch?.id == match.id;
+    final busy = _busyMatchId == match.id;
+    final failed = _failedMatchId == match.id;
     final (statusLabel, statusColor) = switch (match.status) {
       'live' => ('مباشرة', const Color(0xFF7DE8B0)),
       'finished' => ('انتهت', Golden.muted),
       _ => ('قادمة', Golden.gold),
     };
     return Container(
-      decoration:
-          Golden.card(radius: 23, borderOpacity: selected ? 0.95 : 0.65),
+      decoration: Golden.card(radius: 23, borderOpacity: busy ? 0.95 : 0.65),
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: Container(
@@ -304,7 +285,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
                 color: Colors.transparent,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(18),
-                  onTap: () => _selectMatch(match),
+                  onTap: _busyMatchId == null ? () => _autoPlay(match) : null,
                   child: Padding(
                     padding: EdgeInsets.all(widget.isTv ? 17 : 12),
                     child: Column(
@@ -402,7 +383,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
                               ),
                               const SizedBox(width: 11),
                             ],
-                            _goldPlayButton(selected: selected),
+                            _goldPlayButton(busy: busy),
                           ],
                         ),
                       ],
@@ -410,7 +391,16 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
                   ),
                 ),
               ),
-              if (selected) _serverPanel(match),
+              if (failed)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 0, 14, 12),
+                  child: Text(
+                    'تعذّر تشغيل هذه المباراة حالياً؛ اضغط البطاقة '
+                    'للمحاولة من جديد.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFFFFA7A7), fontSize: 12),
+                  ),
+                ),
             ],
           ),
         ),
@@ -418,7 +408,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
     );
   }
 
-  Widget _goldPlayButton({required bool selected}) {
+  Widget _goldPlayButton({required bool busy}) {
     final size = widget.isTv ? 47.0 : 40.0;
     return Container(
       width: size,
@@ -433,7 +423,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
           BoxShadow(color: Golden.gold.withOpacity(0.42), blurRadius: 15),
         ],
       ),
-      child: selected && _loadingStreams
+      child: busy
           ? const Padding(
               padding: EdgeInsets.all(11),
               child: CircularProgressIndicator(
@@ -442,7 +432,7 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
               ),
             )
           : Icon(
-              selected ? Icons.expand_less_rounded : Icons.play_arrow_rounded,
+              Icons.play_arrow_rounded,
               color: const Color(0xFF2A1C05),
               size: widget.isTv ? 30 : 26,
             ),
@@ -483,143 +473,6 @@ class _SyriaLiveScreenState extends ConsumerState<SyriaLiveScreen> {
                   size: 23,
                 ),
               ),
-      ),
-    );
-  }
-
-  Widget _serverPanel(SyriaLiveMatch match) {
-    if (_loadingStreams) {
-      return const Padding(
-        padding: EdgeInsets.all(18),
-        child: Center(
-          child: CircularProgressIndicator(color: Golden.gold),
-        ),
-      );
-    }
-    if (_streamError != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              _streamError!,
-              style: const TextStyle(color: Color(0xFFFFA7A7), fontSize: 12),
-            ),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              children: <Widget>[
-                TextButton.icon(
-                  onPressed: () => _selectMatch(match, forceReload: true),
-                  icon: const Icon(Icons.refresh_rounded, color: Golden.gold),
-                  label: const Text(
-                    'إعادة المحاولة',
-                    style: TextStyle(color: Golden.gold),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => _openBrowserResolver(match),
-                  icon: const Icon(
-                    Icons.open_in_browser_rounded,
-                    color: Golden.gold,
-                  ),
-                  label: const Text(
-                    'فتح صفحة البث داخل أرام',
-                    style: TextStyle(color: Golden.gold),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Divider(color: Golden.goldDeep.withOpacity(0.35)),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 5),
-            child: Text(
-              'سيرفرات البث',
-              style: TextStyle(
-                color: Golden.gold,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          for (final stream in _streams)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: _serverButton(
-                label: stream.name,
-                busy: _playingId == stream.url,
-                onTap: _playingId == null
-                    ? () => _playStream(match, stream)
-                    : null,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _serverButton({
-    required String label,
-    required bool busy,
-    required VoidCallback? onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: Golden.card(radius: 14, borderOpacity: 0.4),
-          child: Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: Golden.goldGradient,
-                ),
-                child: busy
-                    ? const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            Color(0xFF2A1C05),
-                          ),
-                        ),
-                      )
-                    : const Icon(
-                        Icons.play_arrow_rounded,
-                        color: Color(0xFF2A1C05),
-                        size: 20,
-                      ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: onTap == null ? Golden.muted : Golden.text,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
