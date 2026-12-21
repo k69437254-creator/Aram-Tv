@@ -171,9 +171,13 @@ void main() {
     });
 
     test('long single block is grouped into readable paragraphs', () {
-      const sentence =
-          'واصل ريال مدريد ضغطه الهجومي على مرمى المنافس طوال الشوط الثاني من المباراة الكبيرة. ';
-      final paragraphs = newsReaderParagraphs(sentence * 12);
+      // جمل متمايزة: المكررة حرفياً تُدمج الآن كفقرات متتالية مكررة.
+      final block = List<String>.generate(
+        12,
+        (i) => 'واصل ريال مدريد ضغطه الهجومي في الدقيقة ${i + 1} من '
+            'الشوط الثاني على مرمى المنافس في المباراة الكبيرة. ',
+      ).join();
+      final paragraphs = newsReaderParagraphs(block);
       expect(paragraphs.length, greaterThan(1));
       expect(paragraphs.every((p) => p.trim().isNotEmpty), isTrue);
     });
@@ -200,7 +204,8 @@ void main() {
       expect(find.text('هاي كورة'), findsWidgets);
       expect(find.textContaining('21 ديسمبر 2026'), findsOneWidget);
       expect(find.textContaining('ريال مدريد يفوز'), findsOneWidget);
-      expect(find.byIcon(Icons.favorite_border_rounded), findsWidgets);
+      // لا قلب في أعلى القارئ؛ القلب أسفل القارئ فقط.
+      expect(find.byIcon(Icons.favorite_border_rounded), findsNothing);
       await tester.scrollUntilVisible(
         find.textContaining('فقرة رقم 1'),
         300,
@@ -213,6 +218,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.textContaining('المصدر: هاي كورة'), findsOneWidget);
+      expect(find.byIcon(Icons.favorite_border_rounded), findsOneWidget);
     });
   });
 

@@ -150,7 +150,7 @@ void main() {
           File('lib/presentation/assistant/aram_assistant_screen.dart')
               .readAsStringSync();
       final welcome = screen.substring(
-          screen.indexOf('أهلاً بك'), screen.indexOf('bool _busy'));
+          screen.indexOf('هلا بيك'), screen.indexOf('bool _busy'));
       expect(welcome, contains('أعرف كل أقسام التطبيق'));
       expect(welcome, contains('أتحادث معك'));
       expect(welcome, isNot(contains('AssistantAction')));
@@ -268,7 +268,7 @@ void main() {
       final s = service();
       final a = await s.ask('ابحث عن قناة زحل الرياضية 99');
       expect(a.actions, isEmpty);
-      expect(a.text, contains('لم أجد'));
+      expect(a.text, contains('ما لكيت'));
       final b = await s.ask('ابحث عن قناة زحل الرياضية 99');
       expect(b.text, isNot(a.text));
       expect(b.actions, isEmpty);

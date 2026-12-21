@@ -8,6 +8,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../assistant/assistant_intent.dart';
 import 'league_standings_service.dart';
+import 'notification_clubs.dart';
+
+export 'notification_clubs.dart';
 
 /// إشعارات مباريات فورية من Aram TV: بداية المباراة، هدف (بالمسجل
 /// والدقيقة)، نهاية الشوط الأول، نهاية المباراة بالنتيجة.
@@ -48,8 +51,11 @@ const List<MatchLeague> matchNotificationLeagues = <MatchLeague>[
   MatchLeague('eredivisie', 'الدوري الهولندي', 'ned.1'),
 ];
 
-/// تفضيلات إشعارات المباريات: تفعيل/تعطيل، دوريات مختارة، وفرق
-/// مفضلة اختيارية (فارغة = كل فرق الدوريات المختارة).
+/// تفضيلات إشعارات المباريات: تفعيل/تعطيل، بطولات مختارة، وأندية
+/// مختارة. الافتراضي محصور على تسعة أندية (ريال مدريد، برشلونة،
+/// مانشستر سيتي، أرسنال، مانشستر يونايتد، نيوكاسل، تشيلسي، بايرن
+/// ميونخ، باريس سان جيرمان)؛ المستخدم يضيف أندية أخرى أو يحذف منها
+/// من الإعدادات، ومباراة لا طرف فيها من أنديته لا تُشعَر أبداً.
 class MatchNotificationPrefs {
   const MatchNotificationPrefs({
     this.enabled = true,
@@ -57,15 +63,19 @@ class MatchNotificationPrefs {
       'laliga',
       'premierleague',
       'championsleague',
+      'europaleague',
+      'bundesliga',
+      'ligue1',
       'roshnleague',
     },
-    this.teamKeys = const <String>{},
+    this.teamKeys = defaultMatchNotificationClubKeys,
   });
 
   final bool enabled;
   final Set<String> leagueKeys;
 
-  /// مفاتيح فرق من قاموس التطبيق (AssistantTeam.key).
+  /// مفاتيح الأندية المختارة من كتالوج الإشعارات. فارغة تعني أن
+  /// المستخدم حذف كل أنديته، فلا إشعارات مباريات حتى يضيف نادياً.
   final Set<String> teamKeys;
 
   MatchNotificationPrefs copyWith({
@@ -81,7 +91,14 @@ class MatchNotificationPrefs {
 
   bool accepts(MatchSnapshot match) {
     if (!enabled || !leagueKeys.contains(match.leagueKey)) return false;
-    if (teamKeys.isEmpty) return true;
+    if (teamKeys.isEmpty) return false;
+    // كتالوج الإشعارات أولاً (يضم نيوكاسل وغيره مما لا يغطيه قاموس
+    // المساعد)، ثم قاموس التطبيق احتياطاً لمفاتيح محفوظة قديمة.
+    final clubMatch = notificationClubs.any((club) =>
+        teamKeys.contains(club.key) &&
+        (club.matchesEnglishName(match.homeTeam) ||
+            club.matchesEnglishName(match.awayTeam)));
+    if (clubMatch) return true;
     return AssistantIntentClassifier.teams.any((team) =>
         teamKeys.contains(team.key) &&
         (team.matchesEnglishName(match.homeTeam) ||
@@ -92,6 +109,9 @@ class MatchNotificationPrefs {
         'enabled': enabled,
         'leagues': leagueKeys.toList(),
         'teams': teamKeys.toList(),
+        // علامة الصيغة الجديدة: فارغ بعدها يعني حذف المستخدم كل
+        // أنديته، لا «كل الفرق» كما كان في الصيغة القديمة.
+        'clubsVersion': 2,
       };
 
   static MatchNotificationPrefs fromJson(Object? raw) {
@@ -101,11 +121,29 @@ class MatchNotificationPrefs {
     final leagues = strings(raw['leagues'])
         .where((k) => matchNotificationLeagues.any((l) => l.key == k))
         .toSet();
+    final teams = strings(raw['teams']);
+    final migrated = raw['clubsVersion'] != 2;
+    if (migrated) {
+      // صيغة قديمة: «بلا فرق» كانت تعني كل الفرق، فتصبح الآن
+      // التسعة الافتراضية، وبطولات أنديتها تُضاف حتى لا يُحجب
+      // بايرن/باريس بفلتر بطولات قديم. اختيار فرق صريح سابق يبقى.
+      return MatchNotificationPrefs(
+        enabled: raw['enabled'] != false,
+        leagueKeys: <String>{
+          ...const MatchNotificationPrefs().leagueKeys,
+          ...leagues,
+          for (final key in teams)
+            if (notificationClubByKey(key) != null)
+              notificationClubByKey(key)!.leagueKey,
+        },
+        teamKeys: teams.isEmpty ? defaultMatchNotificationClubKeys : teams,
+      );
+    }
     return MatchNotificationPrefs(
       enabled: raw['enabled'] != false,
       leagueKeys:
           leagues.isEmpty ? const MatchNotificationPrefs().leagueKeys : leagues,
-      teamKeys: strings(raw['teams']),
+      teamKeys: teams,
     );
   }
 }

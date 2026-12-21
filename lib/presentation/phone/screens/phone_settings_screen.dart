@@ -28,6 +28,8 @@ class PhoneSettingsScreen extends StatelessWidget {
             const SizedBox(height: 14),
             const MatchNotificationsSettingsCard(),
             const SizedBox(height: 14),
+            const NewsNotificationsSettingsCard(),
+            const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: Golden.card(radius: 20),

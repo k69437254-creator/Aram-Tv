@@ -137,7 +137,8 @@ void main() {
         imageUrl: 'https://www.kooora.com/barca.jpg',
         imageUrls: const <String>['https://www.kooora.com/barca.jpg'],
       );
-      expect(const FootballNewsPrefs().accepts(real), isFalse);
+      // إشعارات الأخبار مفعّلة افتراضياً عن ريال مدريد وبرشلونة.
+      expect(const FootballNewsPrefs().accepts(real), isTrue);
       expect(
         const FootballNewsPrefs(notificationsEnabled: true, scope: 'real')
             .accepts(real),

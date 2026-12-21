@@ -23,6 +23,9 @@ enum AssistantIntent {
   /// فيلم/مسلسل/أنمي/حلقة.
   cinema,
 
+  /// ترشيح فيلم/مسلسل/أنمي من المكتبة («رشح لي فلم»، «شنو أشاهد؟»).
+  recommend,
+
   /// أخبار كرة القدم.
   news,
 
@@ -388,6 +391,9 @@ class AssistantIntentClassifier {
     'صوره',
     'ارسم',
     'صمم لي',
+    'صمملي',
+    'بطاقه صوره',
+    'سوي لي بطاقه',
     'بوستر',
     'ملصق',
     'image',
@@ -396,6 +402,33 @@ class AssistantIntentClassifier {
     'draw',
     'خلفيه',
     'wallpaper',
+  ];
+
+  /// ترشيح عمل من المكتبة، بنوع/مزاج أو بدونه. «رشح» وحدها مع عمل
+  /// سينمائي أو فعل مشاهدة، حتى لا تُختطف أسئلة عامة فيها «اقترح».
+  static const recommendSignals = <String>[
+    'رشح لي',
+    'رشحلي',
+    'رشح',
+    'ترشيح',
+    'اقترح لي',
+    'اقترحلي',
+    'انصحني ب',
+    'انصحني',
+    'اختر لي',
+    'اخترلي',
+    'شنو اشاهد',
+    'شنو اتفرج',
+    'شنو اشوف',
+    'ايش اشاهد',
+    'ماذا اشاهد',
+    'شنو تنصحني',
+    'تنصحني اشاهد',
+    'اريد شي اشاهده',
+    'اريد شيء اشاهده',
+    'recommend',
+    'suggest',
+    'what should i watch',
   ];
 
   static const _cinemaSignals = <String>[
@@ -464,6 +497,15 @@ class AssistantIntentClassifier {
     'وين ارام',
     'ارام وين',
     'اين ارام',
+    // ضمائر متابعة عن ميزة في التطبيق تُحل من آخر موضوع («كيف اربطه؟»).
+    'اربطه',
+    'اربطها',
+    'علمني',
+    'علّمني',
+    'شلون اسويها',
+    'شلون اسويه',
+    'كيف اسويها',
+    'كيف اسويه',
     'activation code',
     'pairing',
     'android tv',
@@ -485,6 +527,12 @@ class AssistantIntentClassifier {
     'منه',
     'تفاصيله',
     'تفاصيلها',
+    'اربطه',
+    'اربطها',
+    'علمني',
+    'غيره',
+    'غيرها',
+    'واحد ثاني',
     'open it',
     'play it',
   ];
@@ -594,6 +642,25 @@ class AssistantIntentClassifier {
     // مباراة بسبب فريق من السياق، ويُجاب من كتالوج الحقائق.
     if (_any(norm, appQuestionSignals)) {
       return result(AssistantIntent.appQuestion, withTeam: false);
+    }
+
+    // ترشيح عمل من المكتبة: «رشح لي فلم» ليست بحثاً عن عنوان اسمه
+    // «رشح لي»، و«شنو أشاهد الليلة» ليست مباراة ولا قناة.
+    if (_any(norm, recommendSignals) &&
+        (_any(norm, _cinemaSignals) ||
+            _any(norm, const [
+              'اشاهد',
+              'اتفرج',
+              'اشوف',
+              'رشح',
+              'ترشيح',
+              'انصحني',
+              'recommend',
+              'suggest',
+              'watch'
+            ])) &&
+        !(norm.contains('قناه') && !_any(norm, _cinemaSignals))) {
+      return result(AssistantIntent.recommend, withTeam: false);
     }
 
     final hasChannelWord = norm.contains('قناه') || norm.contains('channel');

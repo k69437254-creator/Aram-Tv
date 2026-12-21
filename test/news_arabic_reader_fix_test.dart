@@ -93,7 +93,7 @@ void main() {
       final screen =
           File('lib/presentation/assistant/aram_assistant_screen.dart')
               .readAsStringSync();
-      expect(screen, contains('جاري الكتابة'));
+      expect(screen, contains('دا يكتب'));
       expect(screen, contains('أعرف كل أقسام التطبيق'));
       expect(screen, isNot(contains('padding.bottom + 96')));
     });

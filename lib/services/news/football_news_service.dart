@@ -6,7 +6,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
 
+import '../sports/notification_clubs.dart';
 import 'news_arabic_text.dart';
+
+export '../sports/notification_clubs.dart'
+    show
+        NotificationClub,
+        defaultNewsNotificationClubKeys,
+        notificationClubByKey,
+        notificationClubs,
+        selectedNotificationClubs,
+        unselectedNotificationClubs;
 
 /// خبر كرة قدم عربي واحد من خلاصة RSS رسمية/عامة لصحيفة رياضية عربية.
 /// يظهر جاهزاً بالعربية كما نشره المصدر؛ لا ترجمة ولا نص أجنبي خام.
@@ -446,15 +456,25 @@ class FootballNewsFilter {
       isRelevant(item) && item.isArabicReady && item.imageCandidates.isNotEmpty;
 }
 
-/// تفضيلات إشعارات الأخبار المحفوظة محلياً.
+/// تفضيلات إشعارات الأخبار المحفوظة محلياً: مفعّلة افتراضياً
+/// تلقائياً عن برشلونة وريال مدريد فقط، والمستخدم يضيف أندية أخرى
+/// أو يحذف منها من الإعدادات. خبر لا يذكر نادياً مختاراً لا يُشعَر.
 class FootballNewsPrefs {
   const FootballNewsPrefs({
-    this.notificationsEnabled = false,
-    this.scope = 'all', // all | real | barca | major
+    this.notificationsEnabled = true,
+    this.scope = 'clubs', // clubs | all | real | barca | major (قديم)
+    this.clubKeys = defaultNewsNotificationClubKeys,
   });
 
   final bool notificationsEnabled;
+
+  /// نطاق قديم محفوظ من صيغة سابقة؛ 'clubs' تعني الاعتماد على
+  /// [clubKeys]. القيم القديمة تبقى مفهومة حتى لا تنكسر اختيارات
+  /// أو اختبارات قائمة، لكن واجهة الإعدادات تكتب 'clubs' دائماً.
   final String scope;
+
+  /// مفاتيح الأندية المختارة من كتالوج الإشعارات.
+  final Set<String> clubKeys;
 
   bool accepts(FootballNewsItem item) {
     if (!notificationsEnabled) return false;
@@ -465,16 +485,98 @@ class FootballNewsPrefs {
         return item.isBarcelona;
       case 'major':
         return !item.isRealMadrid && !item.isBarcelona;
-      default:
+      case 'all':
         return true;
+      default:
+        if (clubKeys.isEmpty) return false;
+        final text = '${item.title} ${item.summary} ${item.link}'.toLowerCase();
+        return notificationClubs.any(
+            (club) => clubKeys.contains(club.key) && club.mentionsInText(text));
     }
   }
 
-  FootballNewsPrefs copyWith({bool? notificationsEnabled, String? scope}) =>
+  FootballNewsPrefs copyWith({
+    bool? notificationsEnabled,
+    String? scope,
+    Set<String>? clubKeys,
+  }) =>
       FootballNewsPrefs(
         notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
         scope: scope ?? this.scope,
+        clubKeys: clubKeys ?? this.clubKeys,
       );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'enabled': notificationsEnabled,
+        'scope': scope,
+        'clubs': clubKeys.toList(),
+        'clubsVersion': 2,
+      };
+
+  /// قراءة المحفوظ مع ترحيل الصيغة القديمة: نطاق «الكل/الدوريات
+  /// الكبرى» يصبح برشلونة وريال مدريد فقط كما هو الافتراضي الجديد،
+  /// ونطاق نادٍ واحد يبقى ذلك النادي. تعطيل صريح محفوظ يُحترم.
+  static FootballNewsPrefs fromJson(Object? raw) {
+    if (raw is! Map) return const FootballNewsPrefs();
+    if (raw['clubsVersion'] == 2) {
+      final clubs = raw['clubs'] is List
+          ? (raw['clubs'] as List).map((e) => e.toString()).toSet()
+          : <String>{};
+      return FootballNewsPrefs(
+        notificationsEnabled: raw['enabled'] != false,
+        clubKeys: clubs,
+      );
+    }
+    final scope = (raw['scope'] ?? 'all').toString();
+    return FootballNewsPrefs(
+      notificationsEnabled: raw['enabled'] == true,
+      clubKeys: switch (scope) {
+        'real' => const <String>{'real madrid'},
+        'barca' => const <String>{'barcelona'},
+        _ => defaultNewsNotificationClubKeys,
+      },
+    );
+  }
+}
+
+/// صياغة إشعار الخبر: «خبر: نص الخبر» فقط، بلا اسم مصدر ولا أي
+/// سياق آخر فوق العنوان.
+({String title, String body}) formatNewsNotification(FootballNewsItem item) {
+  final headline = item.displayTitle.trim();
+  return (title: 'خبر: $headline', body: '');
+}
+
+/// اختيار ما يُشعَر من الأخبار الطازجة دون إغراق: أندية المستخدم
+/// فقط، أخبار حديثة فقط (لا إشعار عن خبر قديم ظهر متأخراً في
+/// القائمة)، بلا تكرار العنوان نفسه من أكثر من مصدر، وبحد أقصى
+/// ثلاثة إشعارات في الدفعة الواحدة.
+List<FootballNewsItem> selectNewsNotifications(
+  List<FootballNewsItem> fresh,
+  FootballNewsPrefs prefs, {
+  DateTime? now,
+  int maxCount = 3,
+}) {
+  if (!prefs.notificationsEnabled || maxCount <= 0) {
+    return const <FootballNewsItem>[];
+  }
+  final reference = now ?? DateTime.now();
+  final seenTitles = <String>{};
+  final selected = <FootballNewsItem>[];
+  for (final item in fresh) {
+    if (selected.length >= maxCount) break;
+    if (!prefs.accepts(item)) continue;
+    if (item.displayTitle.trim().isEmpty) continue;
+    if (reference.difference(item.publishedAt) > const Duration(hours: 6)) {
+      continue;
+    }
+    final titleKey = item.displayTitle
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+        .trim();
+    if (!seenTitles.add(titleKey)) continue;
+    selected.add(item);
+  }
+  return selected;
 }
 
 class FootballNewsService {
@@ -578,13 +680,7 @@ class FootballNewsService {
     if (cached != null) return cached;
     var result = const FootballNewsPrefs();
     try {
-      final raw = _settings.get(_prefsKey);
-      if (raw is Map) {
-        result = FootballNewsPrefs(
-          notificationsEnabled: raw['enabled'] == true,
-          scope: (raw['scope'] ?? 'all').toString(),
-        );
-      }
+      result = FootballNewsPrefs.fromJson(_settings.get(_prefsKey));
     } catch (_) {}
     _prefsCache = result;
     return result;
@@ -592,10 +688,7 @@ class FootballNewsService {
 
   Future<void> savePrefs(FootballNewsPrefs value) async {
     _prefsCache = value;
-    await _settings.put(_prefsKey, <String, dynamic>{
-      'enabled': value.notificationsEnabled,
-      'scope': value.scope,
-    });
+    await _settings.put(_prefsKey, value.toJson());
   }
 
   /// إعجاب المستخدم بالخبر (قلب) محفوظ محلياً لكل خبر. يُقرأ من
@@ -1490,14 +1583,14 @@ class FootballNewsService {
 
   Future<void> _notifyFresh(List<FootballNewsItem> fresh) async {
     final current = prefs;
-    if (!current.notificationsEnabled) return;
-    for (final item in fresh.where(current.accepts).take(5)) {
+    for (final item in selectNewsNotifications(fresh, current)) {
+      final text = formatNewsNotification(item);
       try {
         await _channel
             .invokeMethod<bool>('showNewsNotification', <String, dynamic>{
           'id': item.id.hashCode & 0x7fffffff,
-          'title': '${item.source} • أخبار كرة القدم',
-          'body': item.displayTitle,
+          'title': text.title,
+          'body': text.body,
         });
       } catch (_) {
         // المنصة قد لا تدعم القناة (تلفاز/اختبار)؛ الخبر يبقى في القسم.

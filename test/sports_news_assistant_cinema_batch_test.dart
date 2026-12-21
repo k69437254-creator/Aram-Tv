@@ -48,7 +48,8 @@ void main() {
             .accepts(barca),
         isTrue,
       );
-      expect(const FootballNewsPrefs().accepts(barca), isFalse);
+      // إشعارات الأخبار مفعّلة افتراضياً عن برشلونة وريال مدريد.
+      expect(const FootballNewsPrefs().accepts(barca), isTrue);
     });
   });
 

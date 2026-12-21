@@ -42,6 +42,14 @@ extension _AssistantContext on AramAssistantService {
     'قصتها',
     'تفاصيله',
     'تفاصيلها',
+    'رشح',
+    'اقترح',
+    'انصحني',
+    'ارسل',
+    'ابعث',
+    'جيب',
+    'غيره',
+    'غيرها',
     'هو',
     'هي',
     'the',
@@ -70,8 +78,26 @@ extension _AssistantContext on AramAssistantService {
   /// متابعات تُحل من آخر موضوع حقيقي قبل أي تصنيف/بحث جديد.
   /// طلبات الصورة تذهب لمسار الصورة الذي يحل ضمائرها بنفسه.
   Future<AssistantReply?> _contextFollowUpReply(String q, String norm) async {
-    if (_containsAny(norm, const ['صوره', 'ارسم', 'بوستر', 'ملصق'])) {
+    if (_containsAny(
+        norm, const ['صوره', 'ارسم', 'بوستر', 'ملصق', 'صمم لي', 'بطاقه'])) {
       return null;
+    }
+
+    // «غيره/واحد ثاني» بعد ترشيح: ترشيح جديد بنفس القسم والنوع،
+    // دون تكرار ما رشحناه قبل.
+    if (_lastRecommendCategory != null &&
+        _containsAny(norm, const [
+          'غيره',
+          'غيرها',
+          'واحد ثاني',
+          'وحده ثانيه',
+          'رشح ثاني',
+          'بدله',
+          'بدلها',
+          'ما عجبني',
+          'مو عاجبني',
+        ])) {
+      return _recommendReply(norm, again: true);
     }
 
     // شرح قصة عمل: صريحاً أو بضمير أو باسم عام («الأنمي»).
@@ -119,8 +145,8 @@ extension _AssistantContext on AramAssistantService {
         return AssistantReply(
           text: fact.scorers.isEmpty
               ? 'نتيجة ${fact.scoreLine} مؤكدة من ${fact.sourceLabel}، '
-                  'لكن المصدر لم يذكر مسجلي الأهداف عندي الآن، '
-                  'فلن أخترع أسماء.'
+                  'بس المصدر ما ذكر مسجلي الأهداف عندي هسه، '
+                  'فما راح أخترع أسماء.'
               : 'مسجلو أهداف ${fact.homeTeam} × ${fact.awayTeam} '
                   '(${fact.homeScore}-${fact.awayScore}): '
                   '${fact.scorers.join('، ')}.\n'
@@ -135,8 +161,8 @@ extension _AssistantContext on AramAssistantService {
       final work = _lastCinemaWork;
       if (_lastSubject == _AssistantSubject.work && work != null) {
         return AssistantReply(
-            text: 'اسمها «${work.displayTitle}» — العمل الذي وجدته لك '
-                'قبل قليل في السينما.');
+            text: 'اسمها «${work.displayTitle}» — العمل اللي لكيته لك '
+                'قبل شوية بالسينما.');
       }
       final channel = _lastChannel;
       if (channel != null) {
@@ -215,9 +241,9 @@ extension _AssistantContext on AramAssistantService {
       if (lastWork != null) return _workStoryFor(lastWork);
       return AssistantReply(
         text: _pick('whichWorkStory', const <String>[
-          'عن أي عمل تريد القصة؟ اكتب اسمه — فيلم أو مسلسل أو أنمي — '
-              'وسأشرح قصته من بياناته في التطبيق.',
-          'لم نذكر عملاً بعد في كلامنا. قل لي اسم العمل وسأشرح قصته.',
+          'عن يا عمل تريد القصة؟ اكتب اسمه — فيلم أو مسلسل أو أنمي — '
+              'وراح أشرح قصته من بياناته بالتطبيق.',
+          'بعدنا ما ذكرنا عملاً بكلامنا. گول لي اسم العمل وأشرح قصته.',
         ]),
       );
     }
@@ -238,14 +264,14 @@ extension _AssistantContext on AramAssistantService {
     }
     if (result.brokenTitle != null) {
       return AssistantReply(
-        text: 'وجدت «${result.brokenTitle}» في التطبيق لكن مصدر تشغيله '
-            'لم يعمل عند فحصه الآن، فلم أشرح قصة عمل آخر بدلاً عنه. '
-            'جرّب لاحقاً أو اطلب عملاً آخر.',
+        text: 'لكيت «${result.brokenTitle}» بالتطبيق بس مصدر تشغيله '
+            'ما اشتغل من فحصته هسه، فما راح أشرح قصة عمل ثاني بداله. '
+            'جرّب لاحقاً أو اطلب عملاً ثانياً.',
       );
     }
     return AssistantReply(
-      text: 'بحثت في سينما التطبيق عن «$phrase» ولم أجده حالياً، '
-          'فلن أشرح قصة عمل مختلف. تأكد من الاسم أو جرّب صيغة أخرى.',
+      text: 'دوّرت بسينما التطبيق عن «$phrase» وما لكيته هسه، '
+          'فما راح أشرح قصة عمل مختلف. تأكد من الاسم أو جرّب صيغة ثانية.',
     );
   }
 
@@ -278,11 +304,12 @@ extension _AssistantContext on AramAssistantService {
       try {
         final text = _sanitize(await _pool
             .generateText(
-              'اشرح باختصار وبالعربية قصة العمل «${work.displayTitle}» '
+              'اشرح باختصار وباللهجة العراقية فقط (بلا فصحى ثقيلة '
+              'وبلا كلمات شامية أو مصرية) قصة العمل «${work.displayTitle}» '
               '(${work.category.labelAr}'
               '${work.year == null ? '' : '، ${work.year}'}) '
-              'دون حرق النهاية، في فقرة أو فقرتين. إن لم تعرف العمل '
-              'بيقين فقل ذلك صراحة ولا تخترع قصة لعمل آخر.',
+              'دون ما تحرق النهاية، بفقرة أو فقرتين. إذا ما تعرف العمل '
+              'بيقين گول هالشي صراحة ولا تخترع قصة لعمل ثاني.',
             )
             .timeout(const Duration(seconds: 10)));
         if (text.isNotEmpty &&
@@ -297,11 +324,167 @@ extension _AssistantContext on AramAssistantService {
       }
     }
     return AssistantReply(
-      text: 'العمل الذي تقصده هو «${work.displayTitle}» ($meta)، وهو '
-          'موجود في التطبيق وتحققت من مصدره، لكن بياناته عندي لا تحمل '
-          'ملخص قصة الآن فلن أخترع لك واحداً. افتحه من الزر وستجد '
-          'تفاصيله في صفحة العمل.',
+      text: 'العمل اللي تقصده هو «${work.displayTitle}» ($meta)، وهو '
+          'موجود بالتطبيق وتحققت من مصدره، بس بياناته عندي ما بيها '
+          'ملخص قصة هسه فما راح أخترع لك واحداً. افتحه من الزر وراح تلكى '
+          'تفاصيله بصفحة العمل.',
       actions: <AssistantAction>[action],
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // الترشيح: من مكتبة التطبيق فعلاً وبرابط متحقق منه، لا من ذاكرة.
+  // ------------------------------------------------------------------
+
+  /// نوع/مزاج مذكور في الطلب ← مصطلحات تصنيف تُطابق بيانات العمل.
+  ({List<String> terms, String label})? _genreFromNorm(String norm) {
+    const genres = <(List<String>, List<String>, String)>[
+      (['اكشن', 'حماسي', 'قتال', 'ضرب'], ['action', 'اكشن', 'حركة'], 'أكشن'),
+      (
+        ['كوميدي', 'كوميديا', 'يضحك', 'ضحك', 'خفيف'],
+        ['comedy', 'كوميديا', 'كوميدي'],
+        'كوميدي'
+      ),
+      (['رعب', 'يخوف', 'مخيف', 'مرعب'], ['horror', 'رعب'], 'رعب'),
+      (['رومانسي', 'غرامي', 'قصه حب'], ['romance', 'رومانسي'], 'رومانسي'),
+      (
+        ['خيال علمي', 'فضاء'],
+        ['science fiction', 'sci-fi', 'خيال علمي'],
+        'خيال علمي'
+      ),
+      (['مغامرات', 'مغامره'], ['adventure', 'مغامرات'], 'مغامرات'),
+      (['جريمه', 'عصابات', 'مافيا'], ['crime', 'جريمة'], 'جريمة'),
+      (
+        ['غموض', 'تشويق', 'اثاره', 'غامض'],
+        ['thriller', 'mystery', 'غموض', 'إثارة'],
+        'غموض وتشويق'
+      ),
+      (['عائلي', 'اطفال'], ['family', 'عائلي'], 'عائلي'),
+      (
+        ['تاريخي', 'حربي', 'حرب'],
+        ['history', 'war', 'تاريخي', 'حربي'],
+        'تاريخي'
+      ),
+      (['فانتازيا', 'خيالي', 'سحر'], ['fantasy', 'فانتازيا'], 'فانتازيا'),
+      (['حزين', 'يبكي', 'مؤثر', 'دراما'], ['drama', 'دراما'], 'دراما'),
+    ];
+    for (final (signals, terms, label) in genres) {
+      if (_containsAny(norm, signals)) return (terms: terms, label: label);
+    }
+    return null;
+  }
+
+  CinemaCategory _recommendCategory(String norm, {bool again = false}) {
+    if (_containsAny(norm, const ['انمي', 'anime'])) {
+      return CinemaCategory.anime;
+    }
+    if (_containsAny(norm, const ['كرتون', 'cartoon'])) {
+      return CinemaCategory.cartoon;
+    }
+    if (_containsAny(norm, const ['دراما اسيويه', 'اسيوي'])) {
+      return CinemaCategory.asianDrama;
+    }
+    if (_containsAny(norm, const ['مسلسل', 'series'])) {
+      return CinemaCategory.series;
+    }
+    if (_containsAny(norm, const ['فيلم', 'فلم', 'movie', 'film'])) {
+      return CinemaCategory.movie;
+    }
+    if (again && _lastRecommendCategory != null) {
+      return _lastRecommendCategory!;
+    }
+    return CinemaCategory.movie;
+  }
+
+  String _categorySingular(CinemaCategory category) => switch (category) {
+        CinemaCategory.movie => 'فيلم',
+        CinemaCategory.series => 'مسلسل',
+        CinemaCategory.anime => 'أنمي',
+        CinemaCategory.cartoon => 'كرتون',
+        CinemaCategory.asianDrama => 'دراما آسيوية',
+      };
+
+  /// «رشح لي فلم أكشن»: عمل موجود بالمكتبة، رابطه اشتغل عند فحصه
+  /// هسه، وزر فتحه وسبب ترشيح قصير من بياناته الحقيقية.
+  Future<AssistantReply> _recommendReply(String norm,
+      {bool again = false}) async {
+    final category = _recommendCategory(norm, again: again);
+    final genre = _genreFromNorm(norm);
+    final genreTerms =
+        genre?.terms ?? (again ? _lastRecommendGenreTerms : const <String>[]);
+    final genreLabel =
+        genre?.label ?? (again ? _lastRecommendGenreLabel : null);
+    final result = await _cinemaFinder.recommend(
+      category: category,
+      genreTerms: genreTerms,
+      excludeTitles: <String>{
+        ..._recommendedTitles,
+        if (_lastCinemaWork != null) _lastCinemaWork!.displayTitle,
+      },
+    );
+    final work = result.work;
+    if (work == null) {
+      if (result.genreUnavailable && genreLabel != null) {
+        return AssistantReply(
+          text: _pick('recommendGenreMiss', <String>[
+            'دوّرت بمكتبة التطبيق عن ${_categorySingular(category)} '
+                '$genreLabel رابطه شغال، وما لكيت واحداً أگدر أأكد '
+                'تصنيفه ورابطه هسه، فما راح أرشح لك شيئاً من خارج '
+                'المكتبة ولا رابطاً ميتاً. تريد أرشح لك أي '
+                '${_categorySingular(category)} متوفر، لو نوع ثاني؟',
+            'بصراحة: ما ظهر عندي ${_categorySingular(category)} '
+                '$genreLabel مؤكد التصنيف والرابط بالمكتبة هاللحظة. '
+                'گول لي نوع ثاني، أو أرشح لك من المتوفر فعلاً.',
+          ]),
+        );
+      }
+      return AssistantReply(
+        text: _pick('recommendMiss', <String>[
+          'دوّرت بمكتبة التطبيق هسه وما لكيت ${_categorySingular(category)} '
+              'رابطه شغال أگدر أرشحه لك بثقة، فما راح أخترع اسماً من '
+              'عندي. جرّب بعد شوية، أو گول لي قسم ثاني.',
+          'هاللحظة ما گدرت أتحقق من رابط أي ${_categorySingular(category)} '
+              'بالمكتبة، والترشيح عندي لازم يكون متوفراً وشغالاً فعلاً. '
+              'أعد الطلب بعد قليل.',
+        ]),
+      );
+    }
+    _recommendedTitles.add(work.displayTitle);
+    _lastRecommendCategory = category;
+    _lastRecommendGenreTerms = genreTerms;
+    _lastRecommendGenreLabel = genreLabel;
+    _lastCinemaWork = work;
+    _lastCinemaSeason = null;
+    _lastCinemaEpisode = null;
+    _lastWorkQuery = work.displayTitle;
+    _lastChannel = null;
+    _lastSubject = _AssistantSubject.work;
+    final reasonParts = <String>[
+      if (genreLabel != null) 'تصنيفه $genreLabel مثل ما طلبت',
+      if (work.genres.isNotEmpty && genreLabel == null)
+        'من نوع ${work.genres.take(2).join(' و')}',
+      if (work.rating != null)
+        'تقييمه ${work.rating!.toStringAsFixed(1)} بالمكتبة',
+      if (work.year != null) 'من سنة ${work.year}',
+    ];
+    final reason = reasonParts.isEmpty
+        ? 'موجود بمكتبة التطبيق ورابطه شغال'
+        : reasonParts.join('، ');
+    return AssistantReply(
+      text: _pick('recommendFound', <String>[
+        'رشحت لك «${work.displayTitle}» — $reason، وتحققت من رابطه '
+            'هسه وهو شغال. اضغط الزر وافتحه مباشرة، وإذا ما عجبك گول '
+            '«غيره» وأرشح لك واحداً ثانياً.',
+        'خوش اختيار أجهزه لك: «${work.displayTitle}» — $reason، '
+            'ورابطه متحقق منه وشغال هسه. هذا زر فتحه، و«غيره» تجيب '
+            'لك ترشيحاً ثانياً.',
+      ]),
+      actions: <AssistantAction>[
+        AssistantAction(
+          label: 'فتح ${work.displayTitle}',
+          cinemaWork: work,
+        ),
+      ],
     );
   }
 
@@ -316,6 +499,15 @@ extension _AssistantContext on AramAssistantService {
     for (final word in const <String>[
       'لا اقصد',
       'اقصد',
+      'علمني',
+      'اشرح لي',
+      'اشرحلي',
+      'اشرح',
+      'كيف',
+      'شلون',
+      'خطوات',
+      'طريقه',
+      'طريقة',
       'ارسل لي',
       'ابعث لي',
       'ارسل',
@@ -401,7 +593,7 @@ extension _AssistantContext on AramAssistantService {
               news.displaySummary.length > 160
                   ? '${news.displaySummary.substring(0, 160).trim()}…'
                   : news.displaySummary,
-            'المصدر: ${news.source} في قسم الأخبار',
+            'المصدر: ${news.source} بقسم الأخبار',
           ],
           logoUrl: news.imageUrl,
           honestLabel: _localCardLabel,
@@ -425,7 +617,29 @@ extension _AssistantContext on AramAssistantService {
           subject: 'بطاقة مباراة ${team.arabicName} القادمة');
     }
 
-    // 6) صورة قسم من أقسام التطبيق.
+    // 6) صورة ميزة/موضوع في التطبيق بخطواته الحقيقية: صريحاً
+    //    («صورة لربط التلفاز») أو بضمير من السياق («كيف اربطه
+    //    علمني ارسل صورة» بعد حديث الربط). العنوان هو الموضوع
+    //    المحلول وخطواته، لا نص طلب المستخدم أبداً.
+    final topic = _topicFromNorm(norm) ??
+        ((_hasWord(norm,
+                    const ['لها', 'له', 'عليها', 'عليه', 'اربطه', 'اربطها']) ||
+                _containsAny(
+                    norm, const ['علمني', 'شلون اسويها', 'كيف اسويها']))
+            ? _lastAppTopic
+            : null);
+    final topicCard = _topicCard(topic);
+    if (topicCard != null) {
+      _lastAppTopic = topic;
+      _lastSubject = _AssistantSubject.appTopic;
+      return _cardReply(
+        topicCard,
+        subject: 'بطاقة شرح ${topicCard.title} في تطبيق Aram TV: '
+            '${topicCard.detailLines.join('؛ ')}',
+      );
+    }
+
+    // 7) صورة قسم من أقسام التطبيق.
     const sections = <String, (String, String)>{
       'سينما': ('السينما', 'أفلام ومسلسلات وأنمي وكرتون ودراما آسيوية'),
       'اخبار': ('الأخبار', 'أخبار كرة القدم العربية وتتحدث كل دقيقة'),
@@ -450,9 +664,13 @@ extension _AssistantContext on AramAssistantService {
       }
     }
 
-    // 7) موضوع حر: عنوان البطاقة هو الموضوع نفسه («ملعب كرة قدم»)،
+    // 8) موضوع عن التطبيق بوصفه («ملعب كرة قدم»، «شعار التطبيق»):
+    //    عنوان البطاقة هو الموضوع المحلول مع محتوى حقيقي عن التطبيق،
     //    لا «ارسم صورة ملعب كرة قدم». وضمير وحده بلا سياق يُسأل عنه.
-    final subject = phrase.replaceAll(RegExp(r'^(ل|عن|في)\s+'), '').trim();
+    final subject = phrase
+        .replaceAll(RegExp(r'^(ل|عن|في)\s+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     if (subject.isEmpty ||
         _hasWord(subject, const ['لها', 'له', 'عليها', 'عليه']) &&
             subject.split(' ').length <= 2) {
@@ -460,22 +678,119 @@ extension _AssistantContext on AramAssistantService {
       if (contextCard != null) return contextCard;
       return AssistantReply(
         text: _pick('imageWhich', const <String>[
-          'صورة لأي شيء بالضبط؟ قل لي الموضوع — نتيجة فريق، قناة، '
-              'فيلم، أو أي وصف — وسأصممها لك من بياناته الحقيقية.',
-          'حدّد لي موضوع الصورة وسأجهزها فوراً: نتيجة؟ قناة؟ عمل؟ '
-              'أم وصف حر؟',
+          'صورة لشنو بالضبط؟ گول لي الموضوع — نتيجة فريق، قناة، '
+              'فيلم، أو ميزة بالتطبيق مثل ربط التلفاز — وأصممها لك '
+              'من بياناته الحقيقية.',
+          'حدّد لي موضوع الصورة وأجهزها هسه: نتيجة؟ قناة؟ عمل؟ '
+              'لو خطوات ميزة بالتطبيق؟',
         ]),
       );
     }
-    return _cardReply(
-      AssistantImageCardData(
-        kind: AssistantImageKind.generic,
-        title: subject,
-        subtitle: 'بطاقة من وصفك',
-        honestLabel: _localCardLabel,
-      ),
-      subject: subject,
+
+    // موضوع يخص التطبيق وأقسامه ورياضته وسينماه: بطاقة غنية حقيقية.
+    if (_isAppImageSubject(subject)) {
+      return _cardReply(
+        AssistantImageCardData(
+          kind: AssistantImageKind.generic,
+          title: subject,
+          subtitle: 'Aram TV',
+          detailLines: _appSubjectDetailLines(subject),
+          honestLabel: _localCardLabel,
+        ),
+        subject: 'بطاقة $subject في تطبيق Aram TV للرياضة والسينما',
+      );
+    }
+
+    // عنوان عمل بلا كلمة فيلم/مسلسل («صورة افتار»): إن كان بالمكتبة
+    // فعلاً ورابطه شغال فهو عن التطبيق وبطاقته من بياناته.
+    if (subject.split(' ').length <= 5) {
+      final result = await _cinemaFinder.find(CinemaRequest(title: subject));
+      final work = result.work;
+      if (work != null) {
+        _lastCinemaWork = work;
+        _lastWorkQuery = subject;
+        _lastSubject = _AssistantSubject.work;
+        return _cardReply(_workCard(work), subject: _workSubject(work));
+      }
+    }
+
+    // خارج التطبيق: رفض لطيف بالعراقية وبديل عن التطبيق، بلا بطاقة
+    // مكتوب عليها نص الطلب وبلا توليد يستهلك الحصة.
+    return AssistantReply(
+      text: _pick('imageOutsideApp', <String>[
+        'هاي الصورة خارج التطبيق، وأنا أصمم بس صوراً عن Aram TV حتى '
+            'تطلع حقيقية ومفيدة إلك. تريد بدلها بطاقة خطوات ربط '
+            'التلفاز، لو نتيجة فريقك، لو قسم من أقسام التطبيق؟ گول '
+            'لي وأصممها هسه.',
+        'ما أگدر أصمم «$subject» لأنها مو عن التطبيق، وشغلي هنا '
+            'صور Aram TV الحقيقية: نتيجة، قناة، فيلم من المكتبة، أو '
+            'شرح ميزة مثل التفعيل وربط التلفاز. اختر وحدة وأجهزها لك.',
+      ]),
     );
+  }
+
+  /// هل الموضوع الحر يخص التطبيق فعلاً (أقسامه/رياضته/سينماه/ميزاته)؟
+  bool _isAppImageSubject(String subject) => _containsAny(subject, const [
+        'تطبيق',
+        'ارام',
+        'aram',
+        'ملعب',
+        'كره قدم',
+        'كرة قدم',
+        'مباراه',
+        'رياضه',
+        'قناه',
+        'قنوات',
+        'بث',
+        'سينما',
+        'فيلم',
+        'فلم',
+        'مسلسل',
+        'انمي',
+        'كرتون',
+        'جدول',
+        'اخبار',
+        'اعدادات',
+        'تلفاز',
+        'تلفزيون',
+        'ريموت',
+        'شعار',
+        'واجهه',
+        'مساعد',
+        'مشغل',
+        'تنزيل',
+        'تفعيل',
+        'اشتراك',
+        'مفضله',
+        'تعليق',
+        'استوديو',
+        'اعلانات',
+        'شاشه',
+        'هاتف',
+      ]);
+
+  List<String> _appSubjectDetailLines(String subject) {
+    if (_containsAny(subject, const ['ملعب', 'كره', 'مباراه', 'رياضه'])) {
+      return const <String>[
+        'قسم رياضة: البث المباشر وجدول المباريات والأخبار',
+        'اسألني عن فريقك وأجيب لك مباراته القادمة وقناتها الناقلة',
+        'ونتائج المباريات ومسجليها من جدول التطبيق',
+      ];
+    }
+    if (_containsAny(
+        subject, const ['سينما', 'فيلم', 'فلم', 'مسلسل', 'انمي', 'كرتون'])) {
+      return const <String>[
+        'قسم السينما: أفلام ومسلسلات وأنمي وكرتون ودراما آسيوية',
+        'اختيار الموسم والحلقة قبل التشغيل، ومفضلة وتنزيلات',
+        'گول لي اسم عمل وأتحقق من رابطه وأفتحه لك',
+      ];
+    }
+    return const <String>[
+      'Aram TV: رياضة وسينما ومساعد بمكان واحد',
+      'رياضة: بث مباشر وجدول مباريات وأخبار كرة قدم عربية',
+      'سينما: أفلام ومسلسلات وأنمي بتنزيلات ومفضلة',
+      'والمساعد أنا: أوصلك لأي قناة أو مباراة أو فيلم',
+    ];
   }
 
   /// بطاقة آخر موضوع معروف عند ضمير وحده («ارسل صورة لها»).
@@ -500,6 +815,14 @@ extension _AssistantContext on AramAssistantService {
           return _cardReply(await _matchCard(team),
               subject: 'بطاقة مباراة ${_lastMatchLabel ?? team.arabicName}');
         }
+      case _AssistantSubject.appTopic:
+        final card = _topicCard(_lastAppTopic);
+        if (card != null) {
+          return _cardReply(card,
+              subject: 'بطاقة شرح ${card.title} في تطبيق Aram TV: '
+                  '${card.detailLines.join('؛ ')}');
+        }
+        return null;
       case _AssistantSubject.news:
       case _AssistantSubject.section:
       case null:
@@ -517,10 +840,10 @@ extension _AssistantContext on AramAssistantService {
       fact = await _facts.resultFor(explicitTeam);
       if (fact == null) {
         return AssistantReply(
-          text: 'بحثت في جدول مباريات التطبيق وفي ESPN عن نتيجة '
-              '${explicitTeam.arabicName} لليوم وأمس ولم أجد مباراة '
-              'مسجلة، فلن أصمم بطاقة نتيجة بأرقام مخترعة. '
-              'اسألني عن مباراته القادمة إن أردت بطاقتها.',
+          text: 'دوّرت بجدول مباريات التطبيق وبـESPN عن نتيجة '
+              '${explicitTeam.arabicName} لليوم وأمس وما لكيت مباراة '
+              'مسجلة، فما راح أصمم بطاقة نتيجة بأرقام مخترعة. '
+              'اسألني عن مباراته القادمة إذا تريد بطاقتها.',
         );
       }
     } else {
@@ -531,10 +854,10 @@ extension _AssistantContext on AramAssistantService {
       if (fact == null) {
         return AssistantReply(
           text: _pick('imageResultWhich', const <String>[
-            'نتيجة أي فريق؟ لم نتحدث عن نتيجة بعد في كلامنا. قل لي '
-                'اسم الفريق وسأجلب نتيجته المؤكدة وأصمم بطاقتها.',
-            'أي نتيجة تقصد؟ اذكر الفريق وسأتحقق من نتيجته أولاً ثم '
-                'أصمم لك بطاقتها الحقيقية.',
+            'نتيجة أي فريق؟ بعدنا ما حچينا عن نتيجة بكلامنا. گول لي '
+                'اسم الفريق وراح أجيب نتيجته المؤكدة وأصمم بطاقتها.',
+            'أي نتيجة تقصد؟ اذكر الفريق وراح أتحقق من نتيجته أولاً وبعدين '
+                'أصمم لك بطاقتها الحقيقية هسه.',
           ]),
         );
       }
@@ -552,10 +875,10 @@ extension _AssistantContext on AramAssistantService {
 
   AssistantImageCardData _resultCard(SportsResultFact fact) {
     final stateLabel = fact.state == 'live'
-        ? 'مباشرة الآن${fact.clockLabel == null || fact.clockLabel!.isEmpty ? '' : ' (${fact.clockLabel})'}'
+        ? 'مباشرة هسه${fact.clockLabel == null || fact.clockLabel!.isEmpty ? '' : ' (${fact.clockLabel})'}'
         : fact.state == 'finished'
             ? 'انتهت المباراة'
-            : 'لم تبدأ بعد';
+            : 'بعدها ما بدت';
     return AssistantImageCardData(
       kind: AssistantImageKind.match,
       // العنوان هو النتيجة نفسها، لا عبارة طلب المستخدم.
@@ -570,11 +893,11 @@ extension _AssistantContext on AramAssistantService {
       detailLines: <String>[
         if (fact.hasScore)
           fact.scorers.isEmpty
-              ? 'المسجلون: غير مذكورين في المصدر الآن'
+              ? 'المسجلون: مو مذكورين بالمصدر هسه'
               : 'المسجلون: ${fact.scorers.join('، ')}',
         if (!fact.hasScore) _whenLabel(fact.kickoffUtc),
         if (fact.conflictNote != null) fact.conflictNote!,
-        'المصدر: ${fact.sourceLabel}، جُلبت '
+        'المصدر: ${fact.sourceLabel}، انجلبت '
             '${_timeLabel(fact.fetchedAt.toLocal())}',
       ],
       honestLabel: _localCardLabel,
@@ -600,7 +923,7 @@ extension _AssistantContext on AramAssistantService {
           if (work.genres.isNotEmpty) work.genres.join('، '),
           if (_lastCinemaSeason != null) 'الموسم $_lastCinemaSeason',
           if (_lastCinemaEpisode != null) 'الحلقة $_lastCinemaEpisode',
-          'مصدر التشغيل: يعمل — تم التحقق منه في التطبيق',
+          'مصدر التشغيل: شغال — تم التحقق منه بالتطبيق',
         ],
         logoUrl: work.posterUrl,
         honestLabel: _localCardLabel,
@@ -656,11 +979,11 @@ extension _AssistantContext on AramAssistantService {
     if (work == null) {
       return AssistantReply(
         text: result.brokenTitle != null
-            ? 'وجدت «${result.brokenTitle}» في التطبيق لكن مصدره لم '
-                'يعمل عند فحصه الآن، فلن أصمم بطاقة لعمل آخر بدلاً عنه.'
-            : 'بحثت في سينما التطبيق عن «$titlePhrase» ولم أجده حالياً، '
-                'فلن أصمم بطاقة بعنوان طلبك بدلاً من عمل حقيقي. '
-                'تأكد من الاسم.',
+            ? 'لكيت «${result.brokenTitle}» بالتطبيق بس مصدره ما '
+                'اشتغل من فحصته هسه، فما راح أصمم بطاقة لعمل ثاني بداله.'
+            : 'دوّرت بسينما التطبيق عن «$titlePhrase» وما لكيته هسه، '
+                'فما راح أصمم بطاقة بعنوان طلبك بدل عمل حقيقي. '
+                'تأكد من الاسم وجرّب مرة ثانية.',
       );
     }
     _lastCinemaWork = work;
@@ -683,8 +1006,8 @@ extension _AssistantContext on AramAssistantService {
         subtitle: where,
         detailLines: <String>[
           works
-              ? 'حالة البث: يعمل — تم التحقق الآن'
-              : 'حالة البث: لم يستجب عند الفحص الآن',
+              ? 'حالة البث: شغال — تم التحقق الآن'
+              : 'حالة البث: لم يستجب من فحصته هسه',
         ],
         logoUrl: channel.logoUrl,
         honestLabel: _localCardLabel,
@@ -735,9 +1058,9 @@ extension _AssistantContext on AramAssistantService {
           subtitle: m.league.isEmpty ? 'مباراة قادمة' : m.league,
           detailLines: <String>[
             _whenLabel(m.kickoffUtc),
-            if (m.scoreText != null) 'النتيجة الحالية: ${m.scoreText}',
+            if (m.scoreText != null) 'النتيجة هسه: ${m.scoreText}',
             if (m.tvChannels.isNotEmpty)
-              'القناة الناقلة بحسب الجدول: ${m.tvChannels.first}',
+              'القناة الناقلة حسب الجدول: ${m.tvChannels.first}',
             'المصدر: جدول مباريات التطبيق',
           ],
           honestLabel: _localCardLabel,
@@ -749,7 +1072,7 @@ extension _AssistantContext on AramAssistantService {
     return AssistantImageCardData(
       kind: AssistantImageKind.match,
       title: team.arabicName,
-      subtitle: 'لا مباراة قادمة مسجلة في جدول التطبيق حالياً',
+      subtitle: 'ماكو مباراة قادمة مسجلة بجدول التطبيق هسه',
       honestLabel: _localCardLabel,
     );
   }
@@ -764,13 +1087,20 @@ extension _AssistantContext on AramAssistantService {
     var finalCard = card;
     var generated = false;
     if (_pool.hasKeys) {
-      final bytes = await _pool.generateImage(
-        'Luxurious dark-gold cinematic artwork for a premium TV app. '
-        'Subject to depict: $subject. '
-        'Depict that subject itself, not any written request. '
-        'Elegant deep black and gold aesthetic, no text, no letters, '
-        'no numbers, no logos, no watermarks.',
-      );
+      // كاش صورة حسب الموضوع المحلول: نفس البطاقة لا تستهلك الحصة مرتين.
+      final cached = _imageCache[subject];
+      final bytes = cached ??
+          await _pool.generateImage(
+            'Luxurious dark-gold cinematic artwork for a premium TV app. '
+            'Subject to depict: $subject. '
+            'Depict that subject itself, not any written request. '
+            'Elegant deep black and gold aesthetic, no text, no letters, '
+            'no numbers, no logos, no watermarks.',
+          );
+      if (cached == null && bytes != null && bytes.isNotEmpty) {
+        if (_imageCache.length >= 12) _imageCache.clear();
+        _imageCache[subject] = bytes;
+      }
       if (bytes != null && bytes.isNotEmpty) {
         generated = true;
         finalCard = AssistantImageCardData(
@@ -789,13 +1119,13 @@ extension _AssistantContext on AramAssistantService {
       text: generated
           ? _pick('imageGenerated', <String>[
               'ولّدت لك صورة بـ Gemini عن «${card.title}» 👇 '
-                  'اضغطها للتكبير، ومن زر المشاركة تستطيع حفظها.',
-              'هذه صورة مولّدة خصيصاً لك عن «${card.title}» 👇',
+                  'اضغطها للتكبير، ومن زر المشاركة تگدر تحفظها.',
+              'هاي صورة مولّدة خصيصاً إلك عن «${card.title}» 👇',
             ])
           : _pick('imageLocal', <String>[
               'صممت لك بطاقة صورة من بيانات «${card.title}» الحقيقية 👇 '
-                  'اضغطها للتكبير أو شاركها للحفظ.',
-              'هذه بطاقة «${card.title}» ببياناتها الحقيقية من التطبيق 👇',
+                  'اضغطها للتكبير أو شاركها حتى تحفظها.',
+              'هاي بطاقة «${card.title}» ببياناتها الحقيقية من التطبيق 👇',
             ]),
       imagePrompt: subject,
       imageCard: finalCard,

@@ -16,8 +16,8 @@ extension _AssistantReplies on AramAssistantService {
         .inDays;
     final time = _timeLabel(local);
     if (dayDiff == 0) return 'اليوم الساعة $time';
-    if (dayDiff == 1) return 'غداً الساعة $time';
-    if (dayDiff == -1) return 'أمس الساعة $time';
+    if (dayDiff == 1) return 'باچر الساعة $time';
+    if (dayDiff == -1) return 'البارحة الساعة $time';
     const weekdays = <String>[
       'الاثنين',
       'الثلاثاء',
@@ -73,9 +73,9 @@ extension _AssistantReplies on AramAssistantService {
       if (loadFailed && feed == null) {
         return AssistantReply(
           text: _pick('matchError', const <String>[
-            'تعذّر جلب جدول المباريات الآن، فلا أريد أخمّن قناة. اسألني '
-                'بعد قليل وسأتحقق من جديد.',
-            'الجدول لم يستجب عندي الآن. جرّب بعد لحظات وسأجلب قناة '
+            'ما گدرت أجيب جدول المباريات هسه، فما أريد أخمّن قناة. اسألني '
+                'بعد شوية وراح أتحقق من جديد.',
+            'الجدول ما استجاب عندي هسه. جرّب بعد لحظات وراح أجيب قناة '
                 'المباراة بتحقق فعلي.',
           ]),
           actions: extra,
@@ -83,12 +83,12 @@ extension _AssistantReplies on AramAssistantService {
       }
       return AssistantReply(
         text: _pick('matchNone', <String>[
-          'بحثت في جدول مباريات التطبيق لليوم والأيام الثلاثة القادمة: '
-              'لا مباراة قادمة مسجلة لـ${team.arabicName} حتى الآن. '
-              'متى ظهرت في الجدول سأجد قناتها الناقلة فوراً.',
-          'لا مباراة قادمة لـ${team.arabicName} في جدول التطبيق خلال '
-              'الأيام الأربعة القادمة، فلا قناة أرشحها لك بلا مباراة. '
-              'اسألني لاحقاً وسأعيد البحث.',
+          'دوّرت بجدول مباريات التطبيق لليوم والأيام الثلاثة الجاية: '
+              'ماكو مباراة قادمة مسجلة لـ${team.arabicName} لحد هسه. '
+              'متى ما ظهرت بالجدول راح ألكى قناتها الناقلة رأساً.',
+          'ماكو مباراة قادمة لـ${team.arabicName} بجدول التطبيق خلال '
+              'الأيام الأربعة الجاية، فماكو قناة أرشحها لك بلا مباراة. '
+              'اسألني لاحقاً وراح أعيد البحث.',
         ]),
         actions: extra,
       );
@@ -109,12 +109,12 @@ extension _AssistantReplies on AramAssistantService {
         found.tvChannels, _channelCatalog());
     if (available.isEmpty) {
       final named = found.tvChannels.isEmpty
-          ? 'ولم يذكر الجدول قناة ناقلة لها بعد'
-          : 'والقناة الناقلة بحسب الجدول: ${found.tvChannels.join('، ')}، '
-              'لكنها غير موجودة ضمن قنوات التطبيق حالياً';
+          ? 'والجدول بعد ما ذكر قناة ناقلة إلها'
+          : 'والقناة الناقلة حسب الجدول: ${found.tvChannels.join('، ')}، '
+              'بس هي مو موجودة ضمن قنوات التطبيق هسه';
       return AssistantReply(
         text:
-            '${live ? 'مباراة جارية الآن' : 'مباراة ${team.arabicName} القادمة'}: '
+            '${live ? 'مباراة جارية هسه' : 'مباراة ${team.arabicName} القادمة'}: '
             '${found.homeTeam} × ${found.awayTeam}$leaguePart، $when، '
             '$named.$sourcePart',
         actions: extra,
@@ -130,10 +130,10 @@ extension _AssistantReplies on AramAssistantService {
     if (working == null) {
       return AssistantReply(
         text:
-            '${live ? 'مباراة جارية الآن' : 'مباراة ${team.arabicName} القادمة'}: '
+            '${live ? 'مباراة جارية هسه' : 'مباراة ${team.arabicName} القادمة'}: '
             '${found.homeTeam} × ${found.awayTeam}$leaguePart، $when، '
-            'وقناتها داخل التطبيق ${available.first.name}، لكن بثها لم '
-            'يستجب عند فحصه الآن فلم أرفق زراً لا يعمل.$sourcePart',
+            'وقناتها داخل التطبيق ${available.first.name}، بس بثها لم '
+            'يستجب من فحصته هسه فما أرفقت زراً ما يشتغل.$sourcePart',
         actions: extra,
       );
     }
@@ -142,13 +142,13 @@ extension _AssistantReplies on AramAssistantService {
     final subtitle = '${found.homeTeam} × ${found.awayTeam}$leaguePart • $when';
     return AssistantReply(
       text: _pick('matchFound', <String>[
-        '${live ? 'المباراة جارية الآن' : 'مباراة ${team.arabicName} القادمة'}: '
+        '${live ? 'المباراة جارية هسه' : 'مباراة ${team.arabicName} القادمة'}: '
             '${found.homeTeam} × ${found.awayTeam}$leaguePart، $when، '
             'وتنقلها داخل التطبيق قناة ${working.name} '
-            '(تحققت من بثها الآن).$sourcePart',
-        'وجدتها لك: ${found.homeTeam} × ${found.awayTeam}$leaguePart، '
-            '$when، على ${working.name} داخل التطبيق، وبثها يعمل بعد '
-            'فحصي الآن.$sourcePart',
+            '(تحققت من بثها هسه).$sourcePart',
+        'لكيتها لك: ${found.homeTeam} × ${found.awayTeam}$leaguePart، '
+            '$when، على ${working.name} داخل التطبيق، وبثها شغال بعد '
+            'ما فحصته هسه.$sourcePart',
       ]),
       actions: <AssistantAction>[
         AssistantAction(label: 'فتح ${working.name}', channel: working),
@@ -172,7 +172,7 @@ extension _AssistantReplies on AramAssistantService {
           .toList();
       if (upcoming.isEmpty) {
         return AssistantReply(
-          text: 'لا مباريات جارية أو قادمة مسجلة في جدول التطبيق لبقية '
+          text: 'ماكو مباريات جارية أو قادمة مسجلة بجدول التطبيق لبقية '
               'اليوم. المصدر: جدول مباريات التطبيق، آخر تحديث '
               '${_timeLabel(feed.savedAt.toLocal())}.',
           actions: _explicitSectionActions(norm),
@@ -180,25 +180,25 @@ extension _AssistantReplies on AramAssistantService {
       }
       final lines = upcoming.map((m) {
         final state =
-            m.status == 'live' ? 'مباشرة الآن' : _whenLabel(m.kickoffUtc);
+            m.status == 'live' ? 'مباشرة هسه' : _whenLabel(m.kickoffUtc);
         final score = m.scoreText == null ? '' : ' (${m.scoreText})';
         return '• ${m.homeTeam} × ${m.awayTeam}$score — $state'
             '${m.league.isEmpty ? '' : ' • ${m.league}'}';
       }).join('\n');
       return AssistantReply(
         text: '${_pick('todayMatches', const <String>[
-              'مباريات اليوم في جدول التطبيق:',
-              'هذا ما عندي في جدول اليوم:',
+              'مباريات اليوم بجدول التطبيق، هاي هي:',
+              'هذا اللي عندي بجدول اليوم:',
             ])}\n$lines\n'
             'المصدر: جدول مباريات التطبيق، آخر تحديث '
             '${_timeLabel(feed.savedAt.toLocal())}. '
-            'اسألني عن فريق بعينه وسأتحقق من قناته الناقلة.',
+            'اسألني عن فريق بعينه وراح أتحقق من قناته الناقلة.',
         actions: _explicitSectionActions(norm),
       );
     } catch (_) {
       return AssistantReply(
-        text: 'تعذّر جلب جدول مباريات اليوم الآن، فلا أخمّن مواعيد. '
-            'جرّب بعد قليل.',
+        text: 'ما گدرت أجيب جدول مباريات اليوم هسه، فما راح أخمّن مواعيد. '
+            'جرّب بعد شوية.',
         actions: _explicitSectionActions(norm),
       );
     }
@@ -217,27 +217,27 @@ extension _AssistantReplies on AramAssistantService {
             matches.where((m) => m.scoreText != null).take(8).toList();
         if (withScore.isEmpty) {
           return AssistantReply(
-            text: 'لا نتائج مسجلة في جدول التطبيق حتى الآن اليوم '
-                '(لا مباراة جارية أو منتهية بنتيجة). آخر تحديث للجدول '
+            text: 'ماكو نتائج مسجلة بجدول التطبيق لحد هسه اليوم '
+                '(ماكو مباراة جارية أو منتهية بنتيجة). آخر تحديث للجدول '
                 '${_timeLabel(feed.savedAt.toLocal())}.',
             actions: extra,
           );
         }
         final lines = withScore.map((m) {
-          final state = m.status == 'live' ? 'مباشرة' : 'انتهت';
+          final state = m.status == 'live' ? 'مباشرة هسه' : 'انتهت';
           return '• ${m.homeTeam} ${m.scoreText} ${m.awayTeam} — $state'
               '${m.league.isEmpty ? '' : ' • ${m.league}'}';
         }).join('\n');
         return AssistantReply(
-          text: 'نتائج اليوم حتى الآن:\n$lines\n'
+          text: 'نتائج اليوم لحد هسه:\n$lines\n'
               'المصدر: جدول مباريات التطبيق، آخر تحديث '
               '${_timeLabel(feed.savedAt.toLocal())}.',
           actions: extra,
         );
       } catch (_) {
         return AssistantReply(
-          text: 'تعذّر جلب نتائج اليوم من جدول التطبيق الآن، فلا أعرض '
-              'أرقاماً غير مؤكدة. جرّب بعد قليل.',
+          text: 'ما گدرت أجيب نتائج اليوم من جدول التطبيق هسه، فما راح أعرض '
+              'أرقاماً مو مؤكدة. جرّب بعد شوية.',
           actions: extra,
         );
       }
@@ -247,12 +247,12 @@ extension _AssistantReplies on AramAssistantService {
     if (fact == null) {
       return AssistantReply(
         text: _pick('resultNone', <String>[
-          'بحثت في جدول مباريات التطبيق وفي ESPN عن نتيجة '
-              '${team.arabicName} لليوم وأمس ولم أجد مباراة مسجلة، '
-              'فلن أخترع لك نتيجة. إن لعب خارج دوريه الأساسي أخبرني '
-              'بالبطولة وسأتحقق منها.',
-          'لا نتيجة مؤكدة عندي لـ${team.arabicName} من جدول التطبيق '
-              'ولا من ESPN لليوم وأمس. اسألني عن مباراته القادمة إن أردت.',
+          'دوّرت بجدول مباريات التطبيق وبـESPN عن نتيجة '
+              '${team.arabicName} لليوم والبارحة وما لكيت مباراة مسجلة، '
+              'فما راح أخترع لك نتيجة. إذا لعب خارج دوريه الأساسي گول لي '
+              'بالبطولة وراح أتحقق منها.',
+          'ماكو نتيجة مؤكدة عندي لـ${team.arabicName} من جدول التطبيق '
+              'ولا من ESPN لليوم والبارحة. اسألني عن مباراته القادمة إذا تريد.',
         ]),
         actions: extra,
       );
@@ -267,14 +267,14 @@ extension _AssistantReplies on AramAssistantService {
       return AssistantReply(
         text: 'مباراة ${team.arabicName} لم تبدأ بعد: '
             '${fact.homeTeam} × ${fact.awayTeam}$leaguePart، '
-            '${_whenLabel(fact.kickoffUtc)}، فلا نتيجة حتى الآن.\n'
-            'المصدر: ${fact.sourceLabel}، جُلبت $fetched. '
-            'اسألني «ما قناتها؟» وسأتحقق من بثها.',
+            '${_whenLabel(fact.kickoffUtc)}، فماكو نتيجة لحد هسه.\n'
+            'المصدر: ${fact.sourceLabel}، انجلبت $fetched. '
+            'اسألني «شنو قناتها؟» وراح أتحقق من بثها.',
         actions: extra,
       );
     }
     final stateLabel = fact.state == 'live'
-        ? 'مباشرة الآن${fact.clockLabel == null || fact.clockLabel!.isEmpty ? '' : ' (${fact.clockLabel})'}'
+        ? 'مباشرة هسه${fact.clockLabel == null || fact.clockLabel!.isEmpty ? '' : ' (${fact.clockLabel})'}'
         : 'انتهت';
     final conflict = fact.conflictNote == null ? '' : '\n${fact.conflictNote}';
     final scorersPart =
@@ -284,7 +284,7 @@ extension _AssistantReplies on AramAssistantService {
             'نتيجة ${team.arabicName}: ${fact.scoreLine}$leaguePart — $stateLabel.',
             '${fact.scoreLine}$leaguePart، والمباراة $stateLabel.',
           ])}$scorersPart\n'
-          'المصدر: ${fact.sourceLabel}، جُلبت $fetched.$conflict',
+          'المصدر: ${fact.sourceLabel}، انجلبت $fetched.$conflict',
       actions: extra,
     );
     // مباراة جارية: بطاقة قناتها المتحقق منها مفيدة فعلاً، لا زر قسم.
@@ -295,15 +295,15 @@ extension _AssistantReplies on AramAssistantService {
         if (await _probe(candidate.streamUrl)) {
           _lastChannel = candidate;
           reply = AssistantReply(
-            text: '${reply.text}\nوتنقلها الآن داخل التطبيق '
-                '${candidate.name} (تحققت من بثها).',
+            text: '${reply.text}\nوتنقلها هسه داخل التطبيق '
+                '${candidate.name} (تحققت من بثها هسه).',
             actions: <AssistantAction>[
               AssistantAction(
                   label: 'فتح ${candidate.name}', channel: candidate),
               ...extra,
             ],
             channelCard: _channelCardFor(candidate,
-                subtitle: '${fact.scoreLine} • مباشرة الآن'),
+                subtitle: '${fact.scoreLine} • مباشرة هسه'),
           );
           break;
         }
@@ -328,8 +328,8 @@ extension _AssistantReplies on AramAssistantService {
       final fact = await _facts.resultFor(team);
       if (fact == null || fact.state == 'scheduled') {
         return AssistantReply(
-          text: 'لا مباراة جارية أو منتهية حديثاً لـ${team.arabicName} '
-              'عندي بإحصائيات مؤكدة الآن، فلن أخترع أرقام استحواذ أو '
+          text: 'ماكو مباراة جارية أو منتهية حديثاً لـ${team.arabicName} '
+              'عندي بإحصائيات مؤكدة هسه، فما راح أخترع أرقام استحواذ أو '
               'تسديدات.',
           actions: extra,
         );
@@ -338,8 +338,8 @@ extension _AssistantReplies on AramAssistantService {
       if (stats.isEmpty) {
         return AssistantReply(
           text: 'نتيجة ${fact.scoreLine} مؤكدة من ${fact.sourceLabel}، '
-              'لكن إحصائيات المباراة التفصيلية (استحواذ/تسديدات) غير '
-              'متاحة من المصدر الآن، فلا أعرض أرقاماً غير مؤكدة.',
+              'بس إحصائيات المباراة التفصيلية (استحواذ/تسديدات) مو '
+              'متاحة من المصدر هسه، فما راح أعرض أرقاماً مو مؤكدة.',
           actions: extra,
         );
       }
@@ -349,8 +349,8 @@ extension _AssistantReplies on AramAssistantService {
       return AssistantReply(
         text: 'إحصائيات ${fact.homeTeam} × ${fact.awayTeam} '
             '(${fact.homeScore}-${fact.awayScore}):\n$lines\n'
-            'المصدر: ESPN، جُلبت ${_timeLabel(DateTime.now())}. '
-            'الأرقام بترتيب صاحب الأرض ثم الضيف.',
+            'المصدر: ESPN، انجلبت ${_timeLabel(DateTime.now())}. '
+            'الأرقام بترتيب صاحب الأرض وبعدين الضيف.',
         actions: extra,
       );
     }
@@ -359,8 +359,8 @@ extension _AssistantReplies on AramAssistantService {
     if (leagueKey == null) {
       return AssistantReply(
         text: 'حدّد لي الفريق أو الدوري (مثلاً: «ترتيب ريال مدريد» أو '
-            '«ترتيب الدوري الإسباني») وسأجلب الأرقام من جدول الترتيب '
-            'المؤكد، لا من ذاكرتي.',
+            '«ترتيب الدوري الإسباني») وراح أجيب الأرقام من جدول الترتيب '
+            'المؤكد، مو من ذاكرتي.',
         actions: extra,
       );
     }
@@ -376,8 +376,8 @@ extension _AssistantReplies on AramAssistantService {
         final entry = _facts.entryForTeam(entries, team);
         if (entry == null) {
           return AssistantReply(
-            text: 'جلبت جدول ترتيب $leagueLabel من $source ولم أجد '
-                '${team.arabicName} فيه، فلا أعرض مركزاً غير مؤكد.',
+            text: 'جبت جدول ترتيب $leagueLabel من $source وما لكيت '
+                '${team.arabicName} بيه، فما راح أعرض مركزاً مو مؤكد.',
             actions: extra,
           );
         }
@@ -391,21 +391,21 @@ extension _AssistantReplies on AramAssistantService {
               'لعب ${entry.played}: فاز ${entry.wins}، تعادل ${entry.draws}، '
               'خسر ${entry.losses}، فارق الأهداف '
               '${entry.goalDifference > 0 ? '+' : ''}${entry.goalDifference}.\n'
-              'المصدر: $source، جُلبت $fetched.',
+              'المصدر: $source، انجلبت $fetched.',
           actions: extra,
         );
       }
       final top = entries.take(6).map((e) =>
           '${e.rank}. ${e.teamName} — ${e.points} نقطة (لعب ${e.played})');
       return AssistantReply(
-        text: 'صدارة $leagueLabel الآن:\n${top.join('\n')}\n'
-            'المصدر: $source، جُلبت $fetched.',
+        text: 'صدارة $leagueLabel هسه:\n${top.join('\n')}\n'
+            'المصدر: $source، انجلبت $fetched.',
         actions: extra,
       );
     } catch (_) {
       return AssistantReply(
-        text: 'تعذّر جلب جدول الترتيب الآن من مصدره، فلا أعرض مراكز أو '
-            'نقاطاً غير مؤكدة. جرّب بعد قليل.',
+        text: 'ما گدرت أجيب جدول الترتيب هسه من مصدره، فما راح أعرض مراكز أو '
+            'نقاطاً مو مؤكدة. جرّب بعد شوية.',
         actions: extra,
       );
     }
@@ -424,8 +424,8 @@ extension _AssistantReplies on AramAssistantService {
         .toList();
     if (mine.isEmpty) {
       return AssistantReply(
-        text: 'لا عناوين عربية عن ${team.arabicName} في قسم الأخبار '
-            'في هذه اللحظة؛ القسم يتحدث كل دقيقة، اسألني بعد قليل.',
+        text: 'ماكو عناوين عربية عن ${team.arabicName} بقسم الأخبار '
+            'بهاللحظة؛ القسم يتحدث كل دقيقة، اسألني بعد شوية.',
         actions: _explicitSectionActions(norm),
       );
     }
@@ -435,8 +435,8 @@ extension _AssistantReplies on AramAssistantService {
         mine.map((e) => '• ${e.displayTitle} (${e.source})').join('\n');
     return AssistantReply(
       text: '${_pick('teamNews', <String>[
-            'آخر أخبار ${team.arabicName} في قسم الأخبار:',
-            'جديد ${team.arabicName} حتى الآن:',
+            'آخر أخبار ${team.arabicName} بقسم الأخبار:',
+            'جديد ${team.arabicName} لحد هسه:',
           ])}\n$lines',
       actions: _explicitSectionActions(norm),
     );
@@ -454,9 +454,10 @@ extension _AssistantReplies on AramAssistantService {
           .map((t) => '${t.fromUser ? 'المستخدم' : 'Aram'}: ${t.text}')
           .join('\n');
       final prompt = 'صنّف قصد رسالة مستخدم تطبيق Aram TV إلى واحد فقط من: '
-          'nextMatch, matchResult, statistics, channel, cinema, news, '
-          'image, section, chat. '
-          'nextMatch يعني مباراة فريق قادمة أو قناتها الناقلة، وchannel '
+          'nextMatch, matchResult, statistics, channel, cinema, recommend, '
+          'news, image, section, chat. '
+          'nextMatch يعني مباراة فريق قادمة أو قناتها الناقلة، وrecommend '
+          'يعني ترشيح فيلم/مسلسل/أنمي من المكتبة، وchannel '
           'يعني بحث قناة باسمها. أجب بسطر واحد فقط بصيغة: '
           'intent=<القصد> team=<الاسم الإنجليزي للفريق أو none>. '
           'لا شرح ولا حقائق إضافية.\n'
@@ -490,43 +491,5 @@ extension _AssistantReplies on AramAssistantService {
     } catch (_) {
       return null;
     }
-  }
-
-  /// صياغة Gemini اختيارية لرد حقائقي، بحارس أرقام صارم: أي رقم
-  /// جديد أو مفقود أو رابط يعيد النص المحلي الأصلي كما هو.
-  Future<AssistantReply> _maybeRephrase(AssistantReply reply) async {
-    if (!_pool.hasKeys) return reply;
-    try {
-      final prompt = 'أعد صياغة هذا الرد بالعربية بأسلوب طبيعي متجدد دون '
-          'تكرار، مع الحفاظ على كل الأرقام والأسماء والمصدر والوقت كما '
-          'هي حرفياً، ودون إضافة أي حقيقة أو رقم أو رابط جديد، وبنفس '
-          'عدد الأسطر تقريباً. أجب بالنص المعاد صياغته فقط.\n'
-          'الرد:\n${reply.text}';
-      final text = _sanitize(
-          await _pool.generateText(prompt).timeout(const Duration(seconds: 8)));
-      if (!_sameNumbers(reply.text, text)) return reply;
-      if (text.length < reply.text.length ~/ 2) return reply;
-      return AssistantReply(
-        text: text,
-        actions: reply.actions,
-        imagePrompt: reply.imagePrompt,
-        channelCard: reply.channelCard,
-        imageCard: reply.imageCard,
-      );
-    } catch (_) {
-      return reply;
-    }
-  }
-
-  bool _sameNumbers(String a, String b) {
-    List<String> numbers(String s) =>
-        RegExp(r'\d+').allMatches(s).map((m) => m.group(0)!).toList()..sort();
-    final na = numbers(a);
-    final nb = numbers(b);
-    if (na.length != nb.length) return false;
-    for (var i = 0; i < na.length; i++) {
-      if (na[i] != nb[i]) return false;
-    }
-    return true;
   }
 }

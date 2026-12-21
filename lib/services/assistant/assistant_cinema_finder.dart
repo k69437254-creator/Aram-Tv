@@ -26,6 +26,8 @@ class CinemaFindResult {
     this.episode,
     this.brokenTitle,
     this.notFound = false,
+    this.alternatives = const <CinemaWork>[],
+    this.genreUnavailable = false,
   });
 
   /// عمل تحققنا فعلياً من مصدر تشغيله قبل إرفاق زره.
@@ -33,9 +35,16 @@ class CinemaFindResult {
   final int? season;
   final int? episode;
 
-  /// وُجد العمل لكن مصدره لم يعمل ولم يوجد بديل عامل.
+  /// وُجد العمل المطلوب بعينه لكن مصدره لم يعمل ولم يوجد نسخة عاملة منه.
   final String? brokenTitle;
   final bool notFound;
+
+  /// أعمال قريبة تحققنا من روابطها، تُعرض مسماة كبدائل فقط — لا تُقدَّم
+  /// أبداً على أنها العمل الذي طلبه المستخدم.
+  final List<CinemaWork> alternatives;
+
+  /// ترشيح بنوع/مزاج محدد لم نجد له عملاً مؤكد النوع برابط عامل.
+  final bool genreUnavailable;
 }
 
 typedef CinemaSearchFn = Future<List<CinemaWork>> Function(
@@ -47,17 +56,25 @@ typedef CinemaVerifyFn = Future<bool> Function(
   int? season,
   int? episode,
 );
+typedef CinemaBrowseFn = Future<List<CinemaWork>> Function(
+  CinemaCategory category,
+);
 
 /// بحث المساعد عن فيلم/مسلسل/أنمي/حلقة داخل كتالوج السينما الحقيقي،
 /// بفهم الأخطاء الإملائية عربياً وإنجليزياً، وبالتحقق الفعلي السريع
 /// من مصدر التشغيل قبل إرفاق أي زر: لا قناة تالفة ولا عمل تالف.
 class AssistantCinemaFinder {
-  AssistantCinemaFinder({CinemaSearchFn? search, CinemaVerifyFn? verify})
-      : _search = search ?? _defaultSearch,
-        _verify = verify ?? _defaultVerify;
+  AssistantCinemaFinder({
+    CinemaSearchFn? search,
+    CinemaVerifyFn? verify,
+    CinemaBrowseFn? browse,
+  })  : _search = search ?? _defaultSearch,
+        _verify = verify ?? _defaultVerify,
+        _browse = browse ?? _defaultBrowse;
 
   final CinemaSearchFn _search;
   final CinemaVerifyFn _verify;
+  final CinemaBrowseFn _browse;
 
   static const _ordinals = <String, int>{
     'الاول': 1,
@@ -118,6 +135,47 @@ class AssistantCinemaFinder {
     'بلاك كلوفر': 'black clover',
     'ماي هيرو اكاديميا': 'my hero academia',
     'اكاديميه بطلي': 'my hero academia',
+    // «افتار» كما يكتبها المستخدم خطأً هي Avatar، لا أي عمل آخر فيه «لي».
+    'افتار': 'avatar',
+    'افاتار': 'avatar',
+    'تيتانيك': 'titanic',
+    'انسبشن': 'inception',
+    'اوبنهايمر': 'oppenheimer',
+    'باربي': 'barbie',
+    'سبايدرمان': 'spider man',
+    'ايرون مان': 'iron man',
+    'الرجل الحديدي': 'iron man',
+    'ديدبول': 'deadpool',
+    'ثور': 'thor',
+    'هالك': 'hulk',
+    'ونزداي': 'wednesday',
+    'لاكاسا': 'money heist',
+    'بيت المال': 'money heist',
+    'ذا دارك نايت': 'the dark knight',
+    'فارس الظلام': 'the dark knight',
+    'غلادييتر': 'gladiator',
+    'المصارع': 'gladiator',
+    'شيرلوك': 'sherlock',
+    'فايكنغ': 'vikings',
+    'فايكنغز': 'vikings',
+    'ذا ويتشر': 'the witcher',
+    'سولو ليفيلينغ': 'solo leveling',
+    'فينلاند': 'vinland saga',
+    'تشينسو مان': 'chainsaw man',
+    'رجل المنشار': 'chainsaw man',
+    'كايجو': 'kaiju',
+    'دراغون بول سوبر': 'dragon ball super',
+    'يويو': 'yu gi oh',
+    'يوغي': 'yu gi oh',
+    'سلام دانك': 'slam dunk',
+    'كابتن ماجد': 'captain tsubasa',
+    'عدنان ولينا': 'future boy conan',
+    'سالي': 'sally',
+    'ريمي': 'remi',
+    'هايدي': 'heidi',
+    'النمر المقنع': 'tiger mask',
+    'غرندايزر': 'grendizer',
+    'جريندايزر': 'grendizer',
   };
 
   /// هل السؤال عن عمل سينمائي محدد؟ يعيد الطلب أو null.
@@ -164,6 +222,33 @@ class AssistantCinemaFinder {
       'وين ألاقي',
       'ابحث عن',
       'ابحثلي عن',
+      'ابحثلي',
+      'دور لي على',
+      'دور على',
+      'دوّر على',
+      'ارسل لي',
+      'ارسللي',
+      'ارسل',
+      'ابعث لي',
+      'ابعثلي',
+      'ابعث',
+      'جيب لي',
+      'جيبلي',
+      'جيب',
+      'هات لي',
+      'هات',
+      'ودني على',
+      'ودني',
+      'رشح لي',
+      'رشحلي',
+      'رشح',
+      'اقترح لي',
+      'اقترح',
+      'انصحني ب',
+      'انصحني',
+      'اختر لي',
+      'اخترلي',
+      'اريد اشوف',
       'اريد اشاهد',
       'أريد أشاهد',
       'اريد اتفرج',
@@ -180,6 +265,24 @@ class AssistantCinemaFinder {
       'شغّل',
       'اعرض لي',
       'اعرض',
+      'اشوف',
+      'اشاهد',
+      'اتفرج على',
+      'اتفرج',
+      'شاهد',
+      'الليله',
+      'الليلة',
+      'اليوم',
+      'هسه',
+      'الان',
+      'الآن',
+      'بسرعه',
+      'بسرعة',
+      'عندي',
+      'عندك',
+      'لي',
+      'الي',
+      'إلي',
       'دلني على',
       'ارشدني الى',
       'الموسم',
@@ -230,11 +333,13 @@ class AssistantCinemaFinder {
     ]) {
       title = title.replaceAll(' $word ', ' ');
     }
-    title = title
-        .replaceAll(RegExp(r'[؟?!.،,:;«»"()\-]'), ' ')
-        .replaceAll(RegExp(r'\b\d{1,3}\b'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    title = title.replaceAll(RegExp(r'[؟?!.،,:;«»"()\-]'), ' ');
+    // رقم الموسم/الحلقة المستخرج لا يبقى في العنوان، أما رقم الجزء
+    // («افتار 2»، «جون ويك 4») فهو جزء من اسم العمل ويبقى للمطابقة.
+    if (season != null || episode != null) {
+      title = title.replaceAll(RegExp(r'\b\d{1,3}\b'), ' ');
+    }
+    title = title.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (title.length < 2) return null;
     return CinemaRequest(
       title: title,
@@ -341,67 +446,198 @@ class AssistantCinemaFinder {
     return prev[b.length];
   }
 
-  /// تشابه 0..1 يتحمل أخطاء إملائية عربية وإنجليزية.
-  static double titleSimilarity(String query, String candidate) {
-    final q = normalizeTitle(query);
-    final c = normalizeTitle(cleanCinemaTitle(candidate));
-    if (q.isEmpty || c.isEmpty) return 0;
-    if (q == c) return 1;
-    var best = 0.0;
-    void consider(String a, String b) {
-      if (a.isEmpty || b.isEmpty) return;
-      if (b.contains(a) || a.contains(b)) {
-        final ratio = (a.length < b.length ? a.length : b.length) /
-            (a.length > b.length ? a.length : b.length);
-        best = best > 0.75 + ratio * 0.25 ? best : 0.75 + ratio * 0.25;
-      }
-      final dist = _levenshtein(a, b);
-      final sim = 1 - dist / (a.length > b.length ? a.length : b.length);
-      if (sim > best) best = sim;
-      // تشابه كلمات: كل كلمة سؤال تقابل أقرب كلمة في الاسم.
-      final qa = a.split(' ');
-      final cb = b.split(' ');
-      if (qa.isNotEmpty && cb.isNotEmpty) {
-        var sum = 0.0;
-        for (final word in qa) {
-          var wordBest = 0.0;
-          for (final other in cb) {
-            final d = _levenshtein(word, other);
-            final s = 1 -
-                d / (word.length > other.length ? word.length : other.length);
-            if (s > wordBest) wordBest = s;
-          }
-          sum += wordBest;
-        }
-        final tokenSim = sum / qa.length;
-        if (tokenSim > best) best = tokenSim;
-      }
-    }
+  /// كلمات لا تميّز عملاً عن آخر؛ بقاؤها في المطابقة كان أصل خطأ
+  /// «ارسل لي فلم افتار» ← «إهمسي لي إن نسيت» (تطابقت «لي» وحدها).
+  static const _titleStopWords = <String>{
+    'لي',
+    'ان',
+    'في',
+    'من',
+    'على',
+    'الى',
+    'عن',
+    'ما',
+    'لا',
+    'هو',
+    'هي',
+    'هذا',
+    'هذه',
+    'ذلك',
+    'مع',
+    'او',
+    'ثم',
+    'قد',
+    'لقد',
+    'كل',
+    'اي',
+    'the',
+    'a',
+    'an',
+    'of',
+    'and',
+    'or',
+    'to',
+    'in',
+    'on',
+    'for',
+    'with',
+  };
 
-    consider(q, c);
-    consider(transliterate(q), c);
-    consider(q, transliterate(c));
-    final alias = _aliases[q];
-    if (alias != null) consider(alias, c);
-    // اسم عربي مكتوب بخطأ إملائي يقابل مفتاح اسم شائع قريب منه.
+  static List<String> _significantTokens(String normalized) => normalized
+      .split(' ')
+      .where((t) =>
+          t.isNotEmpty &&
+          !_titleStopWords.contains(t) &&
+          (t.length >= 2 || RegExp(r'^\d+$').hasMatch(t)))
+      .toList();
+
+  static double _tokenSim(String a, String b) {
+    if (a == b) return 1;
+    if (RegExp(r'^\d+$').hasMatch(a) || RegExp(r'^\d+$').hasMatch(b)) {
+      return 0;
+    }
+    final dist = _levenshtein(a, b);
+    var sim = 1 - dist / (a.length > b.length ? a.length : b.length);
+    // بادئة كاملة («spider» داخل «spiderman») أقوى من مجرد تشابه حروف.
+    final shorter = a.length < b.length ? a : b;
+    final longer = a.length < b.length ? b : a;
+    if (shorter.length >= 4 && longer.startsWith(shorter) && sim < 0.85) {
+      sim = 0.85;
+    }
+    return sim;
+  }
+
+  /// تفاصيل مطابقة صيغة واحدة: تغطية كلمات الطلب، ودقة العنوان
+  /// (كم من كلماته تخص الطلب فعلاً)، وأضعف كلمة في الطلب.
+  static ({double score, double coverage, double precision, double weakest})
+      _pairScore(String q, String c) {
+    const zero = (score: 0.0, coverage: 0.0, precision: 0.0, weakest: 0.0);
+    final qt = _significantTokens(q);
+    final ct = _significantTokens(c);
+    if (qt.isEmpty || ct.isEmpty) return zero;
+    if (q == c) {
+      return (score: 1.0, coverage: 1.0, precision: 1.0, weakest: 1.0);
+    }
+    // رقم جزء مختلف ليس خطأ إملائياً: «افتار 2» لا يطابق «Avatar» الأول.
+    final qNumbers = qt.where((t) => RegExp(r'^\d+$').hasMatch(t)).toSet();
+    final cNumbers = ct.where((t) => RegExp(r'^\d+$').hasMatch(t)).toSet();
+    if (qNumbers.isNotEmpty && !qNumbers.every(cNumbers.contains)) {
+      return (score: 0.2, coverage: 0.2, precision: 0.0, weakest: 0.0);
+    }
+    var weighted = 0.0;
+    var weights = 0.0;
+    var weakest = 1.0;
+    for (final token in qt) {
+      var best = 0.0;
+      for (final other in ct) {
+        final sim = _tokenSim(token, other);
+        if (sim > best) best = sim;
+      }
+      final weight = token.length.toDouble();
+      weighted += best * weight;
+      weights += weight;
+      if (best < weakest) weakest = best;
+    }
+    var coverage = weights == 0 ? 0.0 : weighted / weights;
+    // «spiderman» كلمة واحدة مقابل «spider man» كلمتين.
+    final joinedQ = qt.join();
+    final joinedC = ct.join();
+    final joinedSim = 1 -
+        _levenshtein(joinedQ, joinedC) /
+            (joinedQ.length > joinedC.length ? joinedQ.length : joinedC.length);
+    if (joinedSim >= 0.9 && joinedSim > coverage) coverage = joinedSim;
+    var matched = 0;
+    for (final token in ct) {
+      var best = 0.0;
+      for (final other in qt) {
+        final sim = _tokenSim(token, other);
+        if (sim > best) best = sim;
+      }
+      if (best >= 0.75) matched++;
+    }
+    var precision = matched / ct.length;
+    // جزء مرقّم لم يطلبه المستخدم («Avatar 2» لمن طلب «افتار»):
+    // عمل آخر من السلسلة، يُعرض بديلاً مسمى لا على أنه المطلوب.
+    if (qNumbers.isEmpty && cNumbers.isNotEmpty) precision *= 0.7;
+    var score = coverage * (0.65 + 0.35 * precision);
+    // كلمة جوهرية في الطلب لا تقابل شيئاً في العنوان: ليس العمل نفسه
+    // مهما تطابقت بقية الكلمات الصغيرة.
+    if (weakest < 0.55) score = score > 0.5 ? 0.5 : score;
+    return (
+      score: score,
+      coverage: coverage,
+      precision: precision,
+      weakest: weakest,
+    );
+  }
+
+  /// صيغ الاسم الأصلي من الأسماء الشائعة، مع إبقاء رقم الجزء:
+  /// «افتار 2» ← «avatar 2»، و«افتر» بخطأ إملائي ← «avatar».
+  static Set<String> _aliasForms(String normalized) {
+    final forms = <String>{};
+    final numberMatch = RegExp(r'^(.*?)\s+(\d+)$').firstMatch(normalized);
+    final base = numberMatch?.group(1) ?? normalized;
+    final suffix = numberMatch == null ? '' : ' ${numberMatch.group(2)}';
+    final exact = _aliases[base];
+    if (exact != null) forms.add('$exact$suffix');
     for (final entry in _aliases.entries) {
       final key = normalizeTitle(entry.key);
-      final dist = _levenshtein(q, key);
-      final sim = 1 - dist / (q.length > key.length ? q.length : key.length);
-      if (sim >= 0.78) consider(entry.value, c);
+      final sim = 1 -
+          _levenshtein(base, key) /
+              (base.length > key.length ? base.length : key.length);
+      if (sim >= 0.75) forms.add('${entry.value}$suffix');
+    }
+    return forms;
+  }
+
+  static ({double score, double coverage, double precision, double weakest})
+      _matchDetails(String query, String candidate) {
+    final q = normalizeTitle(query);
+    final c = normalizeTitle(cleanCinemaTitle(candidate));
+    var best = (score: 0.0, coverage: 0.0, precision: 0.0, weakest: 0.0);
+    if (q.isEmpty || c.isEmpty) return best;
+    final qForms = <String>{q, transliterate(q), ..._aliasForms(q)};
+    final cForms = <String>{c, transliterate(c)};
+    for (final qForm in qForms) {
+      for (final cForm in cForms) {
+        final details = _pairScore(qForm, cForm);
+        if (details.score > best.score) best = details;
+      }
     }
     return best;
+  }
+
+  /// تشابه 0..1 صارم يتحمل أخطاء إملائية عربية وإنجليزية ونقحرة،
+  /// ولا يقبل عملاً مختلفاً لمجرد كلمة مشتركة صغيرة.
+  static double titleSimilarity(String query, String candidate) =>
+      _matchDetails(query, candidate).score;
+
+  /// هل هذا هو العمل المطلوب بعينه بثقة تكفي لتقديمه على أنه هو؟
+  /// ما دون ذلك بديل يُسمى بديلاً صراحة أو لا يُعرض أصلاً.
+  static bool isStrictTitleMatch(String query, String candidate) {
+    final details = _matchDetails(query, candidate);
+    return details.score >= 0.72 &&
+        details.weakest >= 0.6 &&
+        details.precision >= 0.5;
   }
 
   List<String> _queryVariants(String title) {
     final normalized = normalizeTitle(title);
     final variants = <String>[title];
-    final alias = _aliases[normalized];
-    if (alias != null && !variants.contains(alias)) variants.add(alias);
-    final translit = transliterate(title);
-    if (translit.isNotEmpty && !variants.contains(translit)) {
-      variants.add(translit);
+    void add(String? variant) {
+      if (variant != null &&
+          variant.isNotEmpty &&
+          !variants.contains(variant)) {
+        variants.add(variant);
+      }
     }
+
+    // اسم شائع (أو بخطأ إملائي، أو برقم جزء): جرّب اسمه الأصلي في
+    // البحث أيضاً، والمطابقة الصارمة بعدها هي الحكم لا صيغة البحث.
+    for (final form in _aliasForms(normalized)) {
+      add(form);
+    }
+    add(transliterate(title));
     return variants;
   }
 
@@ -427,6 +663,19 @@ class AssistantCinemaFinder {
           ],
       };
 
+  Future<bool> _verified(CinemaWork work, int? season, int? episode) async {
+    try {
+      return await _verify(work, season, episode)
+          .timeout(const Duration(seconds: 30), onTimeout: () => false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// بحث صارم عن العمل المطلوب بعينه: لا يُقدَّم عمل مختلف على أنه هو
+  /// أبداً. النسخ الأخرى من نفس العنوان بدائل تشغيل مشروعة؛ أما عمل
+  /// قريب مختلف فيعود في [CinemaFindResult.alternatives] مسمى كبديل
+  /// بعد التحقق من رابطه، أو لا يعود أصلاً.
   Future<CinemaFindResult> find(CinemaRequest request) async {
     final categories = _categories(request);
     final scored = <String, (CinemaWork, double)>{};
@@ -454,28 +703,55 @@ class AssistantCinemaFinder {
     await runVariant(variants.first);
     double bestScore() =>
         scored.values.fold(0.0, (best, e) => e.$2 > best ? e.$2 : best);
-    // إن لم تكفِ الصيغة الأولى جرّب الاسم الأصلي/النقحرة (أخطاء إملائية).
+    // إن لم نصل لمطابقة شبه مؤكدة جرّب الاسم الأصلي/النقحرة أيضاً.
     for (final variant in variants.skip(1)) {
-      if (bestScore() >= 0.72) break;
+      if (bestScore() >= 0.95) break;
       await runVariant(variant);
     }
 
-    final candidates = scored.values.where((e) => e.$2 >= 0.45).toList()
-      ..sort((a, b) => b.$2.compareTo(a.$2));
-    if (candidates.isEmpty) return const CinemaFindResult(notFound: true);
+    final ranked = scored.values.toList()..sort((a, b) => b.$2.compareTo(a.$2));
+    final strict = ranked
+        .where((e) => isStrictTitleMatch(request.title, e.$1.title))
+        .toList();
+    // قريبون لكنهم ليسوا المطلوب بعينه (جزء آخر/عنوان أطول/تشابه جزئي)،
+    // ومنهم مطابقة صارمة بعنوان مختلف عن أفضل مطابقة إن تعطلت نسختها.
+    final topTitle =
+        strict.isEmpty ? null : normalizeTitle(strict.first.$1.displayTitle);
+    final near = ranked
+        .where((e) =>
+            e.$2 >= 0.55 && normalizeTitle(e.$1.displayTitle) != topTitle)
+        .toList();
 
-    // تحقق فعلي من مصدر التشغيل قبل إرفاق الزر؛ التالف يُتخطى لبديل عامل.
-    String? broken;
-    for (final candidate in candidates.take(5)) {
-      final work = candidate.$1;
-      bool ok;
-      try {
-        ok = await _verify(work, request.season, request.episode)
-            .timeout(const Duration(seconds: 30), onTimeout: () => false);
-      } catch (_) {
-        ok = false;
+    Future<List<CinemaWork>> verifiedAlternatives() async {
+      final alternatives = <CinemaWork>[];
+      final seenTitles = <String>{};
+      for (final candidate in near) {
+        if (alternatives.length >= 2) break;
+        final key = normalizeTitle(candidate.$1.displayTitle);
+        if (!seenTitles.add(key)) continue;
+        if (await _verified(candidate.$1, null, null)) {
+          alternatives.add(candidate.$1);
+        }
       }
-      if (ok) {
+      return alternatives;
+    }
+
+    if (strict.isEmpty) {
+      final alternatives = await verifiedAlternatives();
+      return CinemaFindResult(
+        notFound: true,
+        alternatives: alternatives,
+      );
+    }
+
+    // تحقق فعلي قبل الزر؛ التالف يُستبدل بنسخة عاملة من نفس العنوان
+    // فقط، لا بعمل آخر يُقدَّم كأنه المطلوب.
+    String? broken;
+    for (final candidate in strict.take(6)) {
+      final work = candidate.$1;
+      final sameTitle = normalizeTitle(work.displayTitle) == topTitle;
+      if (!sameTitle && broken != null) break;
+      if (await _verified(work, request.season, request.episode)) {
         return CinemaFindResult(
           work: work,
           season: request.season,
@@ -483,8 +759,99 @@ class AssistantCinemaFinder {
         );
       }
       broken ??= work.displayTitle;
+      if (!sameTitle) break;
     }
-    return CinemaFindResult(brokenTitle: broken);
+    return CinemaFindResult(
+      brokenTitle: broken,
+      alternatives: await verifiedAlternatives(),
+    );
+  }
+
+  /// ترشيح من مكتبة التطبيق نفسها: تصفح كتالوج القسم المطلوب،
+  /// ترتيب بالنوع/المزاج المطلوب والتقييم، ثم تحقق فعلي من رابط
+  /// المرشح قبل إرفاقه. لا ترشيح من خارج المكتبة ولا رابط ميت،
+  /// وإن طُلب نوع بعينه فلا يُرشَّح عمل لا يؤكد تصنيفه ذلك النوع.
+  Future<CinemaFindResult> recommend({
+    required CinemaCategory category,
+    List<String> genreTerms = const <String>[],
+    Set<String> excludeTitles = const <String>{},
+  }) async {
+    List<CinemaWork> pool;
+    try {
+      pool = await _browse(category)
+          .timeout(const Duration(seconds: 12),
+              onTimeout: () => const <CinemaWork>[])
+          .catchError((_) => const <CinemaWork>[]);
+    } catch (_) {
+      pool = const <CinemaWork>[];
+    }
+    final excluded = excludeTitles.map(normalizeTitle).toSet();
+    final works = cleanCinemaWorks(pool)
+        .where((w) =>
+            !isBlockedCinemaTitle(w.title) &&
+            w.category == category &&
+            !excluded.contains(normalizeTitle(w.displayTitle)))
+        .toList();
+    if (works.isEmpty) return const CinemaFindResult(notFound: true);
+
+    bool genreMatches(CinemaWork work) {
+      if (genreTerms.isEmpty) return true;
+      final haystack =
+          normalizeTitle('${work.genres.join(' ')} ${work.description}');
+      return genreTerms.any((term) => haystack.contains(normalizeTitle(term)));
+    }
+
+    final matching = works.where(genreMatches).toList();
+    if (genreTerms.isNotEmpty && matching.isEmpty) {
+      return const CinemaFindResult(genreUnavailable: true);
+    }
+    final ranked = (genreTerms.isEmpty ? works : matching)
+      ..sort((a, b) {
+        final rating = (b.rating ?? 0).compareTo(a.rating ?? 0);
+        if (rating != 0) return rating;
+        final poster = ((b.posterUrl ?? '').isNotEmpty ? 1 : 0)
+            .compareTo((a.posterUrl ?? '').isNotEmpty ? 1 : 0);
+        if (poster != 0) return poster;
+        return (b.year ?? 0).compareTo(a.year ?? 0);
+      });
+
+    // تحقق فعلي متتابع حتى أول رابط يعمل؛ الميت يُتخطى لا يُرشَّح.
+    final seenTitles = <String>{};
+    var checked = 0;
+    for (final work in ranked) {
+      if (checked >= 6) break;
+      if (!seenTitles.add(normalizeTitle(work.displayTitle))) continue;
+      checked++;
+      if (await _verified(work, null, null)) {
+        return CinemaFindResult(work: work);
+      }
+    }
+    return const CinemaFindResult(notFound: true);
+  }
+
+  static Future<List<CinemaWork>> _defaultBrowse(
+      CinemaCategory category) async {
+    // عدد محدود من الموصّلات يكفي لترشيح حقيقي دون إغراق الشبكة،
+    // وصفحة ثانية فقط إن كانت الأولى شحيحة.
+    final connectors =
+        CinemaCatalogConnectors.forCategory(category).take(8).toList();
+    Future<List<CinemaWork>> page(int number) async {
+      final jobs = <Future<List<CinemaWork>>>[
+        for (final connector in connectors)
+          connector
+              .browse(category, page: number)
+              .timeout(const Duration(seconds: 8),
+                  onTimeout: () => const <CinemaWork>[])
+              .catchError((_) => const <CinemaWork>[]),
+      ];
+      final responses = await Future.wait(jobs);
+      return responses.expand((e) => e).toList();
+    }
+
+    final first = await page(1);
+    if (first.length >= 24) return first;
+    final second = await page(2);
+    return <CinemaWork>[...first, ...second];
   }
 
   static Future<List<CinemaWork>> _defaultSearch(

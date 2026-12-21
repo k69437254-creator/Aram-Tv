@@ -275,7 +275,7 @@ void main() {
         streamProbe: (_) async => true,
       );
       final reply = await s.ask('ما نتيجة ريال مدريد؟');
-      expect(reply.text, contains('لن أخترع'));
+      expect(reply.text, contains('ما راح أخترع'));
       expect(reply.text, isNot(contains('المصدر: ESPN')));
     });
 
@@ -429,7 +429,7 @@ void main() {
 
     test('welcome: no channel names, no «كيف حالك», no old phrasing', () {
       final welcome = screen.substring(
-          screen.indexOf('أهلاً بك'), screen.indexOf('bool _busy'));
+          screen.indexOf('هلا بيك'), screen.indexOf('bool _busy'));
       expect(welcome, isNot(contains('شاهد')));
       expect(welcome, isNot(contains('beIN')));
       expect(welcome, isNot(contains('كيف حالك')));

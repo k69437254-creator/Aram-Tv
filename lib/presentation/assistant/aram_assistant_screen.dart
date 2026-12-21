@@ -56,15 +56,15 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
   final List<_Message> _messages = <_Message>[
     const _Message(
       fromUser: false,
-      text: 'أهلاً بك في Aram TV. أنا Aram، مساعدك داخل التطبيق.\n'
+      text: 'هلا بيك بـAram TV. أنا Aram، مساعدك داخل التطبيق.\n'
           'أعرف كل أقسام التطبيق وقنواته وسينماه وأخباره وجدول مبارياته '
-          'وإعداداته وربطه بالتلفاز. أبحث عن القناة وأتحقق من بثها قبل '
-          'فتحها، وأجد مباراة فريقك القادمة وقناتها الناقلة، وأجيب عن '
-          'النتيجة والإحصائيات بمصدرها، وأصل بك إلى فيلم أو حلقة بعد '
-          'التحقق من مصدرها، وأصمم لك بطاقة صورة لأي مكان في التطبيق، '
-          'وأتحادث معك أيضاً.\n'
-          'اكتب بصياغتك أنت، مثل: «أين أجد مباراة فريقي القادمة؟» أو '
-          '«ما نتيجة آخر مباراة؟»',
+          'وإعداداته وربطه بالتلفاز. أدوّر على القناة وأتحقق من بثها قبل '
+          'ما أفتحها، وألكى مباراة فريقك القادمة وقناتها الناقلة، وأجاوب '
+          'عن النتيجة والإحصائيات بمصدرها، وأوصلك لفيلم أو حلقة بعد ما '
+          'أتحقق من رابطها، وأرشح لك عملاً من المكتبة رابطه شغال، '
+          'وأصمم لك بطاقة صورة عن أي شي بالتطبيق، وأتحادث معك همين.\n'
+          'اكتب بصياغتك أنت، مثل: «وين ألكى مباراة فريقي القادمة؟» أو '
+          '«رشح لي فلم أكشن» أو «شنو نتيجة آخر مباراة؟»',
     ),
   ];
   bool _busy = false;
@@ -103,7 +103,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
       setState(() {
         _messages.add(const _Message(
           fromUser: false,
-          text: 'حدث خلل مؤقت. جرّب سؤالك مرة أخرى.',
+          text: 'صار خلل مؤقت هسه. جرّب سؤالك مرة ثانية.',
         ));
       });
     } finally {
@@ -238,7 +238,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                _busy ? 'جاري الكتابة…' : 'متصل',
+                                _busy ? 'دا يكتب…' : 'متصل',
                                 style: Golden.subtitle(12),
                               ),
                             ],
@@ -269,7 +269,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
                               ),
                             ),
                             SizedBox(width: 10),
-                            Text('جاري الكتابة…',
+                            Text('دا يكتب…',
                                 style: TextStyle(color: Golden.muted)),
                           ],
                         ),
@@ -383,7 +383,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
               onSubmitted: (_) => _send(),
               style: const TextStyle(color: Golden.text),
               decoration: InputDecoration(
-                hintText: 'تحدث مع Aram أو اسأله عن قناة أو مباراة أو فيلم…',
+                hintText: 'احچي ويا Aram أو اسأله عن قناة أو مباراة أو فيلم…',
                 hintStyle: const TextStyle(color: Golden.faint),
                 filled: true,
                 fillColor: Golden.panel.withOpacity(0.92),
@@ -852,7 +852,7 @@ class _AssistantImageCardState extends State<_AssistantImageCard> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('تعذّر تجهيز الصورة للمشاركة الآن.'),
+            content: Text('ما گدرت أجهز الصورة للمشاركة هسه.'),
           ),
         );
       }
