@@ -8,8 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 /// بنود 1 و6 و7 و9: قارئ بلا مصدر مكرر وبلا قلب علوي وبلا تكرار
-/// ملخص، إشعارات مباريات محصورة افتراضياً على تسعة أندية، وإشعارات
-/// أخبار «خبر: …» بلا مصدر ومفعّلة افتراضياً لبرشلونة وريال مدريد.
+/// ملخص، وإشعارات أخبار «خبر: …» بلا مصدر. الافتراضي الحالي
+/// للمباريات والأخبار معاً ريال مدريد وبرشلونة فقط (حُدّث بعد
+/// أن كان افتراضي المباريات تسعة أندية).
 void main() {
   FootballNewsItem news(
     String title, {
@@ -37,63 +38,44 @@ void main() {
         state: 'pre',
       );
 
-  group('item 6: match notifications default nine clubs', () {
-    test('default clubs are exactly the nine requested', () {
+  group('item 6: match notifications default real madrid + barcelona', () {
+    test('default clubs are exactly real madrid and barcelona', () {
       expect(const MatchNotificationPrefs().teamKeys, <String>{
         'real madrid',
         'barcelona',
-        'manchester city',
-        'arsenal',
-        'manchester united',
-        'newcastle',
-        'chelsea',
-        'bayern',
-        'paris saint',
       });
       expect(
         selectedNotificationClubs(defaultMatchNotificationClubKeys)
             .map((c) => c.arabicName),
-        containsAll(<String>[
-          'ريال مدريد',
-          'برشلونة',
-          'مانشستر سيتي',
-          'أرسنال',
-          'مانشستر يونايتد',
-          'نيوكاسل يونايتد',
-          'تشيلسي',
-          'بايرن ميونخ',
-          'باريس سان جيرمان',
-        ]),
+        <String>['ريال مدريد', 'برشلونة'],
       );
+      // بطولتا الناديين الافتراضيتان فقط، لا قائمة بطولات عشوائية.
+      expect(const MatchNotificationPrefs().leagueKeys, <String>{
+        'laliga',
+        'championsleague',
+      });
     });
 
-    test('each default club notifies in its own league', () {
+    test('default clubs notify, former default clubs no longer do', () {
       const prefs = MatchNotificationPrefs();
       expect(prefs.accepts(match('laliga', 'Real Madrid', 'Sevilla')), isTrue);
       expect(prefs.accepts(match('laliga', 'Valencia', 'Barcelona')), isTrue);
       expect(
-          prefs.accepts(match('premierleague', 'Manchester City', 'Everton')),
-          isTrue);
-      expect(
-          prefs.accepts(match('premierleague', 'Arsenal', 'Fulham')), isTrue);
-      expect(
-          prefs
-              .accepts(match('premierleague', 'Brighton', 'Manchester United')),
-          isTrue);
-      expect(
-          prefs.accepts(
-              match('premierleague', 'Newcastle United', 'West Ham United')),
-          isTrue);
-      expect(
-          prefs.accepts(match('premierleague', 'Chelsea', 'Everton')), isTrue);
-      // بايرن وباريس في بطولتيهما لا في دوري آخر فقط.
-      expect(
-          prefs.accepts(match('bundesliga', 'Bayern Munich', 'Mainz')), isTrue);
-      expect(prefs.accepts(match('ligue1', 'Paris Saint-Germain', 'Marseille')),
-          isTrue);
-      expect(
           prefs.accepts(match('championsleague', 'Liverpool', 'Real Madrid')),
           isTrue);
+      expect(
+          prefs.accepts(match('championsleague', 'Barcelona', 'Inter Milan')),
+          isTrue);
+      // أندية الافتراضي القديم التسعة لا تُشعَر ما لم يضفها المستخدم.
+      expect(
+          prefs.accepts(match('premierleague', 'Manchester City', 'Everton')),
+          isFalse);
+      expect(
+          prefs.accepts(match('premierleague', 'Arsenal', 'Fulham')), isFalse);
+      expect(prefs.accepts(match('bundesliga', 'Bayern Munich', 'Mainz')),
+          isFalse);
+      expect(prefs.accepts(match('ligue1', 'Paris Saint-Germain', 'Marseille')),
+          isFalse);
     });
 
     test('match with neither side selected never notifies', () {
@@ -106,10 +88,15 @@ void main() {
     });
 
     test('added club notifies, removed club stops, empty means none', () {
+      // إضافة نادٍ من الإعدادات تفعّل بطولته معه كما في الواجهة.
       final added = const MatchNotificationPrefs().copyWith(
         teamKeys: <String>{
           ...defaultMatchNotificationClubKeys,
           'liverpool',
+        },
+        leagueKeys: <String>{
+          ...defaultMatchNotificationLeagueKeys,
+          'premierleague',
         },
       );
       expect(added.accepts(match('premierleague', 'Liverpool', 'Everton')),
@@ -130,17 +117,19 @@ void main() {
       expect(MatchNotificationPrefs.fromJson(none.toJson()).teamKeys, isEmpty);
     });
 
-    test('legacy prefs migrate: empty meant all, now the nine', () {
+    test('legacy prefs migrate: empty meant all, now the two defaults', () {
       final migrated = MatchNotificationPrefs.fromJson(<String, dynamic>{
         'enabled': true,
         'leagues': <String>['laliga', 'premierleague'],
         'teams': <String>[],
       });
       expect(migrated.teamKeys, defaultMatchNotificationClubKeys);
+      // بطولات صريحة محفوظة تبقى كما هي ولا تُزاد عليها بطولات.
+      expect(migrated.leagueKeys, <String>{'laliga', 'premierleague'});
       expect(
-          migrated.leagueKeys, containsAll(<String>['bundesliga', 'ligue1']));
+          migrated.accepts(match('laliga', 'Real Madrid', 'Sevilla')), isTrue);
       expect(migrated.accepts(match('bundesliga', 'Bayern Munich', 'Mainz')),
-          isTrue);
+          isFalse);
       expect(migrated.accepts(match('laliga', 'Sevilla', 'Valencia')), isFalse);
 
       final explicit = MatchNotificationPrefs.fromJson(<String, dynamic>{
@@ -153,18 +142,21 @@ void main() {
           isTrue);
     });
 
-    test('settings page names no source and offers add/remove clubs', () {
+    test('settings has one small notifications section, no huge lists', () {
       final settings =
           File('lib/presentation/phone/match_notifications_settings.dart')
               .readAsStringSync();
       expect(settings.toUpperCase(), isNot(contains('ESPN')));
-      expect(settings, contains('إضافة نادٍ آخر'));
-      expect(settings, contains('NewsNotificationsSettingsCard'));
+      expect(settings, contains('NewsNotificationsSettingsTile'));
+      expect(settings, contains('NotificationsSettingsScreen'));
+      expect(settings, contains('إشعارات الأخبار'));
       final phoneSettings =
           File('lib/presentation/phone/screens/phone_settings_screen.dart')
               .readAsStringSync();
-      expect(phoneSettings, contains('MatchNotificationsSettingsCard'));
-      expect(phoneSettings, contains('NewsNotificationsSettingsCard'));
+      // قسم صغير واحد يفتح الصفحة المضغوطة، لا بطاقتا قوائم ضخمة.
+      expect(phoneSettings, contains('NewsNotificationsSettingsTile'));
+      expect(phoneSettings, isNot(contains('MatchNotificationsSettingsCard')));
+      expect(phoneSettings, isNot(contains('NewsNotificationsSettingsCard')));
     });
   });
 

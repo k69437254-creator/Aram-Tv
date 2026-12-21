@@ -50,7 +50,7 @@ extension _AssistantReplies on AramAssistantService {
     TvEventsMatch? match;
     TvEventsFeed? feed;
     var loadFailed = false;
-    for (var offset = 0; offset <= 3 && match == null; offset++) {
+    for (var offset = 0; offset <= 6 && match == null; offset++) {
       try {
         final dayFeed = await _matches.load(
             day: DateTime.now().add(Duration(days: offset)));
@@ -70,6 +70,40 @@ extension _AssistantReplies on AramAssistantService {
       }
     }
     if (match == null) {
+      // خارج جدول الأسبوع: كل بطولات الفريق بنطاق ٣٥ يوماً.
+      final wide = await _facts.nextMatchFact(team);
+      if (wide != null) {
+        _lastTeam = team;
+        _lastMatchLabel = '${wide.homeTeam} × ${wide.awayTeam}';
+        _lastSubject = _AssistantSubject.match;
+        final wideWhen = _whenLabel(wide.kickoffUtc);
+        final wideLeague = wide.league.isEmpty ? '' : ' (${wide.league})';
+        return AssistantReply(
+          text: wide.state == 'live'
+              ? 'مباراة ${team.arabicName} جارية هسه: '
+                  '${wide.homeTeam} × ${wide.awayTeam}$wideLeague. '
+                  'قناتها الناقلة بعدها مو مسجلة بجدول التطبيق عندي، '
+                  'فما راح أخمّن قناة.\nالمصدر: ${wide.sourceLabel}، '
+                  'انجلبت ${_timeLabel(wide.fetchedAt.toLocal())}.'
+              : 'مباراة ${team.arabicName} القادمة: '
+                  '${wide.homeTeam} × ${wide.awayTeam}$wideLeague، '
+                  '$wideWhen. قناتها الناقلة بعدها مو مسجلة بجدول '
+                  'التطبيق عندي هسه، ومتى ما ظهرت بيه أتحقق من بثها '
+                  'وأفتحها لك.\nالمصدر: ${wide.sourceLabel}، '
+                  'انجلبت ${_timeLabel(wide.fetchedAt.toLocal())}.',
+          actions: extra,
+        );
+      }
+      // ولا بكل البطولات: بحث إنترنت مُسند بمصادر موثوقة، لا هروب.
+      final internet = await _internetSearchReply(
+        cacheKey: 'nextMatch|${team.key}',
+        query: 'موعد مباراة ${team.arabicName} القادمة في كرة القدم: '
+            'الخصم والبطولة والتاريخ والوقت والقناة الناقلة إن ثبتت، '
+            'بتحقق متقاطع من مصادر عربية/رياضية موثوقة.',
+        intro: 'ما لكيت مباراة قادمة مسجلة لـ${team.arabicName} '
+            'بجدول التطبيق ولا ببطولاته هسه، فتفقّدت الإنترنت بنفسي:',
+      );
+      if (internet != null) return internet;
       if (loadFailed && feed == null) {
         return AssistantReply(
           text: _pick('matchError', const <String>[
@@ -204,12 +238,33 @@ extension _AssistantReplies on AramAssistantService {
     }
   }
 
-  /// نتيجة مباراة بتحقق: جدول التطبيق أولاً وESPN متقاطعاً، بمصدر ووقت.
+  /// نتيجة مباراة بتحقق: جدول التطبيق أولاً ومصادر النتائج
+  /// متقاطعة معه، بمصدر ووقت، وللفريق المطلوب بعينه.
   Future<AssistantReply> _resultReply(
       AssistantIntentResult intent, String norm) async {
     final extra = _explicitSectionActions(norm);
     final team = intent.team;
     if (team == null) {
+      // موضوع صريح لم يُعرف فريقه: نتيجته هو من بحث مُسند، لا
+      // نتائج اليوم ولا نتيجة فريق السياق.
+      final subject = _classifier.subjectWords(norm).join(' ');
+      if (subject.isNotEmpty && !norm.contains('نتائج')) {
+        final internet = await _internetSearchReply(
+          cacheKey: 'result|subject|$subject',
+          query: 'نتيجة آخر مباراة لعبها $subject في كرة القدم: '
+              'الخصم والنتيجة والبطولة والتاريخ ومسجلو الأهداف إن '
+              'ثبتوا، بتحقق متقاطع من مصادر عربية/رياضية موثوقة. '
+              'الفريق المطلوب هو $subject حصراً.',
+          intro: 'تفقّدت الإنترنت بنفسي عن نتيجة $subject:',
+        );
+        if (internet != null) return internet;
+        return AssistantReply(
+          text: 'دوّرت عن نتيجة $subject وما ثبتت عندي نتيجة '
+              'مؤكدة هسه، فما راح أعرض نتيجة فريق ثاني بدلها. '
+              'إذا تعرف بطولته أو تاريخ مباراته گوله وأعيد البحث.',
+          actions: extra,
+        );
+      }
       // «نتائج اليوم»: من جدول التطبيق فقط وبمصدره المعلن.
       try {
         final (feed, matches) = await _facts.todayMatches();
@@ -245,14 +300,25 @@ extension _AssistantReplies on AramAssistantService {
 
     final fact = await _facts.resultFor(team);
     if (fact == null) {
+      // خارج الجدول وكل البطولات: بحث إنترنت مُسند، لا هروب.
+      final internet = await _internetSearchReply(
+        cacheKey: 'result|${team.key}',
+        query: 'نتيجة آخر مباراة لعبها ${team.arabicName} في كرة '
+            'القدم: الخصم والنتيجة والبطولة والتاريخ ومسجلو الأهداف '
+            'إن ثبتوا، بتحقق متقاطع من مصادر عربية/رياضية موثوقة.',
+        intro: 'ما لكيت نتيجة مؤكدة لـ${team.arabicName} بجدول '
+            'التطبيق ولا بكل بطولاته هسه، فتفقّدت الإنترنت بنفسي:',
+      );
+      if (internet != null) return internet;
       return AssistantReply(
         text: _pick('resultNone', <String>[
-          'دوّرت بجدول مباريات التطبيق وبـESPN عن نتيجة '
-              '${team.arabicName} لليوم والبارحة وما لكيت مباراة مسجلة، '
-              'فما راح أخترع لك نتيجة. إذا لعب خارج دوريه الأساسي گول لي '
-              'بالبطولة وراح أتحقق منها.',
-          'ماكو نتيجة مؤكدة عندي لـ${team.arabicName} من جدول التطبيق '
-              'ولا من ESPN لليوم والبارحة. اسألني عن مباراته القادمة إذا تريد.',
+          'دوّرت بجدول مباريات التطبيق وبكل بطولات '
+              '${team.arabicName} لآخر أسبوعين وبالإنترنت، وما ثبتت '
+              'عندي نتيجة مؤكدة هسه، فما راح أخترع لك أرقاماً. '
+              'إذا تعرف البطولة أو التاريخ گوله وأعيد البحث رأساً.',
+          'بحثت فعلاً وما لكيت نتيجة مؤكدة لـ${team.arabicName} '
+              'بهاللحظة. اسألني عن مباراته القادمة إذا تريد، أو '
+              'حدّد لي البطولة وأتفقّدها بعينها.',
         ]),
         actions: extra,
       );
@@ -312,7 +378,172 @@ extension _AssistantReplies on AramAssistantService {
     return reply;
   }
 
-  /// إحصائيات: ترتيب/نقاط فريق أو دوري، أو إحصائيات مباراة من ESPN.
+  /// اسم فريق وحده أو طلب معلومات عنه: ترتيبه من جدول التطبيق،
+  /// وآخر نتيجة مؤكدة، ومباراته القادمة وقناتها الناقلة إن
+  /// توفرت بتحقق بث فعلي — كلها للفريق المطلوب بعينه. ما غاب
+  /// يُقال بصدق أو يُبحث عنه بالإنترنت المُسند، بلا هروب.
+  Future<AssistantReply> _teamInfoReply(AssistantTeam team, String norm) async {
+    final extra = _explicitSectionActions(norm);
+    _lastTeam = team;
+    _lastSubject = _AssistantSubject.team;
+    final lines = <String>['${team.arabicName}، هاي أهم معلوماته هسه:'];
+    var foundAny = false;
+
+    // الترتيب من جدول ترتيب التطبيق لدوريه الأساسي.
+    final leagueKey = team.leagueKey;
+    if (leagueKey != null) {
+      try {
+        final entries = await _facts.standings(leagueKey);
+        final entry = _facts.entryForTeam(entries, team);
+        if (entry != null) {
+          foundAny = true;
+          final leagueLabel =
+              TvEventsCompetitionFilter.majorLeagueLabels[leagueKey] ??
+                  leagueKey;
+          lines.add('• الترتيب: المركز ${entry.rank} في $leagueLabel '
+              'بـ${entry.points} نقطة (لعب ${entry.played}: فاز '
+              '${entry.wins}، تعادل ${entry.draws}، خسر '
+              '${entry.losses}، فارق الأهداف '
+              '${entry.goalDifference > 0 ? '+' : ''}'
+              '${entry.goalDifference}).');
+        }
+      } catch (_) {
+        // غياب الجدول لا يسقط بقية المعلومات.
+      }
+    }
+
+    // آخر نتيجة مؤكدة من جدول التطبيق ومصادر النتائج.
+    final fact = await _facts.resultFor(team);
+    if (fact != null && fact.hasScore) {
+      foundAny = true;
+      _lastResultFact = fact;
+      _lastMatchLabel = '${fact.homeTeam} × ${fact.awayTeam}';
+      final state = fact.state == 'live' ? 'مباشرة هسه' : 'انتهت';
+      final scorers =
+          fact.scorers.isEmpty ? '' : ' — المسجلون: ${fact.scorers.join('، ')}';
+      lines.add('• آخر نتيجة: ${fact.scoreLine}'
+          '${fact.league.isEmpty ? '' : ' (${fact.league})'}، '
+          '$state$scorers.');
+    }
+
+    // المباراة القادمة وقناتها من جدول التطبيق القريب، بتحقق بث.
+    TvEventsMatch? next;
+    for (var offset = 0; offset <= 6 && next == null; offset++) {
+      try {
+        final feed = await _matches.load(
+            day: DateTime.now().add(Duration(days: offset)));
+        final now = DateTime.now().toUtc();
+        final candidates = feed.matches.where((m) {
+          return (team.matchesEnglishName(m.homeTeam) ||
+                  team.matchesEnglishName(m.awayTeam)) &&
+              m.kickoffUtc.isAfter(now.subtract(const Duration(hours: 3))) &&
+              m.status != 'finished';
+        }).toList()
+          ..sort((a, b) => a.kickoffUtc.compareTo(b.kickoffUtc));
+        if (candidates.isNotEmpty) next = candidates.first;
+      } catch (_) {
+        break;
+      }
+    }
+    AssistantChannelCardData? channelCard;
+    final actions = <AssistantAction>[...extra];
+    if (next != null) {
+      foundAny = true;
+      _lastMatchLabel = '${next.homeTeam} × ${next.awayTeam}';
+      _lastSubject = _AssistantSubject.match;
+      final when = _whenLabel(next.kickoffUtc);
+      final leaguePart = next.league.isEmpty ? '' : ' (${next.league})';
+      final available = TvEventsChannelMatcher.availableChannelsFor(
+          next.tvChannels, _channelCatalog());
+      Channel? working;
+      for (final candidate in available.take(4)) {
+        if (await _probe(candidate.streamUrl)) {
+          working = candidate;
+          break;
+        }
+      }
+      if (working != null) {
+        _lastChannel = working;
+        lines.add('• المباراة القادمة: ${next.homeTeam} × '
+            '${next.awayTeam}$leaguePart، $when، وتنقلها داخل '
+            'التطبيق ${working.name} (تحققت من بثها هسه).');
+        actions.insert(
+            0, AssistantAction(label: 'فتح ${working.name}', channel: working));
+        channelCard = _channelCardFor(working,
+            subtitle: '${next.homeTeam} × ${next.awayTeam}$leaguePart • $when');
+      } else if (next.tvChannels.isNotEmpty) {
+        lines.add('• المباراة القادمة: ${next.homeTeam} × '
+            '${next.awayTeam}$leaguePart، $when، وقناتها حسب '
+            'الجدول: ${next.tvChannels.join('، ')}.');
+      } else {
+        lines.add('• المباراة القادمة: ${next.homeTeam} × '
+            '${next.awayTeam}$leaguePart، $when، وقناتها الناقلة '
+            'بعدها مو مسجلة بجدول التطبيق.');
+      }
+    } else {
+      final wide = await _facts.nextMatchFact(team);
+      if (wide != null) {
+        foundAny = true;
+        _lastMatchLabel = '${wide.homeTeam} × ${wide.awayTeam}';
+        lines.add('• المباراة القادمة: ${wide.homeTeam} × '
+            '${wide.awayTeam}'
+            '${wide.league.isEmpty ? '' : ' (${wide.league})'}، '
+            '${_whenLabel(wide.kickoffUtc)}، وقناتها الناقلة بعدها '
+            'مو مسجلة بجدول التطبيق عندي.');
+      }
+    }
+
+    if (!foundAny) {
+      final internet = await _internetSearchReply(
+        cacheKey: 'teamInfo|${team.key}',
+        query: 'معلومات محدثة عن ${team.arabicName} (${team.key}) '
+            'في كرة القدم: ترتيبه الحالي في دوريه ونقاطه، وآخر '
+            'نتيجة لعبها، ومباراته القادمة وموعدها وقناتها الناقلة '
+            'إن ثبتت، بتحقق متقاطع من مصادر عربية/رياضية موثوقة. '
+            'الفريق المطلوب هو ${team.arabicName} حصراً.',
+        intro: 'ما لكيت معلومات مؤكدة عن ${team.arabicName} '
+            'بجدول التطبيق هسه، فتفقّدت الإنترنت بنفسي:',
+      );
+      if (internet != null) return internet;
+      return AssistantReply(
+        text: 'دوّرت بجدول التطبيق وبالإنترنت عن ${team.arabicName} '
+            'وما ثبتت عندي معلومات مؤكدة هسه، فما راح أخترع ترتيباً '
+            'أو نتيجة ولا أعرض معلومات فريق ثاني. اسألني بعد شوية '
+            'أو حدّد: ترتيبه، آخر نتيجة، لو مباراته القادمة؟',
+        actions: extra,
+      );
+    }
+    lines.add('المصدر: جدول مباريات وترتيب التطبيق ومصادر النتائج '
+        'الرياضية، انجلبت ${_timeLabel(DateTime.now())}.');
+    return AssistantReply(
+      text: lines.join('\n'),
+      actions: actions,
+      channelCard: channelCard,
+    );
+  }
+
+  /// ترتيب فريق تعذّر من جدول التطبيق (خارج دورياته، أو غائب من
+  /// الجدول، أو تعذّر جلب الجدول): بحث إنترنت مُسند عن الفريق
+  /// المطلوب بعينه، لا مركز فريق آخر ولا رقم من الذاكرة.
+  Future<AssistantReply?> _standingsInternetFallback({
+    required String subjectLabel,
+    required String cacheKey,
+    String? leagueLabel,
+  }) {
+    return _internetSearchReply(
+      cacheKey: cacheKey,
+      query: 'ترتيب $subjectLabel الحالي في كرة القدم'
+          '${leagueLabel == null ? '' : ' في $leagueLabel'}: المركز '
+          'والنقاط والمباريات الملعوبة والفوز والتعادل والخسارة '
+          'وفارق الأهداف إن توفرت، بتحقق متقاطع من مصادر عربية/'
+          'رياضية موثوقة. الفريق المطلوب هو $subjectLabel حصراً، '
+          'لا أي فريق آخر.',
+      intro: 'ما ثبت عندي ترتيب $subjectLabel من جدول ترتيب '
+          'التطبيق هسه، فتفقّدت الإنترنت بنفسي عن ترتيبه هو:',
+    );
+  }
+
+  /// إحصائيات: ترتيب/نقاط فريق أو دوري، أو إحصائيات مباراة من مصادر الإحصائيات.
   Future<AssistantReply> _statisticsReply(
       AssistantIntentResult intent, String norm) async {
     final extra = _explicitSectionActions(norm);
@@ -349,14 +580,31 @@ extension _AssistantReplies on AramAssistantService {
       return AssistantReply(
         text: 'إحصائيات ${fact.homeTeam} × ${fact.awayTeam} '
             '(${fact.homeScore}-${fact.awayScore}):\n$lines\n'
-            'المصدر: ESPN، انجلبت ${_timeLabel(DateTime.now())}. '
+            'المصدر: مصادر الإحصائيات الرياضية، انجلبت ${_timeLabel(DateTime.now())}. '
             'الأرقام بترتيب صاحب الأرض وبعدين الضيف.',
         actions: extra,
       );
     }
 
+    final subject = _classifier.subjectWords(norm).join(' ');
     final leagueKey = intent.leagueKey ?? team?.leagueKey;
     if (leagueKey == null) {
+      // فريق خارج دوريات جدول التطبيق (منتخب/نادياً آخر) أو موضوع
+      // صريح لم يُعرف: ترتيبه هو من بحث إنترنت مُسند.
+      final label = team?.arabicName ?? subject;
+      if (label.isNotEmpty) {
+        final internet = await _standingsInternetFallback(
+          subjectLabel: label,
+          cacheKey: 'standings|${team?.key ?? subject}',
+        );
+        if (internet != null) return internet;
+        return AssistantReply(
+          text: 'دوّرت عن ترتيب $label وما ثبت عندي رقم مؤكد هسه، '
+              'فما راح أعرض مركزاً من ذاكرتي ولا ترتيب فريق ثاني. '
+              'جرّب بعد شوية أو حدّد لي دوريه.',
+          actions: extra,
+        );
+      }
       return AssistantReply(
         text: 'حدّد لي الفريق أو الدوري (مثلاً: «ترتيب ريال مدريد» أو '
             '«ترتيب الدوري الإسباني») وراح أجيب الأرقام من جدول الترتيب '
@@ -370,17 +618,38 @@ extension _AssistantReplies on AramAssistantService {
           TvEventsCompetitionFilter.majorLeagueLabels[leagueKey] ?? leagueKey;
       final source = leagueKey == 'iraqleague'
           ? 'جدول ترتيب الدوري العراقي في التطبيق'
-          : 'ESPN عبر جدول ترتيب التطبيق';
+          : 'مصادر الترتيب الرياضية عبر جدول ترتيب التطبيق';
       final fetched = _timeLabel(DateTime.now());
-      if (team != null) {
-        final entry = _facts.entryForTeam(entries, team);
+      // موضوع صريح بلا فريق معروف داخل دوري مذكور: يُطابق باسمه
+      // في الجدول نفسه، فإن غاب فبحث إنترنت عنه هو — لا صدارة
+      // الدوري ولا فريق آخر بدلاً عنه.
+      final effectiveTeam = team ??
+          (subject.isEmpty
+              ? null
+              : AssistantTeam(
+                  key: subject,
+                  arabicName: subject,
+                  aliases: <String>[subject],
+                  leagueKey: leagueKey,
+                ));
+      if (effectiveTeam != null) {
+        final entry = _facts.entryForTeam(entries, effectiveTeam);
         if (entry == null) {
+          final internet = await _standingsInternetFallback(
+            subjectLabel: effectiveTeam.arabicName,
+            cacheKey: 'standings|${effectiveTeam.key}|$leagueKey',
+            leagueLabel: leagueLabel,
+          );
+          if (internet != null) return internet;
           return AssistantReply(
             text: 'جبت جدول ترتيب $leagueLabel من $source وما لكيت '
-                '${team.arabicName} بيه، فما راح أعرض مركزاً مو مؤكد.',
+                '${effectiveTeam.arabicName} بيه، ودوّرت بالإنترنت '
+                'وما ثبت عندي مركزه هسه، فما راح أعرض مركزاً مو '
+                'مؤكد ولا ترتيب فريق ثاني.',
             actions: extra,
           );
         }
+        final team = effectiveTeam;
         return AssistantReply(
           text: '${_pick('statsTeam', <String>[
                 '${team.arabicName} في $leagueLabel: المركز ${entry.rank} '
@@ -403,43 +672,22 @@ extension _AssistantReplies on AramAssistantService {
         actions: extra,
       );
     } catch (_) {
+      final label = team?.arabicName ?? subject;
+      if (label.isNotEmpty) {
+        final internet = await _standingsInternetFallback(
+          subjectLabel: label,
+          cacheKey: 'standings|${team?.key ?? subject}|$leagueKey',
+          leagueLabel: TvEventsCompetitionFilter.majorLeagueLabels[leagueKey],
+        );
+        if (internet != null) return internet;
+      }
       return AssistantReply(
-        text: 'ما گدرت أجيب جدول الترتيب هسه من مصدره، فما راح أعرض مراكز أو '
+        text: 'ما گدرت أجيب جدول الترتيب هسه من مصدره، ودوّرت '
+            'بالإنترنت وما ثبت عندي رقم مؤكد، فما راح أعرض مراكز أو '
             'نقاطاً مو مؤكدة. جرّب بعد شوية.',
         actions: extra,
       );
     }
-  }
-
-  /// أخبار فريق بعينه مصفاة من عناوين قسم الأخبار العربية نفسها.
-  AssistantReply _teamNewsReply(AssistantTeam team, String norm) {
-    final items = FootballNewsService.instance.items
-        .where((e) => e.isTranslated)
-        .toList();
-    final mine = items
-        .where((e) =>
-            e.displayTitle.contains(team.arabicName) ||
-            e.displayTitle.toLowerCase().contains(team.key))
-        .take(5)
-        .toList();
-    if (mine.isEmpty) {
-      return AssistantReply(
-        text: 'ماكو عناوين عربية عن ${team.arabicName} بقسم الأخبار '
-            'بهاللحظة؛ القسم يتحدث كل دقيقة، اسألني بعد شوية.',
-        actions: _explicitSectionActions(norm),
-      );
-    }
-    _lastNewsItem = mine.first;
-    _lastSubject = _AssistantSubject.news;
-    final lines =
-        mine.map((e) => '• ${e.displayTitle} (${e.source})').join('\n');
-    return AssistantReply(
-      text: '${_pick('teamNews', <String>[
-            'آخر أخبار ${team.arabicName} بقسم الأخبار:',
-            'جديد ${team.arabicName} لحد هسه:',
-          ])}\n$lines',
-      actions: _explicitSectionActions(norm),
-    );
   }
 
   /// تصنيف Gemini عند الغموض فقط، بمخرجات مقيدة تُتحقق محلياً.
@@ -455,10 +703,12 @@ extension _AssistantReplies on AramAssistantService {
           .join('\n');
       final prompt = 'صنّف قصد رسالة مستخدم تطبيق Aram TV إلى واحد فقط من: '
           'nextMatch, matchResult, statistics, channel, cinema, recommend, '
-          'news, image, section, chat. '
+          'news, teamInfo, image, section, chat. '
           'nextMatch يعني مباراة فريق قادمة أو قناتها الناقلة، وrecommend '
           'يعني ترشيح فيلم/مسلسل/أنمي من المكتبة، وchannel '
-          'يعني بحث قناة باسمها. أجب بسطر واحد فقط بصيغة: '
+          'يعني بحث قناة باسمها، وteamInfo يعني اسم فريق وحده أو '
+          'طلب معلومات عنه. الفريق هو المذكور في الرسالة نفسها '
+          'حصراً لا فريق السياق السابق. أجب بسطر واحد فقط بصيغة: '
           'intent=<القصد> team=<الاسم الإنجليزي للفريق أو none>. '
           'لا شرح ولا حقائق إضافية.\n'
           '${history.isEmpty ? '' : 'سياق:\n$history\n'}'
@@ -467,24 +717,59 @@ extension _AssistantReplies on AramAssistantService {
           await _pool.generateText(prompt).timeout(const Duration(seconds: 8));
       final intentMatch = RegExp(r'intent\s*=\s*([A-Za-z]+)').firstMatch(text);
       if (intentMatch == null) return null;
-      final intent = AssistantIntent.values
+      var intent = AssistantIntent.values
           .where((v) => v.name == intentMatch.group(1))
           .firstOrNull;
       if (intent == null) return null;
+      // قصد رياضي صريح بإشارة محلية (ترتيب/نتيجة/قادمة/خبر) لا
+      // يبدّله النموذج؛ دوره تعريف الفريق المذكور فقط.
+      const explicitIntents = <AssistantIntent>{
+        AssistantIntent.statistics,
+        AssistantIntent.matchResult,
+        AssistantIntent.nextMatch,
+        AssistantIntent.news,
+        AssistantIntent.teamInfo,
+      };
+      if (explicitIntents.contains(local.intent)) intent = local.intent;
       final teamMatch =
           RegExp(r'team\s*=\s*([^\n]+)').firstMatch(text)?.group(1)?.trim();
+      // فريق مذكور صراحة محلياً لا يُستبدل أبداً بفريق آخر.
       AssistantTeam? team = local.team;
-      if (teamMatch != null && teamMatch.toLowerCase() != 'none') {
+      if (team == null &&
+          teamMatch != null &&
+          teamMatch.toLowerCase() != 'none') {
+        AssistantTeam? best;
+        var bestScore = -1;
         for (final candidate in AssistantIntentClassifier.teams) {
-          if (candidate.matchesEnglishName(teamMatch)) {
-            team = candidate;
-            break;
+          final score = candidate.englishMatchScore(teamMatch);
+          if (score > bestScore) {
+            bestScore = score;
+            best = candidate;
           }
+        }
+        if (best != null && bestScore >= 0) {
+          team = best;
+        } else if (RegExp(r"^[A-Za-z][A-Za-z .'-]{1,60}$")
+            .hasMatch(teamMatch)) {
+          // فريق خارج الكتالوج: يُعرَّف باسمه الإنجليزي كما هو
+          // ويُبحث عنه في كل البطولات/الإنترنت، لا يُستبدل بغيره.
+          final subject =
+              _classifier.subjectWords(_normalize(q.toLowerCase())).join(' ');
+          team = AssistantTeam(
+            key: teamMatch.toLowerCase(),
+            arabicName: subject.isEmpty ? teamMatch : subject,
+            aliases: <String>[
+              teamMatch.toLowerCase(),
+              if (subject.isNotEmpty) subject,
+            ],
+            leagueKey: local.leagueKey,
+          );
         }
       }
       return AssistantIntentResult(
         intent: intent,
         team: team,
+        player: local.player,
         leagueKey: local.leagueKey,
         confident: false,
       );

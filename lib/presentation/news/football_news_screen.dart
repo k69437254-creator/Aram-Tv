@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/golden_design.dart';
 import '../../core/utils/image_cache_sizing.dart';
 import '../../services/news/football_news_service.dart';
+import '../phone/match_notifications_settings.dart';
 import 'news_reader_screen.dart';
 
 /// وقت نسبي عربي قصير لبطاقة الخبر وترويسة القارئ.
@@ -333,135 +334,17 @@ class _FootballNewsScreenState extends State<FootballNewsScreen> {
     );
   }
 
-  /// إعدادات إشعارات الأخبار من قسم الأخبار نفسه، بنفس اختيار
-  /// الأندية في الإعدادات: برشلونة وريال مدريد افتراضياً، وإضافة
-  /// أندية أخرى أو حذف منها، وكل اختيار محفوظ فوراً.
+  /// إعدادات إشعارات الأخبار من قسم الأخبار نفسه تفتح صفحة
+  /// الإشعارات المضغوطة نفسها في الإعدادات (بحث واختيار مرتب
+  /// للأندية والبطولات)، لا قائمة أندية ضخمة منفصلة.
   Future<void> _openNotificationSettings() async {
-    var prefs = _service.prefs;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Golden.panel,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          Widget clubChip(NotificationClub club, bool selected) {
-            return ChoiceChip(
-              avatar: Icon(
-                selected ? Icons.check_rounded : Icons.add_rounded,
-                size: 15,
-                color: selected ? Golden.goldLight : Golden.muted,
-              ),
-              label: Text(club.arabicName),
-              selected: selected,
-              onSelected: prefs.notificationsEnabled
-                  ? (value) async {
-                      final clubs = <String>{...prefs.clubKeys};
-                      if (value) {
-                        clubs.add(club.key);
-                      } else {
-                        clubs.remove(club.key);
-                      }
-                      prefs = prefs.copyWith(scope: 'clubs', clubKeys: clubs);
-                      await _service.savePrefs(prefs);
-                      setSheetState(() {});
-                    }
-                  : null,
-              selectedColor: const Color(0xFF4A3512),
-              backgroundColor: Colors.white.withOpacity(0.04),
-              disabledColor: Colors.white.withOpacity(0.02),
-              side: BorderSide(
-                color:
-                    selected ? Golden.gold : Golden.goldDeep.withOpacity(0.4),
-              ),
-              labelStyle: TextStyle(
-                color: selected ? Golden.goldLight : Golden.muted,
-                fontWeight: FontWeight.w800,
-                fontSize: 12,
-              ),
-              showCheckmark: false,
-            );
-          }
-
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.82,
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Text(
-                      'إشعارات الأخبار',
-                      style: GoogleFonts.cairo(
-                        color: Golden.text,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'تفعيل إشعارات الأخبار',
-                        style: TextStyle(
-                            color: Golden.text, fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        'أخبار أنديتك فور صدورها، بلا إغراق',
-                        style: Golden.subtitle(11.5),
-                      ),
-                      value: prefs.notificationsEnabled,
-                      activeColor: Golden.gold,
-                      onChanged: (value) async {
-                        prefs = prefs.copyWith(notificationsEnabled: value);
-                        await _service.savePrefs(prefs);
-                        setSheetState(() {});
-                        if (mounted) setState(() {});
-                      },
-                    ),
-                    const SizedBox(height: 6),
-                    Text('أنديتك', style: Golden.title(13)),
-                    const SizedBox(height: 8),
-                    if (selectedNotificationClubs(prefs.clubKeys).isEmpty)
-                      Text(
-                        'أضف نادياً لتصلك إشعارات أخباره.',
-                        style: Golden.subtitle(11.5),
-                      )
-                    else
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          for (final club
-                              in selectedNotificationClubs(prefs.clubKeys))
-                            clubChip(club, true),
-                        ],
-                      ),
-                    const SizedBox(height: 14),
-                    Text('إضافة نادٍ آخر', style: Golden.title(13)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: <Widget>[
-                        for (final club
-                            in unselectedNotificationClubs(prefs.clubKeys))
-                          clubChip(club, false),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const NotificationsSettingsScreen(),
       ),
     );
+    // تحديث أيقونة الجرس حسب حالة التفعيل بعد العودة.
+    if (mounted) setState(() {});
   }
 }
 

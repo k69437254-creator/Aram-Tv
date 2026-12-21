@@ -167,8 +167,8 @@ void main() {
   });
 
   testWidgets(
-    'cinema: drag down fades bar, scrolling disabled while hidden, '
-    'reverse swipe restores bar and resumes scrolling',
+    'cinema: drag down fades bar, browsing keeps scrolling while '
+    'hidden, reverse swipe restores bar',
     (tester) async {
       tester.view.physicalSize = const Size(400, 300);
       tester.view.devicePixelRatio = 1;
@@ -189,17 +189,18 @@ void main() {
         final hiddenPixels = _pixels(tester);
         expect(hiddenPixels, greaterThan(0));
 
-        // Literal rule: while the bar is faded out, drag scrolling is
-        // disabled — a further downward drag must not move the catalog.
+        // Browsing rule: while the bar is faded out, vertical scrolling
+        // stays fully free — a further downward drag keeps moving the
+        // catalog and the bar simply stays faded.
         await tester.drag(
           find.byType(CustomScrollView),
           const Offset(0, -60),
         );
         await tester.pump(const Duration(milliseconds: 100));
-        expect(_pixels(tester), hiddenPixels);
+        expect(_pixels(tester), greaterThan(hiddenPixels));
         expect(CinemaScreen.phoneBottomBarVisible.value, isFalse);
 
-        // Reverse swipe: bar returns and scrolling is unlocked again.
+        // Reverse swipe: bar returns while scrolling back up.
         await tester.drag(
           find.byType(CustomScrollView),
           const Offset(0, 120),

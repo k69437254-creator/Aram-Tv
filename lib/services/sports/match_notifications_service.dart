@@ -51,23 +51,51 @@ const List<MatchLeague> matchNotificationLeagues = <MatchLeague>[
   MatchLeague('eredivisie', 'الدوري الهولندي', 'ned.1'),
 ];
 
+/// البطولتان الافتراضيتان لإشعارات المباريات: دوري الناديين
+/// الافتراضيين ودوري أبطال أوروبا حيث يلعبان أيضاً. إضافة نادٍ
+/// آخر تفعّل بطولته معه، والمستخدم يعدّل البطولات بحرية.
+const Set<String> defaultMatchNotificationLeagueKeys = <String>{
+  'laliga',
+  'championsleague',
+};
+
+/// افتراضي الصيغة السابقة (تسعة أندية وسبع بطولات). لقطة محفوظة
+/// تطابقه حرفياً تعني أن المستخدم لم يختر أنديته بنفسه بل حُفظ
+/// الافتراضي القديم كما هو (مثلاً عند تبديل مفتاح التفعيل)،
+/// فتُرحَّل إلى الافتراضي الجديد. أي اختيار مختلف محفوظ، أو
+/// تعطيل صريح، يبقى كما هو تماماً ولا يُقلب.
+const Set<String> _legacyDefaultMatchClubKeys = <String>{
+  'real madrid',
+  'barcelona',
+  'manchester city',
+  'arsenal',
+  'manchester united',
+  'newcastle',
+  'chelsea',
+  'bayern',
+  'paris saint',
+};
+const Set<String> _legacyDefaultMatchLeagueKeys = <String>{
+  'laliga',
+  'premierleague',
+  'championsleague',
+  'europaleague',
+  'bundesliga',
+  'ligue1',
+  'roshnleague',
+};
+
+bool _sameKeys(Set<String> a, Set<String> b) =>
+    a.length == b.length && a.containsAll(b);
+
 /// تفضيلات إشعارات المباريات: تفعيل/تعطيل، بطولات مختارة، وأندية
-/// مختارة. الافتراضي محصور على تسعة أندية (ريال مدريد، برشلونة،
-/// مانشستر سيتي، أرسنال، مانشستر يونايتد، نيوكاسل، تشيلسي، بايرن
-/// ميونخ، باريس سان جيرمان)؛ المستخدم يضيف أندية أخرى أو يحذف منها
-/// من الإعدادات، ومباراة لا طرف فيها من أنديته لا تُشعَر أبداً.
+/// مختارة. الافتراضي ريال مدريد وبرشلونة فقط؛ المستخدم يضيف
+/// أندية أخرى أو يحذف منهما من الإعدادات، ومباراة لا طرف فيها
+/// من أنديته لا تُشعَر أبداً.
 class MatchNotificationPrefs {
   const MatchNotificationPrefs({
     this.enabled = true,
-    this.leagueKeys = const <String>{
-      'laliga',
-      'premierleague',
-      'championsleague',
-      'europaleague',
-      'bundesliga',
-      'ligue1',
-      'roshnleague',
-    },
+    this.leagueKeys = defaultMatchNotificationLeagueKeys,
     this.teamKeys = defaultMatchNotificationClubKeys,
   });
 
@@ -109,40 +137,70 @@ class MatchNotificationPrefs {
         'enabled': enabled,
         'leagues': leagueKeys.toList(),
         'teams': teamKeys.toList(),
-        // علامة الصيغة الجديدة: فارغ بعدها يعني حذف المستخدم كل
-        // أنديته، لا «كل الفرق» كما كان في الصيغة القديمة.
-        'clubsVersion': 2,
+        // الصيغة 3: الافتراضي ريال مدريد وبرشلونة. ما يُحفظ بها
+        // اختيار صريح كامل يُحترم حرفياً عند إعادة القراءة، حتى
+        // لو أعاد المستخدم اختيار أندية الافتراضي القديم التسعة.
+        'clubsVersion': 3,
       };
 
   static MatchNotificationPrefs fromJson(Object? raw) {
+    // لا حفظ سابق إطلاقاً: الافتراضي الجديد كما هو.
     if (raw is! Map) return const MatchNotificationPrefs();
-    Set<String> strings(Object? value) =>
-        value is List ? value.map((e) => e.toString()).toSet() : <String>{};
-    final leagues = strings(raw['leagues'])
-        .where((k) => matchNotificationLeagues.any((l) => l.key == k))
+    Set<String>? stringsOrNull(Object? value) =>
+        value is List ? value.map((e) => e.toString()).toSet() : null;
+    final savedLeagues = stringsOrNull(raw['leagues'])
+        ?.where((k) => matchNotificationLeagues.any((l) => l.key == k))
         .toSet();
-    final teams = strings(raw['teams']);
-    final migrated = raw['clubsVersion'] != 2;
-    if (migrated) {
-      // صيغة قديمة: «بلا فرق» كانت تعني كل الفرق، فتصبح الآن
-      // التسعة الافتراضية، وبطولات أنديتها تُضاف حتى لا يُحجب
-      // بايرن/باريس بفلتر بطولات قديم. اختيار فرق صريح سابق يبقى.
+    final savedTeams = stringsOrNull(raw['teams']);
+    // تعطيل صريح محفوظ يُحترم في كل الصيغ ولا يُقلب أبداً.
+    final enabled = raw['enabled'] != false;
+    final version = raw['clubsVersion'];
+
+    if (version == 3) {
+      // اختيار صريح بالصيغة الحالية: يُحترم حرفياً، بما فيه حذف
+      // كل الأندية أو كل البطولات. الغائب فقط يأخذ الافتراضي.
       return MatchNotificationPrefs(
-        enabled: raw['enabled'] != false,
-        leagueKeys: <String>{
-          ...const MatchNotificationPrefs().leagueKeys,
-          ...leagues,
-          for (final key in teams)
-            if (notificationClubByKey(key) != null)
-              notificationClubByKey(key)!.leagueKey,
-        },
-        teamKeys: teams.isEmpty ? defaultMatchNotificationClubKeys : teams,
+        enabled: enabled,
+        leagueKeys: savedLeagues ?? defaultMatchNotificationLeagueKeys,
+        teamKeys: savedTeams ?? defaultMatchNotificationClubKeys,
       );
     }
+
+    if (version == 2) {
+      // صيغة الافتراضي القديم: لقطة تطابق التسعة حرفياً لم تكن
+      // اختياراً صريحاً للأندية فتصبح ريال مدريد وبرشلونة، ومعها
+      // بطولاتها السبع القديمة إن طابقت الافتراضي القديم حرفياً.
+      // أي مجموعة مختلفة اختيار صريح يبقى كما هو تماماً.
+      final teams = savedTeams ?? defaultMatchNotificationClubKeys;
+      final migratedDefault =
+          savedTeams != null && _sameKeys(teams, _legacyDefaultMatchClubKeys);
+      final leagues = savedLeagues ?? defaultMatchNotificationLeagueKeys;
+      return MatchNotificationPrefs(
+        enabled: enabled,
+        leagueKeys:
+            migratedDefault && _sameKeys(leagues, _legacyDefaultMatchLeagueKeys)
+                ? defaultMatchNotificationLeagueKeys
+                : leagues,
+        teamKeys: migratedDefault ? defaultMatchNotificationClubKeys : teams,
+      );
+    }
+
+    // صيغة أقدم: «بلا فرق» كانت تعني كل الفرق، فتصبح الآن ريال
+    // مدريد وبرشلونة. فرق صريحة سابقة تبقى، وبطولات محفوظة تبقى
+    // كما هي؛ وإن غابت البطولات تُفعَّل بطولات الأندية المختارة
+    // حتى لا يُحجب إشعار نادٍ اختاره المستخدم بنفسه.
+    final teams = (savedTeams == null || savedTeams.isEmpty)
+        ? defaultMatchNotificationClubKeys
+        : savedTeams;
     return MatchNotificationPrefs(
-      enabled: raw['enabled'] != false,
-      leagueKeys:
-          leagues.isEmpty ? const MatchNotificationPrefs().leagueKeys : leagues,
+      enabled: enabled,
+      leagueKeys: savedLeagues ??
+          <String>{
+            ...defaultMatchNotificationLeagueKeys,
+            for (final key in teams)
+              if (notificationClubByKey(key) != null)
+                notificationClubByKey(key)!.leagueKey,
+          },
       teamKeys: teams,
     );
   }

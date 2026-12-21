@@ -1,7 +1,7 @@
 name: aram_tv
 description: "Aram Tv — تطبيق بث القنوات المفتوحة (FTA) مع استوديو أقمار وترددات، ومزامنة مباشرة بين الهاتف والتلفاز."
 publish_to: "none"
-version: 1.0.14+22
+version: 1.0.15+23
 environment:
   sdk: ">=3.3.0 <4.0.0"
 
@@ -33,6 +33,9 @@ dependencies:
   video_player: ^2.9.1
   chewie: ^1.8.5
   just_audio: 0.9.43
+  # ضبط قناة صوت كتابة المساعد (sonification تحترم صامت الجهاز)؛
+  # نفس الإصدار المقفل أصلاً عبر just_audio.
+  audio_session: 0.1.25
 
   # الربط بين الهاتف والتلفاز عبر الشبكة المحلية
   shelf: ^1.4.1

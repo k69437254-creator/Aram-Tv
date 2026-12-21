@@ -108,6 +108,72 @@ extension _AssistantContext on AramAssistantService {
       return _workStoryReply(q, norm);
     }
 
+    // «خبر ثاني/غيره» بعد بطاقة خبر: البديل التالي المحفوظ نفسه.
+    if (_lastSubject == _AssistantSubject.news &&
+        _lastNewsAlternatives.isNotEmpty &&
+        _containsAny(norm, const [
+          'خبر ثاني',
+          'خبر اخر',
+          'خبر آخر',
+          'غيره',
+          'غيرها',
+          'واحد ثاني',
+          'التالي',
+        ])) {
+      final next = _lastNewsAlternatives.first;
+      final rest = _lastNewsAlternatives.skip(1).toList(growable: false);
+      _lastNewsItem = next;
+      _lastNewsAlternatives = rest;
+      return AssistantReply(
+        text: 'هذا خبر ثاني قريب من موضوعنا 👇'
+            '${rest.isEmpty ? '' : '\nوبعده ${rest.length} خبر ثاني؛ گول «خبر ثاني» مرة ثانية.'}',
+        newsCard: AssistantNewsCardData(
+          item: next,
+          exactMatch: false,
+          matchNote: 'خبر قريب من موضوعنا السابق',
+        ),
+        actions: <AssistantAction>[
+          AssistantAction(label: 'قراءة الخبر داخل التطبيق', newsItem: next),
+        ],
+      );
+    }
+
+    // تصحيح صريح («لا أقصد برشلونة»): الفريق الجديد يلغي السابق
+    // ويُعاد تنفيذ آخر قصد رياضي عليه، لا جواب عن الفريق الخطأ.
+    final correctedTeam = _classifier.findTeam(norm);
+    if (correctedTeam != null &&
+        correctedTeam != _lastTeam &&
+        _containsAny(norm, const [
+          'لا اقصد',
+          'اقصد',
+          'مو هذا',
+          'ليس هذا',
+          'بدل ذلك',
+          'غير الفريق',
+        ])) {
+      _lastTeam = correctedTeam;
+      final result = AssistantIntentResult(
+          intent: _lastIntent ?? AssistantIntent.chat,
+          team: correctedTeam,
+          player: _lastPlayer);
+      switch (_lastIntent) {
+        case AssistantIntent.matchResult:
+          return _resultReply(result, norm);
+        case AssistantIntent.statistics:
+          return _statisticsReply(result, norm);
+        case AssistantIntent.nextMatch:
+          return _matchChannelReply(correctedTeam, norm);
+        case AssistantIntent.news:
+          return _newsReply(result, norm);
+        default:
+          return AssistantReply(
+            text: 'تمام، صحّحتها: قصدك ${correctedTeam.arabicName}. '
+                'شنو تريد عنه: آخر نتيجة، مباراته القادمة وقناتها، '
+                'ترتيبه، لو آخر أخباره؟',
+          );
+      }
+    }
+
     // تفاصيل الخبر الأخير الذي قرأناه.
     final news = _lastNewsItem;
     if (news != null &&
@@ -181,13 +247,10 @@ extension _AssistantContext on AramAssistantService {
     return AssistantReply(
       text: 'الخبر من ${news.source}: ${news.displayTitle}'
           '${excerpt.isEmpty ? '' : '\n$excerpt'}',
-      actions: norm.contains('افتح')
-          ? const <AssistantAction>[
-              AssistantAction(
-                  label: 'فتح الأخبار',
-                  destination: AssistantDestination.footballNews),
-            ]
-          : const <AssistantAction>[],
+      newsCard: AssistantNewsCardData(item: news, exactMatch: true),
+      actions: <AssistantAction>[
+        AssistantAction(label: 'قراءة الخبر داخل التطبيق', newsItem: news),
+      ],
     );
   }
 
@@ -275,6 +338,84 @@ extension _AssistantContext on AramAssistantService {
     );
   }
 
+  /// هل رد Gemini اعتراف بعدم المعرفة اليقينية؟ عندها لا يُعرض
+  /// كشرح/نبذة أبداً — الصدق بدل اختلاق قصة لعمل آخر.
+  bool _geminiUnsure(String text) =>
+      _containsAny(_normalize(text.toLowerCase()), const [
+        'لا اعرف',
+        'ما اعرف',
+        'مو متاكد',
+        'غير متاكد',
+        'لست متاكد',
+        'لا املك معلومات',
+        'ما عندي معلومات',
+      ]);
+
+  /// بطاقة عرض عمل: نبذتها من وصف المكتبة أولاً، وإن غاب الوصف
+  /// فمن Gemini عن هذا العمل بعينه (للعمل الرئيسي فقط عند
+  /// [allowGemini]، حتى لا تستهلك البدائل الحصة)، وإلا نبذة فارغة
+  /// تعلن البطاقة غيابها بصدق. لا نبذة مختلقة أبداً.
+  Future<AssistantWorkCardData> _workCardData(
+    CinemaWork work, {
+    required String badge,
+    int? season,
+    int? episode,
+    bool isAlternative = false,
+    bool allowGemini = true,
+    String? synopsisOverride,
+    AssistantSynopsisSource? synopsisSourceOverride,
+  }) async {
+    var synopsis = synopsisOverride ?? assistantWorkSynopsis(work.description);
+    var source = synopsisSourceOverride ??
+        (synopsis.isEmpty
+            ? AssistantSynopsisSource.unavailable
+            : AssistantSynopsisSource.library);
+    if (synopsis.isEmpty && allowGemini && _pool.hasKeys) {
+      final cacheKey =
+          '${work.category.name}|${work.displayTitle}|${work.year ?? ''}';
+      final cached = _synopsisCache[cacheKey];
+      if (cached != null) {
+        synopsis = cached;
+        source = AssistantSynopsisSource.gemini;
+      } else {
+        try {
+          final text = _sanitize(await _pool
+              .generateText(
+                'اكتب نبذة قصيرة جداً (جملتان بالكثير) وباللهجة '
+                'العراقية فقط عن العمل «${work.displayTitle}» '
+                '(${work.category.labelAr}'
+                '${work.year == null ? '' : '، ${work.year}'}'
+                '${work.genres.isEmpty ? '' : '، ${work.genres.join('، ')}'}) '
+                'تشرح فكرته الأساسية فقط دون ما تحرق النهاية أو أي '
+                'مفاجأة، ودون اختراع تقييم أو سنة أو أبطال. إذا ما '
+                'تعرف هذا العمل بيقين گول بالضبط: ما أعرف هذا العمل '
+                'بيقين — ولا تخترع نبذة لعمل ثاني.',
+              )
+              .timeout(const Duration(seconds: 8)));
+          if (text.isNotEmpty && !_geminiUnsure(text)) {
+            synopsis = assistantWorkSynopsis(text);
+            if (synopsis.isNotEmpty) {
+              if (_synopsisCache.length >= 24) _synopsisCache.clear();
+              _synopsisCache[cacheKey] = synopsis;
+              source = AssistantSynopsisSource.gemini;
+            }
+          }
+        } catch (_) {
+          // غياب النبذة يُعلن على البطاقة بصدق أدناه.
+        }
+      }
+    }
+    return AssistantWorkCardData(
+      work: work,
+      badge: badge,
+      synopsis: synopsis,
+      synopsisSource: source,
+      season: season,
+      episode: episode,
+      isAlternative: isAlternative,
+    );
+  }
+
   /// قصة العمل من بياناته الحقيقية في التطبيق؛ وإن غاب الملخص منها
   /// فشرح Gemini عن هذا العمل بعينه، وإلا صدق كامل دون اختراع.
   Future<AssistantReply> _workStoryFor(CinemaWork work) async {
@@ -292,12 +433,49 @@ extension _AssistantContext on AramAssistantService {
       cinemaEpisode: _lastCinemaEpisode,
     );
     if (description.isNotEmpty) {
-      final excerpt = description.length > 800
-          ? '${description.substring(0, 800).trim()}…'
-          : description;
+      // شرح القصة من بيانات العمل، مع حذف جمل الحرق الصريحة
+      // (النهاية/الموت/المفاجأة) حتى عند طلب القصة نفسها.
+      final excerpt = assistantWorkSynopsis(description, maxChars: 800);
+      if (excerpt.isNotEmpty) {
+        return AssistantReply(
+          text: 'قصة «${work.displayTitle}» ($meta):\n$excerpt',
+          actions: <AssistantAction>[action],
+          workCards: <AssistantWorkCardData>[
+            await _workCardData(
+              work,
+              badge: 'قصة العمل',
+              season: _lastCinemaSeason,
+              episode: _lastCinemaEpisode,
+              allowGemini: false,
+            ),
+          ],
+        );
+      }
+    }
+    // لا ملخص ببيانات التطبيق: بحث إنترنت مُسند أولاً (تحقق متقاطع
+    // ومصادر)، فلا تُقدَّم ذاكرة النموذج نبذة مؤكدة.
+    final groundedStory = await _internetSearchReply(
+      cacheKey: 'story|${work.displayTitle}|${work.year ?? ''}',
+      query: 'نبذة قصة العمل «${work.displayTitle}» '
+          '(${work.category.labelAr}'
+          '${work.year == null ? '' : '، ${work.year}'}) '
+          'بفقرة أو فقرتين دون حرق النهاية، بتحقق من مصادر موثوقة.',
+      intro: 'قصة «${work.displayTitle}» ($meta) — ما لكيت ملخصها '
+          'ببيانات التطبيق، فتفقّدت الإنترنت بنفسي:',
+    );
+    if (groundedStory != null) {
       return AssistantReply(
-        text: 'قصة «${work.displayTitle}» ($meta):\n$excerpt',
+        text: groundedStory.text,
         actions: <AssistantAction>[action],
+        workCards: <AssistantWorkCardData>[
+          await _workCardData(
+            work,
+            badge: 'قصة العمل',
+            season: _lastCinemaSeason,
+            episode: _lastCinemaEpisode,
+            allowGemini: false,
+          ),
+        ],
       );
     }
     if (_pool.hasKeys) {
@@ -308,15 +486,27 @@ extension _AssistantContext on AramAssistantService {
               'وبلا كلمات شامية أو مصرية) قصة العمل «${work.displayTitle}» '
               '(${work.category.labelAr}'
               '${work.year == null ? '' : '، ${work.year}'}) '
-              'دون ما تحرق النهاية، بفقرة أو فقرتين. إذا ما تعرف العمل '
-              'بيقين گول هالشي صراحة ولا تخترع قصة لعمل ثاني.',
+              'دون ما تحرق النهاية أو أي مفاجأة، بفقرة أو فقرتين، '
+              'ودون اختراع تقييم أو سنة أو أبطال. إذا ما تعرف العمل '
+              'بيقين گول بالضبط: ما أعرف هذا العمل بيقين — ولا '
+              'تخترع قصة لعمل ثاني.',
             )
             .timeout(const Duration(seconds: 10)));
-        if (text.isNotEmpty &&
-            !_containsAny(text, const ['لا أعرف', 'لا اعرف', 'غير متأكد'])) {
+        if (text.isNotEmpty && !_geminiUnsure(text)) {
           return AssistantReply(
             text: 'قصة «${work.displayTitle}» ($meta):\n$text',
             actions: <AssistantAction>[action],
+            workCards: <AssistantWorkCardData>[
+              await _workCardData(
+                work,
+                badge: 'قصة العمل',
+                season: _lastCinemaSeason,
+                episode: _lastCinemaEpisode,
+                allowGemini: false,
+                synopsisOverride: assistantWorkSynopsis(text),
+                synopsisSourceOverride: AssistantSynopsisSource.gemini,
+              ),
+            ],
           );
         }
       } catch (_) {
@@ -329,6 +519,15 @@ extension _AssistantContext on AramAssistantService {
           'ملخص قصة هسه فما راح أخترع لك واحداً. افتحه من الزر وراح تلكى '
           'تفاصيله بصفحة العمل.',
       actions: <AssistantAction>[action],
+      workCards: <AssistantWorkCardData>[
+        await _workCardData(
+          work,
+          badge: 'قصة العمل',
+          season: _lastCinemaSeason,
+          episode: _lastCinemaEpisode,
+          allowGemini: false,
+        ),
+      ],
     );
   }
 
@@ -484,6 +683,9 @@ extension _AssistantContext on AramAssistantService {
           label: 'فتح ${work.displayTitle}',
           cinemaWork: work,
         ),
+      ],
+      workCards: <AssistantWorkCardData>[
+        await _workCardData(work, badge: 'ترشيح Aram'),
       ],
     );
   }
@@ -840,7 +1042,7 @@ extension _AssistantContext on AramAssistantService {
       fact = await _facts.resultFor(explicitTeam);
       if (fact == null) {
         return AssistantReply(
-          text: 'دوّرت بجدول مباريات التطبيق وبـESPN عن نتيجة '
+          text: 'دوّرت بجدول مباريات التطبيق وبكل بطولاته عن نتيجة '
               '${explicitTeam.arabicName} لليوم وأمس وما لكيت مباراة '
               'مسجلة، فما راح أصمم بطاقة نتيجة بأرقام مخترعة. '
               'اسألني عن مباراته القادمة إذا تريد بطاقتها.',

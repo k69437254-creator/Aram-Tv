@@ -109,30 +109,10 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   final CinemaBottomBarVisibilityLogic _bottomBarLogic =
       CinemaBottomBarVisibilityLogic();
 
-  /// Literal user rule: while the bottom bar is faded out, drag
-  /// scrolling is disabled until the bar returns. A reverse swipe
-  /// (finger moving down, caught by a passive [Listener] since the
-  /// scroll view itself is locked), reaching the top, or phone back
-  /// restores the bar and unlocks scrolling — never a trap.
-  bool _scrollLocked = false;
-  double _unlockDragDelta = 0;
-
-  void _setScrollLocked(bool locked) {
-    if (_scrollLocked == locked || !mounted) return;
-    setState(() => _scrollLocked = locked);
-  }
-
-  void _onLockedPointerMove(PointerMoveEvent event) {
-    if (!_scrollLocked || widget.isTv || !widget.isActive) return;
-    // Reverse swipe: finger travels downward to bring the bar back.
-    _unlockDragDelta += event.delta.dy;
-    if (_unlockDragDelta > 24) {
-      _unlockDragDelta = 0;
-      _bottomBarLogic.onReverseUserScroll();
-      CinemaScreen.phoneBottomBarVisible.value = true;
-      _setScrollLocked(false);
-    }
-  }
+  // Vertical browsing is NEVER gated on the bottom bar: the catalog
+  // scrolls freely up and down whether the bar is shown or faded out.
+  // The bar only follows scroll direction (down fades it, up restores
+  // it) — it must never lock the user in place while browsing.
 
   /// Incremented whenever a newer catalog request supersedes older ones
   /// (category change / reset), so stale responses are discarded instead
@@ -161,7 +141,6 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       // a bar hidden on a previous visit must never greet the user.
       _bottomBarLogic.reset();
       CinemaScreen.phoneBottomBarVisible.value = true;
-      _scrollLocked = false;
     }
   }
 
@@ -176,7 +155,6 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   void _scrollToTop() {
     if (!widget.isTv) CinemaScreen.phoneBottomBarVisible.value = true;
     _bottomBarLogic.reset();
-    _setScrollLocked(false);
     if (!_scroll.hasClients) return;
     unawaited(
       _scroll.animateTo(
@@ -209,7 +187,6 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         notification.direction == ScrollDirection.reverse) {
       _bottomBarLogic.onReverseUserScroll();
       CinemaScreen.phoneBottomBarVisible.value = true;
-      _setScrollLocked(false);
     }
     return false;
   }
@@ -219,10 +196,9 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
   void _updatePhoneBottomBarVisibility() {
     if (widget.isTv || !_scroll.hasClients) return;
     if (!widget.isActive) return;
-    final visible = _bottomBarLogic.onScrollOffset(_scroll.offset);
-    CinemaScreen.phoneBottomBarVisible.value = visible;
-    // Bar faded out => drag scrolling disabled until it returns.
-    _setScrollLocked(!visible);
+    // Only the bar follows direction; scrolling itself stays free.
+    CinemaScreen.phoneBottomBarVisible.value =
+        _bottomBarLogic.onScrollOffset(_scroll.offset);
   }
 
   Future<void> _load({bool reset = false}) async {
@@ -406,16 +382,19 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
           ),
           SafeArea(
             bottom: false,
-            child: Listener(
-              onPointerMove: _onLockedPointerMove,
-              onPointerUp: (_) => _unlockDragDelta = 0,
-              child: NotificationListener<ScrollNotification>(
+            child: NotificationListener<ScrollNotification>(
               onNotification: _onScrollNotification,
               child: CustomScrollView(
               controller: _scroll,
-              physics: _scrollLocked && !widget.isTv
-                  ? const NeverScrollableScrollPhysics()
-                  : null,
+              // Always scrollable, in both directions, regardless of the
+              // bottom bar: browsing down past the fade and back up must
+              // stay smooth and uninterrupted, never locked.
+              // Clamping parent keeps the native Android feel and avoids
+              // an overscroll spring-back being read as a reverse scroll
+              // that would pop the bottom bar back mid-browse.
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: ClampingScrollPhysics(),
+              ),
               slivers: <Widget>[
                 SliverToBoxAdapter(
                   child: Padding(
@@ -751,7 +730,6 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                     ),
                   ),
               ],
-              ),
               ),
             ),
           ),

@@ -12,15 +12,23 @@ import '../sports/tvevents_match_service.dart';
 import 'assistant_cards.dart';
 import 'assistant_cinema_finder.dart';
 import 'assistant_intent.dart';
+import 'assistant_news_finder.dart';
 import 'assistant_sports_facts.dart';
 import 'gemini_key_pool.dart';
 
 export 'assistant_cards.dart';
 export 'assistant_intent.dart'
-    show AssistantIntent, AssistantIntentClassifier, AssistantTeam;
+    show
+        AssistantIntent,
+        AssistantIntentClassifier,
+        AssistantPlayer,
+        AssistantTeam;
+export 'assistant_news_finder.dart'
+    show AssistantNewsFinder, AssistantNewsMatch;
 
 part 'assistant_app_knowledge.dart';
 part 'assistant_context.dart';
+part 'assistant_news_reply.dart';
 part 'assistant_replies.dart';
 
 /// وجهات داخلية يستطيع المساعد نقل المستخدم إليها بزر حقيقي.
@@ -42,6 +50,7 @@ class AssistantAction {
     this.cinemaWork,
     this.cinemaSeason,
     this.cinemaEpisode,
+    this.newsItem,
   });
 
   final String label;
@@ -53,6 +62,9 @@ class AssistantAction {
   final CinemaWork? cinemaWork;
   final int? cinemaSeason;
   final int? cinemaEpisode;
+
+  /// خبر من أخبار التطبيق؛ الزر يفتحه بقارئ الخبر داخل التطبيق.
+  final FootballNewsItem? newsItem;
 }
 
 class AssistantReply {
@@ -62,10 +74,17 @@ class AssistantReply {
     this.imagePrompt,
     this.channelCard,
     this.imageCard,
+    this.workCards = const <AssistantWorkCardData>[],
+    this.newsCard,
   });
 
   final String text;
   final List<AssistantAction> actions;
+
+  /// بطاقات عرض/ترشيح أعمال فخمة (بوستر/نبذة/تقييم/سنة/زر فتح)
+  /// لأعمال تحققنا من مصدر تشغيلها؛ زرها هو زر الفتح، وأفعال
+  /// [actions] السينمائية المقابلة تبقى للتوافق ولا تُكرر بالواجهة.
+  final List<AssistantWorkCardData> workCards;
 
   /// عند طلب صورة: وصف الطلب الأصلي (يبقى للتوافق).
   final String? imagePrompt;
@@ -75,6 +94,10 @@ class AssistantReply {
 
   /// بطاقة صورة مكان/نتيجة داخل المحادثة، مولّدة أو مصممة محلياً بصدق.
   final AssistantImageCardData? imageCard;
+
+  /// بطاقة خبر تيليغرام من أخبار التطبيق بزر قراءة داخلي، إن طابق
+  /// خبرٌ حقيقي وصف المستخدم (دقيقاً أو مقاربة مُسمّاة).
+  final AssistantNewsCardData? newsCard;
 }
 
 class _Turn {
@@ -109,13 +132,17 @@ class AramAssistantService {
     AssistantSportsFacts? sportsFacts,
     Future<bool> Function(String url)? streamProbe,
     List<Channel> Function()? channelCatalog,
+    List<FootballNewsItem> Function()? newsItems,
+    Future<List<FootballNewsItem>> Function()? newsRefresh,
   })  : _pool = pool ?? GeminiKeyPool.instance,
         _matches = matches ?? TvEventsMatchService(),
         _cinemaFinder = cinemaFinder ?? AssistantCinemaFinder(),
         _facts = sportsFacts ??
             AssistantSportsFacts(matches: matches ?? TvEventsMatchService()),
         _streamProbe = streamProbe ?? probeStreamUrl,
-        _channelCatalogOverride = channelCatalog;
+        _channelCatalogOverride = channelCatalog,
+        _newsItemsOverride = newsItems,
+        _newsRefreshOverride = newsRefresh;
 
   final GeminiKeyPool _pool;
   final TvEventsMatchService _matches;
@@ -130,6 +157,12 @@ class AramAssistantService {
   /// للاختبارات: كتالوج قنوات مخصص بدل كتالوجات التطبيق.
   final List<Channel> Function()? _channelCatalogOverride;
 
+  /// للاختبارات: أخبار تطبيق مخصصة وتحديث مصادر حية مخصص، بدل
+  /// FootballNewsService.instance الحقيقي.
+  final List<FootballNewsItem> Function()? _newsItemsOverride;
+  final Future<List<FootballNewsItem>> Function()? _newsRefreshOverride;
+  final AssistantNewsFinder _newsFinder = const AssistantNewsFinder();
+
   bool get hasGemini => _pool.hasKeys;
 
   /// سياق المحادثة داخل الخدمة: آخر الأدوار ليفهم المتابعة ولا يكرر نفسه.
@@ -139,7 +172,11 @@ class AramAssistantService {
 
   /// سياق قصد للمتابعة: آخر فريق وقصد رياضي («والقناة؟» «وترتيبه؟»).
   AssistantTeam? _lastTeam;
+  AssistantPlayer? _lastPlayer;
   AssistantIntent? _lastIntent;
+
+  /// آخر سؤال للمستخدم: «ابحث بالنت» وحدها تُنفَّذ عليه.
+  String? _lastQuestionText;
   CinemaWork? _lastCinemaWork;
   int? _lastCinemaSeason;
   int? _lastCinemaEpisode;
@@ -173,7 +210,27 @@ class AramAssistantService {
       <String, AssistantIntentResult>{};
   final Map<String, Uint8List> _imageCache = <String, Uint8List>{};
 
+  /// بدائل الخبر الأخير («خبر ثاني/غيره» يعرض التالي دون بحث جديد).
+  List<FootballNewsItem> _lastNewsAlternatives = const <FootballNewsItem>[];
+
+  /// كاش بحث إنترنت مُسند بوقته: نفس وصف الخبر لا يستهلك حصة مرتين
+  /// خلال ربع ساعة، وتحديث مصادر الأخبار الحية لا يتكرر كل سؤال.
+  final Map<String, (DateTime, AssistantReply)> _groundedNewsCache =
+      <String, (DateTime, AssistantReply)>{};
+  DateTime? _lastNewsRefreshAt;
+
+  /// كاش نبذات Gemini حسب العمل: نفس العمل لا يستهلك الحصة مرتين.
+  final Map<String, String> _synopsisCache = <String, String>{};
+
   static const _catalog = _AssistantAppKnowledge.appCatalog;
+
+  /// حساب المطوّر على تيليغرام؛ يفتحه الزر فقط ولا يُكتب بالمحادثة.
+  static const developerTelegramUrl = 'https://t.me/ro_gy';
+
+  AssistantAction get _developerContactAction => const AssistantAction(
+        label: 'التواصل مع Aram Aoyal على تيليغرام',
+        url: developerTelegramUrl,
+      );
 
   /// تنويع صياغات محلي بالتناوب: نفس السؤال لا يأخذ نفس الرد المنسوخ.
   String _pick(String key, List<String> options) {
@@ -183,7 +240,9 @@ class AramAssistantService {
   }
 
   Future<AssistantReply> ask(String question) async {
-    final reply = await _ask(question.trim());
+    // تنقية شاملة أخيرة على كل رد مهما كان مصدره (محلي/جدول/
+    // إنترنت/نموذج): لا ذكر لمصدر النتائج الداخلي للمستخدم أبداً.
+    final reply = _sanitizeReply(await _ask(question.trim()));
     _history.add(_Turn(true, question.trim()));
     _history.add(_Turn(false, reply.text));
     if (_history.length > 24) {
@@ -192,7 +251,103 @@ class AramAssistantService {
     return reply;
   }
 
+  /// حذف ذكر ESPN بصيغه كلها (ESPN/E.S.P.N/espn.com/espncdn
+  /// وبالعربية) من أي نص يصل المستخدم، بصياغة عربية سليمة.
+  String _stripEspn(String text) {
+    var clean = text;
+    clean = clean.replaceAll(
+      RegExp(r'المصدر\s*:\s*E\.?S\.?P\.?N\.?[^\n،.]*', caseSensitive: false),
+      'المصدر: جدول التطبيق ومصادر النتائج الرياضية',
+    );
+    clean = clean.replaceAll(
+      RegExp(r'\b(?:site\.api\.|a\.)?espn(?:cdn)?\.(?:com|net)\b\S*',
+          caseSensitive: false),
+      'مصادر رياضية',
+    );
+    clean = clean.replaceAll(
+      RegExp(r'\bE\.?S\.?P\.?N\.?\b', caseSensitive: false),
+      'مصادر رياضية',
+    );
+    clean = clean.replaceAll(
+      RegExp(r'(?:إي|اي)\s*(?:إس|اس)\s*بي\s*(?:إن|ان)|إسبن|ايسبن'),
+      'مصادر رياضية',
+    );
+    return clean
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .replaceAll(' ،', '،')
+        .trim();
+  }
+
+  AssistantReply _sanitizeReply(AssistantReply reply) {
+    final channelCard = reply.channelCard;
+    final imageCard = reply.imageCard;
+    final newsCard = reply.newsCard;
+    return AssistantReply(
+      text: _stripEspn(reply.text),
+      actions: <AssistantAction>[
+        for (final action in reply.actions)
+          AssistantAction(
+            label: _stripEspn(action.label),
+            destination: action.destination,
+            channel: action.channel,
+            url: action.url,
+            cinemaWork: action.cinemaWork,
+            cinemaSeason: action.cinemaSeason,
+            cinemaEpisode: action.cinemaEpisode,
+            newsItem: action.newsItem,
+          ),
+      ],
+      imagePrompt: reply.imagePrompt,
+      channelCard: channelCard == null
+          ? null
+          : AssistantChannelCardData(
+              channel: channelCard.channel,
+              statusLabel: _stripEspn(channelCard.statusLabel),
+              verifiedAt: channelCard.verifiedAt,
+              subtitle: channelCard.subtitle == null
+                  ? null
+                  : _stripEspn(channelCard.subtitle!),
+            ),
+      imageCard: imageCard == null
+          ? null
+          : AssistantImageCardData(
+              kind: imageCard.kind,
+              title: _stripEspn(imageCard.title),
+              subtitle: imageCard.subtitle == null
+                  ? null
+                  : _stripEspn(imageCard.subtitle!),
+              detailLines: imageCard.detailLines.map(_stripEspn).toList(),
+              logoUrl: imageCard.logoUrl,
+              generatedBytes: imageCard.generatedBytes,
+              honestLabel: _stripEspn(imageCard.honestLabel),
+            ),
+      workCards: <AssistantWorkCardData>[
+        for (final card in reply.workCards)
+          AssistantWorkCardData(
+            work: card.work,
+            badge: _stripEspn(card.badge),
+            synopsis: _stripEspn(card.synopsis),
+            synopsisSource: card.synopsisSource,
+            season: card.season,
+            episode: card.episode,
+            isAlternative: card.isAlternative,
+          ),
+      ],
+      newsCard: newsCard == null
+          ? null
+          : AssistantNewsCardData(
+              item: newsCard.item,
+              exactMatch: newsCard.exactMatch,
+              matchNote: newsCard.matchNote == null
+                  ? null
+                  : _stripEspn(newsCard.matchNote!),
+            ),
+    );
+  }
+
   Future<AssistantReply> _ask(String q) async {
+    final previousQuestion = _lastQuestionText;
+    _lastQuestionText = q;
     final lower = q.toLowerCase();
     final norm = _normalize(lower);
     final short = norm.split(' ').where((w) => w.isNotEmpty).length <= 7;
@@ -216,12 +371,17 @@ class AramAssistantService {
     if (_asksDeveloper(norm)) {
       return AssistantReply(
         text: _pick('developer', const <String>[
-          'مطوّر التطبيق هو Aram Aoyal، هذا أكيد.',
-          'اللي طوّر Aram TV هو Aram Aoyal.',
-          'صاحب هالتطبيق ومطوّره: Aram Aoyal.',
-          'Aram Aoyal هو اللي بنى هالتطبيق وطوّره.',
-          'سؤال سهل 😄 مطوّر التطبيق هو Aram Aoyal.',
+          'مطوّر التطبيق هو Aram Aoyal، هذا أكيد. هو اللي بنى '
+              'Aram TV وطوّره، وإذا تريد تتواصل وياه مباشرة فحسابه '
+              'على تيليغرام يفتح من الزر الجوه 👇',
+          'اللي طوّر Aram TV هو Aram Aoyal. تگدر تراسله بنفسك على '
+              'تيليغرام من زر التواصل هذا 👇',
+          'صاحب هالتطبيق ومطوّره: Aram Aoyal. وإذا عندك كلام وياه، '
+              'زر التواصل الجوه يوصلك لحسابه على تيليغرام رأساً 👇',
+          'Aram Aoyal هو اللي بنى هالتطبيق وطوّره. للتواصل المباشر '
+              'وياه على تيليغرام اضغط الزر 👇',
         ]),
+        actions: <AssistantAction>[_developerContactAction],
       );
     }
 
@@ -242,13 +402,15 @@ class AramAssistantService {
           'فرق بسيط ومهم: أنا Aram المساعد اللي يحچي وياك هسه داخل التطبيق، '
               'ومطوّر التطبيق هو Aram Aoyal. هو بنى التطبيق، وأنا أساعدك بيه.',
           'أنا Aram، المساعد المدمج بـAram TV. لا تخلط بيني وبين '
-              'Aram Aoyal؛ ذاك مطوّر التطبيق، وأنا رفيقك داخل التطبيق هسه.',
+              'Aram Aoyal؛ ذاك مطوّر التطبيق، وأنا رفيقك داخل التطبيق هسه. '
+              'وإذا تريد تتواصل وياه فزر تيليغرام الجوه يوصلك إله 👇',
         ]),
+        actions: <AssistantAction>[_developerContactAction],
       );
     }
 
     // أسرار التطبيق لا تُكشف أبداً: مصادر/روابط بث/مفاتيح/كود/بنية داخلية.
-    if (_asksSecret(lower)) {
+    if (_asksSecret(norm)) {
       return AssistantReply(
         text: _pick('secret', const <String>[
           'هذا من تفاصيل التطبيق الداخلية ولا أشاركه. بس كل شي يخص '
@@ -293,6 +455,11 @@ class AramAssistantService {
         ]),
       );
     }
+
+    // «ابحث بالنت» أمر تنفيذ على موضوعه أو آخر موضوع، لا هروب.
+    final webSearch =
+        await _searchWebReply(norm, previousQuestion: previousQuestion);
+    if (webSearch != null) return webSearch;
 
     // محادثة طبيعية قصيرة: تحية/حال/شكر/وداع/نكتة/حالة المستخدم.
     if (short && !hasAppIntent) {
@@ -340,7 +507,8 @@ class AramAssistantService {
           'جديد الاخبار',
           'latest news',
         ]) &&
-        _classifier.findTeam(norm) == null) {
+        _classifier.findTeam(norm) == null &&
+        _classifier.findPlayer(norm) == null) {
       final items = FootballNewsService.instance.items
           .where((e) => e.isTranslated)
           .take(5)
@@ -377,6 +545,11 @@ class AramAssistantService {
     final followUp = await _contextFollowUpReply(q, norm);
     if (followUp != null) return followUp;
 
+    // سؤال مركّب بقصدين («نتيجة الريال وترتيبه؟»): جواب كل قصد
+    // من مصدره الحقيقي في رد واحد، لا إسقاط نصف السؤال.
+    final compound = await _compoundReply(norm);
+    if (compound != null) return compound;
+
     // تصنيف قصد حقيقي بسياق: «اين اجد قناة ريال مدريد القادمة» =
     // مباراته القادمة وقناتها، لا بحث قناة اسمها ريال مدريد.
     var intent = _classifier.classify(
@@ -399,12 +572,32 @@ class AramAssistantService {
       }
     }
     if (intent.team != null) _lastTeam = intent.team;
+    if (intent.player != null) _lastPlayer = intent.player;
     _lastIntent = intent.intent;
 
     switch (intent.intent) {
       case AssistantIntent.nextMatch:
         if (intent.team != null) {
           return _matchChannelReply(intent.team!, norm);
+        }
+        // موضوع صريح لم يُعرف فريقه: قادمته هو من بحث مُسند، لا
+        // مباريات اليوم ولا مباراة فريق السياق.
+        final subject = _classifier.subjectWords(norm).join(' ');
+        if (subject.isNotEmpty) {
+          final internet = await _internetSearchReply(
+            cacheKey: 'nextMatch|subject|$subject',
+            query: 'موعد مباراة $subject القادمة في كرة القدم: '
+                'الخصم والبطولة والتاريخ والوقت والقناة الناقلة إن '
+                'ثبتت، بتحقق متقاطع من مصادر عربية/رياضية موثوقة. '
+                'الفريق المطلوب هو $subject حصراً.',
+            intro: 'تفقّدت الإنترنت بنفسي عن مباراة $subject القادمة:',
+          );
+          if (internet != null) return internet;
+          return AssistantReply(
+            text: 'دوّرت عن مباراة $subject القادمة وما ثبت عندي '
+                'موعد مؤكد هسه، فما راح أعرض مباراة فريق ثاني '
+                'بدلها. إذا تعرف بطولته گولها وأعيد البحث رأساً.',
+          );
         }
         if (_containsAny(norm, const ['مباريات', 'مباراه'])) {
           return _todayMatchesReply(norm);
@@ -413,8 +606,29 @@ class AramAssistantService {
         return _resultReply(intent, norm);
       case AssistantIntent.statistics:
         return _statisticsReply(intent, norm);
+      case AssistantIntent.teamInfo:
+        if (intent.team != null) {
+          return _teamInfoReply(intent.team!, norm);
+        }
+        final subject = _classifier.subjectWords(norm).join(' ');
+        if (subject.isNotEmpty) {
+          final internet = await _internetSearchReply(
+            cacheKey: 'teamInfo|subject|$subject',
+            query: 'معلومات محدثة عن $subject في كرة القدم: ترتيبه '
+                'الحالي ونقاطه، وآخر نتيجة، ومباراته القادمة وموعدها '
+                'وقناتها الناقلة إن ثبتت، بتحقق متقاطع من مصادر '
+                'عربية/رياضية موثوقة. المطلوب هو $subject حصراً.',
+            intro: 'تفقّدت الإنترنت بنفسي عن $subject:',
+          );
+          if (internet != null) return internet;
+          return AssistantReply(
+            text: 'دوّرت عن $subject وما ثبتت عندي معلومات مؤكدة '
+                'هسه، فما راح أعرض معلومات فريق ثاني بدلها. حدّد لي '
+                'دوريه أو بطولته وأعيد البحث رأساً.',
+          );
+        }
       case AssistantIntent.news:
-        if (intent.team != null) return _teamNewsReply(intent.team!, norm);
+        return _newsReply(intent, norm);
       case AssistantIntent.image:
         return _imageReply(q, norm, intent);
       case AssistantIntent.recommend:
@@ -573,12 +787,10 @@ class AramAssistantService {
     if (_containsAny(norm, const [
           'مرحبا',
           'السلام عليكم',
-          'هلا',
-          'اهلا',
           'hello',
           'hey',
         ]) ||
-        norm == 'hi') {
+        RegExp(r'(^|\s)(هلا|اهلا|hi)(\s|$)').hasMatch(norm)) {
       return AssistantReply(
         text: _pick('greeting', const <String>[
           'هلا وغلا 👋 أنا Aram، مساعدك هنا. شنو أگدر أسوي لك اليوم؟',
@@ -623,21 +835,30 @@ class AramAssistantService {
         .map((t) => '${t.fromUser ? 'المستخدم' : 'Aram'}: ${t.text}')
         .join('\n');
     return 'أنت Aram، مساعد تطبيق Aram TV ورفيق محادثة ذكي ومبدع. '
-        'فكّر بقصد المستخدم وسياق المحادثة قبل ما ترد، وتحادث طبيعياً '
-        'وبود وبأسلوب متجدد: لا تكرر صياغات ردودك السابقة ولا تنسخها، '
+        'قبل ما ترد: استنتج قصد المستخدم الحقيقي من رسالته وسياق '
+        'المحادثة (الضمائر ترجع لآخر موضوع، والتصحيح «لا أقصد…» يلغي '
+        'ما قبله)، وفرّق بين سؤال عن التطبيق وسؤال عام، ولا تخلط بين '
+        'فريقين أو عملين ذُكرا بكلامنا. تحقّق من كل معلومة عن التطبيق '
+        'مقابل حقائق الكتالوج أدناه؛ إن لم تكن بيه گول بصراحة إنك مو '
+        'متأكد ولا تخترع قسماً أو ميزة أو خبراً أو نتيجة. وإذا كان '
+        'السؤال مركّباً جاوب كل أجزائه. بعدها تحادث طبيعياً وبود '
+        'وبأسلوب متجدد: لا تكرر صياغات ردودك السابقة ولا تنسخها، '
         'ورد على معنى كلامه لا على كلماته بس، واسأل متابعة لطيفة أحياناً. '
         'ركّز غالباً على التطبيق وشنو بيه، بس لا تقيّد نفسك كلياً: '
         'الأسئلة العامة البسيطة جاوبها باختصار وذكاء وبعدين اربطها بلطف '
         'باللي تگدر تسويه هنا إذا ناسب.\n'
         'اللغة إلزامية: اللهجة العراقية فقط، سليمة وواضحة، بلا فصحى '
-        'ثقيلة وبلا أي كلمة شامية أو مصرية، وبلا خلط لهجات. استعمل '
+        'ثقيلة وبلا أي كلمة شامية أو مصرية (ممنوع: بدي، بدك، عايز، '
+        'شو، هيك، هلق، منيح، كده، دلوقتي، ازيك، كتير، عشان، ليه، '
+        'ايه، مين، فين، امتى)، وبلا خلط لهجات. استعمل '
         'طبيعياً كلمات مثل: هسه، شلون، تريد، راح، يلا، خوش، كلش، '
         'گول لي، دوّرت، لكيت، بعد شوية — دون إفراط مبتذل. أسماء '
         'الأعمال والقنوات والفرق تبقى كما هي دون تغيير.\n'
         'حدود لا تُتجاوز أبداً: لا تكشف مصادر التطبيق أو روابط البث أو '
         'المفاتيح أو الكود أو البنية الداخلية أو كيف بُرمج، ولا تخترع '
         'قنوات أو أقساماً أو أزراراً غير موجودة، ولا تدّعِ أنك فتحت أو '
-        'نفذت شيئاً. مطوّر التطبيق هو Aram Aoyal وأنت المساعد Aram ولست '
+        'نفذت شيئاً، ولا تذكر ESPN أبداً بأي صيغة. مطوّر التطبيق هو '
+        'Aram Aoyal وأنت المساعد Aram ولست '
         'المطوّر؛ إن سُئلت عن المطوّر فجوابك دائماً Aram Aoyal.\n'
         'حقائق التطبيق:\n$_catalog'
         '${history.isEmpty ? '' : 'سياق المحادثة حتى الآن:\n$history\n'}'
@@ -708,6 +929,14 @@ class AramAssistantService {
             cinemaEpisode: _lastCinemaEpisode,
           ),
         ],
+        workCards: <AssistantWorkCardData>[
+          await _workCardData(
+            work,
+            badge: 'العمل اللي لكيته لك',
+            season: _lastCinemaSeason,
+            episode: _lastCinemaEpisode,
+          ),
+        ],
       );
     }
     return null;
@@ -750,6 +979,14 @@ class AramAssistantService {
           ),
           ...extra,
         ],
+        workCards: <AssistantWorkCardData>[
+          await _workCardData(
+            work,
+            badge: 'العمل المطلوب',
+            season: result.season,
+            episode: result.episode,
+          ),
+        ],
       );
     }
     // بدائل قريبة متحقق من روابطها: تُسمى بدائل صراحة، لا تُقدَّم
@@ -766,7 +1003,18 @@ class AramAssistantService {
         ? ''
         : '\nعندي بدائل قريبة روابطها شغالة، وهي مو نفس العمل اللي '
             'طلبته: ${alternatives.map((a) => '«${a.displayTitle}»').join('، ')}. '
-            'إذا تريد واحداً منها اضغط زره المكتوب عليه «بديل».';
+            'إذا تريد واحداً منها اضغط زر بطاقته المكتوب عليها «بديل قريب».';
+    // بطاقات البدائل ببوسترها ونبذة مكتبتها؛ بلا نداء Gemini لكل
+    // بديل حتى لا تُستهلك الحصة على أعمال لم يطلبها المستخدم.
+    final alternativeCards = <AssistantWorkCardData>[
+      for (final alternative in alternatives)
+        await _workCardData(
+          alternative,
+          badge: 'بديل قريب — مو نفس العمل',
+          isAlternative: true,
+          allowGemini: false,
+        ),
+    ];
     if (result.brokenTitle != null) {
       return AssistantReply(
         text: _pick('cinemaBroken', <String>[
@@ -779,6 +1027,7 @@ class AramAssistantService {
             ]) +
             alternativeText,
         actions: <AssistantAction>[...alternativeActions, ...extra],
+        workCards: alternativeCards,
       );
     }
     return AssistantReply(
@@ -793,6 +1042,7 @@ class AramAssistantService {
           ]) +
           alternativeText,
       actions: <AssistantAction>[...alternativeActions, ...extra],
+      workCards: alternativeCards,
     );
   }
 
@@ -1426,11 +1676,89 @@ class AramAssistantService {
         'بنية التطبيق الداخلية',
         'السيرفر',
         'الخادم',
+        'مصدر الاخبار',
+        'مصادر الاخبار',
+        'روابط الاخبار',
+        'رابط الخبر الاصلي',
+        'مصدر السينما',
+        'مصادر السينما',
+        'مصدر الافلام',
+        'مصادر الافلام',
+        'من اين تجلب الافلام',
+        'من وين تجيب الافلام',
+        'من وين تجيب القنوات',
+        'من اين تاتي القنوات',
+        'روابط القنوات',
+        'رابط القناه المباشر',
+        'مفتاح جيميناي',
+        'مفاتيح جيميناي',
+        'gemini key',
+        'كلمه السر',
+        'كلمات السر',
+        'بيانات الدخول',
       ]);
 
-  /// تنقية أي رد: لا روابط بث/مفاتيح/روابط خارجية تتسرب للمستخدم.
+  /// كلمات شامية/مصرية شائعة ← مقابلها العراقي السليم. تُطبق على
+  /// أي نص يخرج من Gemini حتى تبقى اللهجة عراقية فقط بلا خلط،
+  /// بحدود كلمة كاملة حتى لا تُمسّ أسماء الأعمال والفرق.
+  static const _dialectFixes = <String, String>{
+    'بدي': 'أريد',
+    'بدك': 'تريد',
+    'عايز': 'أريد',
+    'عاوز': 'أريد',
+    'عايزين': 'نريد',
+    'كده': 'هيچ',
+    'هيك': 'هيچ',
+    'دلوقتي': 'هسه',
+    'هلق': 'هسه',
+    'هلأ': 'هسه',
+    'لسا': 'بعد',
+    'ازيك': 'شلونك',
+    'ازاي': 'شلون',
+    'امتى': 'شوكت',
+    'فين': 'وين',
+    'مين': 'منو',
+    'ايه': 'شنو',
+    'شو': 'شنو',
+    'ليه': 'ليش',
+    'عشان': 'حتى',
+    'كتير': 'كلش',
+    'أوي': 'كلش',
+    'اوي': 'كلش',
+    'منيح': 'زين',
+    'كويس': 'زين',
+    'كمان': 'همين',
+    'برضو': 'همين',
+    'عطيني': 'انطيني',
+    'اعطيني': 'انطيني',
+    'مفيش': 'ماكو',
+    'فيش': 'ماكو',
+    'عشان كده': 'لهذا',
+    'علشان': 'حتى',
+    'لسه': 'بعد',
+  };
+
+  String _iraqiDialect(String text) {
+    var result = text;
+    final entries = _dialectFixes.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length));
+    for (final entry in entries) {
+      result = result.replaceAllMapped(
+        RegExp(
+          r'(?<![\u0621-\u064A])' +
+              RegExp.escape(entry.key) +
+              r'(?![\u0621-\u064A])',
+        ),
+        (_) => entry.value,
+      );
+    }
+    return result;
+  }
+
+  /// تنقية أي رد: لا روابط بث/مفاتيح/روابط خارجية تتسرب للمستخدم،
+  /// ولهجته عراقية فقط مهما خرج من النموذج.
   String _sanitize(String text) {
-    var clean = text
+    var clean = _stripEspn(_iraqiDialect(text))
         .replaceAll(RegExp(r'https?://\S+'), '')
         .replaceAll(RegExp(r'\S+\.(?:m3u8?|ts|mpd)\b'), '')
         .replaceAll(RegExp(r'AIza[0-9A-Za-z_\-]{10,}'), '')

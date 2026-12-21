@@ -109,7 +109,9 @@ void main() {
       for (var i = 0; i < 4; i++) {
         final reply = await s.ask('من هو مطور التطبيق؟');
         expect(reply.text, contains('Aram Aoyal'));
-        expect(reply.actions, isEmpty);
+        // بند 10: زر تواصل تيليغرام فخم، والرابط لا يظهر نصياً.
+        expect(reply.text, isNot(contains('t.me')));
+        expect(reply.actions.single.url, 'https://t.me/ro_gy');
         replies.add(reply.text);
       }
       expect(replies.length, greaterThan(1));

@@ -510,18 +510,20 @@ class FootballNewsPrefs {
         'enabled': notificationsEnabled,
         'scope': scope,
         'clubs': clubKeys.toList(),
-        'clubsVersion': 2,
+        'clubsVersion': 3,
       };
 
   /// قراءة المحفوظ مع ترحيل الصيغة القديمة: نطاق «الكل/الدوريات
-  /// الكبرى» يصبح برشلونة وريال مدريد فقط كما هو الافتراضي الجديد،
-  /// ونطاق نادٍ واحد يبقى ذلك النادي. تعطيل صريح محفوظ يُحترم.
+  /// الكبرى» يصبح برشلونة وريال مدريد فقط كما هو الافتراضي،
+  /// ونطاق نادٍ واحد يبقى ذلك النادي. اختيار أندية صريح محفوظ
+  /// (بما فيه حذف الكل) وتعطيل صريح يُحترمان حرفياً ولا يُقلبان؛
+  /// الافتراضي للناديين لمن لا حفظ سابق له فقط.
   static FootballNewsPrefs fromJson(Object? raw) {
     if (raw is! Map) return const FootballNewsPrefs();
-    if (raw['clubsVersion'] == 2) {
+    if (raw['clubsVersion'] == 2 || raw['clubsVersion'] == 3) {
       final clubs = raw['clubs'] is List
           ? (raw['clubs'] as List).map((e) => e.toString()).toSet()
-          : <String>{};
+          : defaultNewsNotificationClubKeys;
       return FootballNewsPrefs(
         notificationsEnabled: raw['enabled'] != false,
         clubKeys: clubs,

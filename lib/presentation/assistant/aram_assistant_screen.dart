@@ -14,7 +14,10 @@ import '../../data/models/models.dart';
 import '../../services/assistant/aram_assistant_service.dart';
 import '../bein_sports_screen.dart';
 import '../cinema/cinema_details_screen.dart';
+import '../news/news_reader_screen.dart';
 import '../phone/player/phone_player_screen.dart';
+import 'assistant_typing.dart';
+import 'assistant_work_card.dart';
 
 /// قسم المساعد: محادثة مع Aram مربوطة بالتطبيق كله.
 class AramAssistantScreen extends StatefulWidget {
@@ -39,6 +42,8 @@ class _Message {
     this.imagePrompt,
     this.channelCard,
     this.imageCard,
+    this.workCards = const <AssistantWorkCardData>[],
+    this.newsCard,
   });
 
   final bool fromUser;
@@ -47,12 +52,18 @@ class _Message {
   final String? imagePrompt;
   final AssistantChannelCardData? channelCard;
   final AssistantImageCardData? imageCard;
+  final List<AssistantWorkCardData> workCards;
+  final AssistantNewsCardData? newsCard;
 }
 
-class _AramAssistantScreenState extends State<AramAssistantScreen> {
+class _AramAssistantScreenState extends State<AramAssistantScreen>
+    with WidgetsBindingObserver {
   final _service = AramAssistantService();
   final _input = TextEditingController();
   final _scroll = ScrollController();
+
+  /// صوت كتابة خفيف أثناء تجهيز الرد فقط، يحترم صامت الجهاز.
+  final _typingSound = AssistantTypingSound();
   final List<_Message> _messages = <_Message>[
     const _Message(
       fromUser: false,
@@ -70,7 +81,25 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // لا صوت كتابة والتطبيق في الخلفية؛ ويعود إن رجع والرد جارٍ.
+    if (state == AppLifecycleState.resumed) {
+      if (_busy) unawaited(_typingSound.start());
+    } else {
+      unawaited(_typingSound.stop());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_typingSound.dispose());
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -84,6 +113,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
       _messages.add(_Message(fromUser: true, text: text));
       _busy = true;
     });
+    unawaited(_typingSound.start());
     _scrollToEnd();
     try {
       final reply = await _service.ask(text);
@@ -96,6 +126,8 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
           imagePrompt: reply.imagePrompt,
           channelCard: reply.channelCard,
           imageCard: reply.imageCard,
+          workCards: reply.workCards,
+          newsCard: reply.newsCard,
         ));
       });
     } catch (_) {
@@ -107,6 +139,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
         ));
       });
     } finally {
+      unawaited(_typingSound.stop());
       if (mounted) setState(() => _busy = false);
       _scrollToEnd();
     }
@@ -123,16 +156,42 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
     });
   }
 
-  /// بطاقة القناة تحمل زر التشغيل؛ لا نكرر زر القناة نفسه أسفلها.
+  /// بطاقتا القناة والعمل تحملان زر الفتح الفخم؛ لا نكرر الزر
+  /// نفسه أسفلهما، وتبقى أزرار الأقسام/الأوامر الأخرى ظاهرة.
   List<AssistantAction> _visibleActions(_Message message) {
-    final card = message.channelCard;
-    if (card == null) return message.actions;
+    final channelId = message.channelCard?.channel.id;
+    final workUrls = message.workCards.map((card) => card.work.url).toSet();
+    final newsKey = message.newsCard?.item.uniqueKey;
     return message.actions
-        .where((a) => a.channel?.id != card.channel.id)
+        .where((a) =>
+            a.channel?.id != channelId &&
+            (a.cinemaWork == null || !workUrls.contains(a.cinemaWork!.url)) &&
+            a.newsItem?.uniqueKey != newsKey)
         .toList(growable: false);
   }
 
+  void _openWorkCard(AssistantWorkCardData card) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CinemaDetailsScreen(
+          work: card.work,
+          initialSeason: card.season,
+          initialEpisode: card.episode,
+        ),
+      ),
+    );
+  }
+
   void _runAction(AssistantAction action) {
+    final newsItem = action.newsItem;
+    if (newsItem != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => NewsReaderScreen(item: newsItem),
+        ),
+      );
+      return;
+    }
     final work = action.cinemaWork;
     if (work != null) {
       Navigator.of(context).push(
@@ -256,24 +315,8 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
                   itemCount: _messages.length + (_busy ? 1 : 0),
                   itemBuilder: (context, index) {
                     if (index >= _messages.length) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
-                        child: Row(
-                          children: <Widget>[
-                            SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.4,
-                                color: Golden.gold,
-                              ),
-                            ),
-                            SizedBox(width: 10),
-                            Text('دا يكتب…',
-                                style: TextStyle(color: Golden.muted)),
-                          ],
-                        ),
-                      );
+                      // تأثير كتابة سينمائي بدل دائرة التحميل.
+                      return const CinematicTypingIndicator();
                     }
                     return _bubble(_messages[index]);
                   },
@@ -337,6 +380,24 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
               const SizedBox(height: 12),
               _AssistantImageCard(card: message.imageCard!),
             ],
+            if (message.newsCard != null) ...<Widget>[
+              const SizedBox(height: 12),
+              _AssistantNewsCard(
+                card: message.newsCard!,
+                onRead: () => _runAction(AssistantAction(
+                  label: 'قراءة الخبر داخل التطبيق',
+                  newsItem: message.newsCard!.item,
+                )),
+              ),
+            ],
+            for (var i = 0; i < message.workCards.length; i++) ...<Widget>[
+              const SizedBox(height: 12),
+              AssistantWorkCard(
+                card: message.workCards[i],
+                index: i,
+                onOpen: () => _openWorkCard(message.workCards[i]),
+              ),
+            ],
             if (_visibleActions(message).isNotEmpty) ...<Widget>[
               const SizedBox(height: 11),
               Wrap(
@@ -344,18 +405,16 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
                 runSpacing: 8,
                 children: <Widget>[
                   for (final action in _visibleActions(message))
-                    FilledButton.tonalIcon(
-                      onPressed: () => _runAction(action),
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                      label: Text(action.label),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Golden.gold.withOpacity(0.16),
-                        foregroundColor: Golden.goldLight,
-                        side: BorderSide(color: Golden.gold.withOpacity(0.6)),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 13, vertical: 9),
+                    if (action.url != null && action.url!.contains('t.me/'))
+                      _DeveloperContactButton(
+                        label: action.label,
+                        onPressed: () => _runAction(action),
+                      )
+                    else
+                      _LuxuryActionButton(
+                        action: action,
+                        onPressed: () => _runAction(action),
                       ),
-                    ),
                 ],
               ),
             ],
@@ -417,6 +476,97 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// زر أمر/قسم فخم موحّد مع بطاقات الأعمال: تدرج داكن بإطار ذهبي،
+/// أيقونة حسب نوع الأمر داخل دائرة ذهبية، وظل خفيف وضغط مرئي.
+class _LuxuryActionButton extends StatelessWidget {
+  const _LuxuryActionButton({required this.action, required this.onPressed});
+
+  final AssistantAction action;
+  final VoidCallback onPressed;
+
+  IconData get _icon {
+    if (action.cinemaWork != null) return Icons.movie_rounded;
+    if (action.channel != null) return Icons.live_tv_rounded;
+    if (action.url != null) return Icons.open_in_new_rounded;
+    return switch (action.destination) {
+      AssistantDestination.sportsLive => Icons.live_tv_rounded,
+      AssistantDestination.matchSchedule => Icons.calendar_month_rounded,
+      AssistantDestination.footballNews => Icons.newspaper_rounded,
+      AssistantDestination.cinema => Icons.local_movies_rounded,
+      AssistantDestination.announcements => Icons.campaign_rounded,
+      AssistantDestination.settings => Icons.settings_rounded,
+      null => Icons.arrow_back_rounded,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: <Color>[Color(0xFF4A3512), Color(0xFF171006)],
+        ),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Golden.gold.withOpacity(0.75), width: 1.1),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Golden.gold.withOpacity(0.28),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(999),
+          splashColor: Golden.gold.withOpacity(0.18),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 9, 10, 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: Golden.goldGradient,
+                  ),
+                  child: Icon(_icon, size: 17, color: const Color(0xFF241806)),
+                ),
+                const SizedBox(width: 9),
+                Flexible(
+                  child: Text(
+                    action.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.cairo(
+                      color: Golden.goldLight,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                const Icon(
+                  Icons.arrow_back_rounded,
+                  size: 17,
+                  color: Golden.gold,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -905,6 +1055,277 @@ class _AssistantImageCardState extends State<_AssistantImageCard> {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// بطاقة خبر داخل المحادثة على طراز تيليغرام: صورة الخبر الحقيقية
+/// أعلى، ثم صحيفته ووقته وعنوانه ونصه، وزر بارز يقرأ الخبر كاملاً
+/// بقارئ التطبيق الداخلي. المقاربة للوصف تُسمّى على البطاقة نفسها.
+class _AssistantNewsCard extends StatelessWidget {
+  const _AssistantNewsCard({required this.card, required this.onRead});
+
+  final AssistantNewsCardData card;
+  final VoidCallback onRead;
+
+  String get _whenLabel {
+    final published = card.item.publishedAt;
+    final diff = DateTime.now().difference(published);
+    if (diff.inMinutes < 2) return 'قبل لحظات';
+    if (diff.inMinutes < 60) return 'قبل ${diff.inMinutes} دقيقة';
+    if (diff.inHours < 24) return 'قبل ${diff.inHours} ساعة';
+    final local = published.toLocal();
+    return '${local.day}/${local.month} '
+        '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+  }
+
+  Widget _image() {
+    final candidates = card.item.imageCandidates;
+    const fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: <Color>[
+            Color(0xFF6B4E16),
+            Color(0xFF241B0E),
+            Color(0xFF0B0805),
+          ],
+        ),
+      ),
+      child: Center(
+        child: Icon(Icons.newspaper_rounded, color: Golden.goldLight, size: 46),
+      ),
+    );
+    if (candidates.isEmpty) return fallback;
+    return Image.network(
+      candidates.first,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => fallback,
+      loadingBuilder: (_, child, progress) =>
+          progress == null ? child : fallback,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = card.item;
+    final summary = item.displaySummary.trim();
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: <Color>[
+              Color(0xFF2A1E0C),
+              Color(0xFF171006),
+              Color(0xFF0B0805),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: Golden.gold.withOpacity(0.7), width: 1.2),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Golden.gold.withOpacity(0.24),
+              blurRadius: 22,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ClipRRect(
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(22)),
+              child: AspectRatio(aspectRatio: 16 / 9, child: _image()),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(15, 12, 15, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Icon(Icons.newspaper_rounded,
+                          color: Golden.gold, size: 16),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          item.source,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Golden.goldLight,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      Text(_whenLabel, style: Golden.subtitle(11.5)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    item.displayTitle,
+                    style: GoogleFonts.cairo(
+                      color: Golden.text,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w900,
+                      height: 1.5,
+                    ),
+                  ),
+                  if (summary.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 7),
+                    Text(
+                      summary,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Golden.muted,
+                        fontSize: 13.5,
+                        height: 1.65,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (card.matchNote != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: <Widget>[
+                        const Icon(Icons.info_outline_rounded,
+                            color: Golden.gold, size: 15),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            card.matchNote!,
+                            style: const TextStyle(
+                              color: Golden.goldLight,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 13),
+                  FilledButton.icon(
+                    onPressed: onRead,
+                    icon: const Icon(Icons.menu_book_rounded, size: 20),
+                    label: Text(
+                      'قراءة الخبر داخل التطبيق',
+                      style: GoogleFonts.cairo(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Golden.gold,
+                      foregroundColor: const Color(0xFF241806),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      elevation: 6,
+                      shadowColor: Golden.gold.withOpacity(0.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// زر تواصل المطوّر: فخم بتدرّج ذهبي وأيقونة تيليغرام وظل، يفتح
+/// حساب Aram Aoyal فعلياً. الرابط لا يظهر نصياً في المحادثة أبداً.
+class _DeveloperContactButton extends StatelessWidget {
+  const _DeveloperContactButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: <Color>[
+            Color(0xFFF3D27A),
+            Color(0xFFC9972B),
+            Color(0xFF8A6414),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Golden.goldLight.withOpacity(0.85)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Golden.gold.withOpacity(0.5),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF241806),
+                  ),
+                  child: const Icon(
+                    Icons.telegram,
+                    color: Color(0xFFF3D27A),
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Text(
+                  label,
+                  style: GoogleFonts.cairo(
+                    color: const Color(0xFF241806),
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                const Icon(
+                  Icons.open_in_new_rounded,
+                  color: Color(0xFF241806),
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

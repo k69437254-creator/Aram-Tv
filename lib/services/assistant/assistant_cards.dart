@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
 import '../../data/models/models.dart';
+import '../news/football_news_service.dart';
+import '../cinema/cinema_catalog_connectors.dart';
+import '../cinema/cinema_models.dart';
 
 /// بطاقة فتح قناة فخمة داخل المحادثة: لا تُبنى إلا بعد تحقق فعلي من
 /// بث القناة في لحظة الرد، وحالتها المعروضة هي نتيجة ذلك التحقق.
@@ -55,4 +58,185 @@ class AssistantImageCardData {
   final String honestLabel;
 
   bool get isGenerated => generatedBytes != null && generatedBytes!.isNotEmpty;
+}
+
+/// مصدر نبذة بطاقة العمل، يُعرض على البطاقة بصدق.
+enum AssistantSynopsisSource {
+  /// من وصف العمل نفسه في مكتبة التطبيق.
+  library,
+
+  /// شرح Gemini عن هذا العمل بعينه عند غياب وصف المكتبة.
+  gemini,
+
+  /// لا نبذة مؤكدة؛ البطاقة تقول ذلك بدل اختلاق واحدة.
+  unavailable,
+}
+
+/// بطاقة عرض/ترشيح عمل سينمائي فخمة داخل المحادثة: بوستر المكتبة
+/// الحقيقي، الاسم، التقييم وسنة الصدور من بيانات العمل (أو «غير
+/// متوفر» بصدق عند غيابهما)، نبذة قصيرة دون حرق، وزر فتح مباشر.
+/// لا تُبنى إلا لعمل تحقق المساعد من مصدر تشغيله في لحظة الرد.
+class AssistantWorkCardData {
+  const AssistantWorkCardData({
+    required this.work,
+    required this.badge,
+    this.synopsis = '',
+    this.synopsisSource = AssistantSynopsisSource.unavailable,
+    this.season,
+    this.episode,
+    this.isAlternative = false,
+  });
+
+  final CinemaWork work;
+
+  /// شارة سياق: «ترشيح Aram» / «العمل المطلوب» / «بديل قريب»...
+  final String badge;
+
+  /// نبذة قصيرة دون حرق النهاية؛ فارغة عند غياب مصدر مؤكد لها.
+  final String synopsis;
+  final AssistantSynopsisSource synopsisSource;
+  final int? season;
+  final int? episode;
+
+  /// بديل قريب لا يُقدَّم على أنه العمل المطلوب نفسه أبداً.
+  final bool isAlternative;
+
+  String get title => work.displayTitle;
+
+  /// بوستر المكتبة الحقيقي إن وجد؛ لا رابط مخترع أبداً.
+  String? get posterUrl {
+    final poster = (work.posterUrl ?? '').trim();
+    return poster.startsWith('http') ? poster : null;
+  }
+
+  String get categoryLabel => switch (work.category) {
+        CinemaCategory.movie => 'فيلم',
+        CinemaCategory.series => 'مسلسل',
+        CinemaCategory.anime => 'أنمي',
+        CinemaCategory.cartoon => 'كرتون',
+        CinemaCategory.asianDrama => 'دراما آسيوية',
+      };
+
+  double? get rating => sanitizeCinemaRating(work.rating);
+
+  String get ratingLabel => rating == null
+      ? 'التقييم: غير متوفر بالمكتبة'
+      : 'التقييم ${rating!.toStringAsFixed(1)}';
+
+  /// المكتبة تحمل سنة الصدور فقط؛ لا تاريخ يوم/شهر مخترع.
+  String get releaseLabel => work.year == null
+      ? 'سنة الصدور: غير متوفرة بالمكتبة'
+      : 'سنة الصدور ${work.year}';
+
+  String get synopsisSourceLabel => switch (synopsisSource) {
+        AssistantSynopsisSource.library => 'نبذة دون حرق — من بيانات المكتبة',
+        AssistantSynopsisSource.gemini => 'نبذة دون حرق — شرح Aram عن العمل',
+        AssistantSynopsisSource.unavailable =>
+          'النبذة غير متوفرة ببيانات المكتبة هسه',
+      };
+
+  String get openLabel =>
+      isAlternative ? 'فتح البديل «$title»' : 'فتح «$title»';
+}
+
+/// عبارات حرق صريحة: أي جملة تحملها تُحذف من النبذة/الشرح.
+const List<String> _spoilerMarkers = <String>[
+  'في النهاية',
+  'بالنهاية',
+  'نهاية العمل',
+  'نهاية الفيلم',
+  'نهاية المسلسل',
+  'ينتهي ب',
+  'تنتهي ب',
+  'يموت',
+  'تموت',
+  'يُقتل',
+  'يقتل في',
+  'تُقتل',
+  'المفاجأة أن',
+  'الحقيقة الصادمة',
+  'يكتشف في النهاية',
+  'spoiler',
+  'ending reveals',
+  'dies at the end',
+  'killed at the end',
+  'plot twist',
+];
+
+/// نبذة قصيرة دون حرق من وصف حقيقي: تنظيف HTML/مسافات، حذف جمل
+/// الحرق الصريحة، وأخذ أول جمل مكتملة ضمن الحد دون قطع كلمة.
+/// تعود فارغة إن لم يبقَ شيء صالح — عندها لا تُختلق نبذة.
+String assistantWorkSynopsis(String raw, {int maxChars = 240}) {
+  var text = raw
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (text.isEmpty) return '';
+  // بادئات وصف شائعة في المكتبة لا تضيف معنى للنبذة.
+  text = text
+      .replaceFirst(
+        RegExp(
+            r'^(?:قصة|ملخص|نبذة عن|تدور أحداث[^:：]*|تدور القصة حول)\s*[:：]?\s*'),
+        '',
+      )
+      .trim();
+  if (text.isEmpty) return '';
+
+  final sentences = text
+      .split(RegExp(r'(?<=[.!؟?])\s+'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .where((s) {
+    final lower = s.toLowerCase();
+    return !_spoilerMarkers.any(lower.contains);
+  }).toList(growable: false);
+  if (sentences.isEmpty) return '';
+
+  final buffer = StringBuffer();
+  for (final sentence in sentences) {
+    final candidate =
+        buffer.isEmpty ? sentence : '${buffer.toString()} $sentence';
+    if (candidate.length > maxChars) break;
+    buffer
+      ..clear()
+      ..write(candidate);
+  }
+  var result = buffer.toString().trim();
+  if (result.isEmpty) {
+    // أول جملة وحدها أطول من الحد: قطع عند حد كلمة لا وسطها.
+    final first = sentences.first;
+    if (first.length <= maxChars) return first;
+    final cut = first.lastIndexOf(' ', maxChars);
+    result = first.substring(0, cut > 40 ? cut : maxChars).trim();
+    return '$result…';
+  }
+  if (result.length < text.length &&
+      !result.endsWith('…') &&
+      sentences.join(' ').length > result.length) {
+    result = '$result…';
+  }
+  return result;
+}
+
+/// بطاقة خبر داخل المحادثة على طراز تيليغرام: صورة الخبر الحقيقية
+/// وعنوانه ونصه واسم صحيفته ووقته، وزر يفتح قارئ الخبر داخل
+/// التطبيق نفسه. لا تُبنى إلا لخبر موجود فعلاً في أخبار التطبيق
+/// وطابق وصف المستخدم مطابقة دقيقة أو مقاربة مُسمّاة صراحة.
+class AssistantNewsCardData {
+  const AssistantNewsCardData({
+    required this.item,
+    required this.exactMatch,
+    this.matchNote,
+  });
+
+  /// الخبر الحقيقي من قسم أخبار التطبيق؛ الزر يقرأه داخلياً.
+  final FootballNewsItem item;
+
+  /// true: كل وصف المستخدم وُجد بالخبر. false: مقاربة للوصف.
+  final bool exactMatch;
+
+  /// شرح صدق قصير يظهر على البطاقة عند المقاربة («أقرب خبر لوصفك»).
+  final String? matchNote;
 }

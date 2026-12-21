@@ -188,7 +188,8 @@ void main() {
       expect(reply.text, contains('25'));
     });
 
-    test('Gemini classifies only ambiguity; facts stay from the app', () async {
+    test('team name alone is understood locally; facts stay from the app',
+        () async {
       final prompts = <String>[];
       final pool = GeminiKeyPool.forTest(
         const <String>['key-a'],
@@ -198,9 +199,12 @@ void main() {
         },
       );
       final reply = await service(pool: pool).ask('ريال مدريد؟');
-      expect(prompts.first, contains('صنّف قصد'));
+      // اسم الفريق وحده طلب معلومات عنه محلياً، بلا استهلاك تصنيف.
+      expect(prompts, isEmpty);
+      expect(reply.text, contains('ريال مدريد'));
       expect(reply.text, contains('Real Madrid × Barcelona'));
       expect(reply.channelCard, isNotNull);
+      expect(reply.text.toUpperCase(), isNot(contains('ESPN')));
     });
 
     test('Gemini rephrasing is rejected when numbers would change', () async {
@@ -461,7 +465,12 @@ void main() {
       expect(reply.text, contains('واجهة المطوّر'));
       expect(reply.text, contains('Aram Aoyal'));
       expect(reply.text, isNot(contains('خارج ما أستطيع تأكيده')));
-      expect(reply.actions.single.destination, AssistantDestination.settings);
+      expect(
+          reply.actions
+              .any((a) => a.destination == AssistantDestination.settings),
+          isTrue);
+      expect(reply.actions.any((a) => a.url == 'https://t.me/ro_gy'), isTrue);
+      expect(reply.text, isNot(contains('t.me')));
     });
 
     test('«اريد اتكلم مع ارام» distinguishes assistant from developer',

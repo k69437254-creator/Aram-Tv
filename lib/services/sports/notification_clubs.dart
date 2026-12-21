@@ -55,17 +55,12 @@ class NotificationClub {
   }
 }
 
-/// الأندية التسعة الافتراضية لإشعارات المباريات.
+/// الناديان الافتراضيان لإشعارات المباريات: ريال مدريد وبرشلونة
+/// فقط. المستخدم يضيف أندية أخرى أو يحذف منهما من الإعدادات،
+/// واختياره المحفوظ الصريح لا يُقلب عند تغيّر الافتراضي.
 const Set<String> defaultMatchNotificationClubKeys = <String>{
   'real madrid',
   'barcelona',
-  'manchester city',
-  'arsenal',
-  'manchester united',
-  'newcastle',
-  'chelsea',
-  'bayern',
-  'paris saint',
 };
 
 /// الناديان الافتراضيان لإشعارات الأخبار.
@@ -74,8 +69,9 @@ const Set<String> defaultNewsNotificationClubKeys = <String>{
   'barcelona',
 };
 
-/// كل الأندية المتاحة للإضافة من الإعدادات: التسعة الافتراضية أولاً
-/// ثم بقية الأندية الكبرى التي يغطيها التطبيق.
+/// كل الأندية المتاحة للإضافة من الإعدادات: ريال مدريد وبرشلونة
+/// أولاً ثم بقية الأندية الكبرى التي يغطيها التطبيق، مرتبة داخل
+/// دورياتها عند العرض.
 const List<NotificationClub> notificationClubs = <NotificationClub>[
   NotificationClub(
     key: 'real madrid',
@@ -325,3 +321,49 @@ List<NotificationClub> selectedNotificationClubs(Set<String> keys) =>
 /// أندية غير مختارة بعد، لعرضها تحت «إضافة نادٍ آخر».
 List<NotificationClub> unselectedNotificationClubs(Set<String> keys) =>
     notificationClubs.where((club) => !keys.contains(club.key)).toList();
+
+/// تطبيع نص بحث الإعدادات: حروف صغيرة، بلا تشكيل، وتوحيد صور
+/// الهمزة والتاء المربوطة والألف المقصورة حتى يجد المستخدم النادي
+/// كيفما كتب اسمه (مثل «ارسنال» و«أرسنال» و«برشلونه»).
+String normalizeNotificationSearch(String value) {
+  var text = value.toLowerCase().trim();
+  text = text.replaceAll(RegExp(r'[\u064B-\u0652\u0640]'), '');
+  const replacements = <String, String>{
+    'إ': 'ا',
+    'أ': 'ا',
+    'آ': 'ا',
+    'ة': 'ه',
+    'ى': 'ي',
+    'ؤ': 'و',
+    'ئ': 'ي',
+  };
+  replacements.forEach((from, to) => text = text.replaceAll(from, to));
+  return text.replaceAll(RegExp(r'\s+'), ' ');
+}
+
+/// هل يطابق النادي بحث الإعدادات؟ يبحث بالاسم العربي والإنجليزي
+/// وأسمائه الشائعة واسم دوريه. بحث فارغ يطابق الكل.
+bool notificationClubMatchesSearch(
+  NotificationClub club,
+  String query, {
+  String leagueName = '',
+}) {
+  final needle = normalizeNotificationSearch(query);
+  if (needle.isEmpty) return true;
+  final haystacks = <String>[
+    club.arabicName,
+    club.key,
+    leagueName,
+    ...club.englishNeedles,
+    ...club.arabicNeedles,
+  ];
+  return haystacks
+      .any((text) => normalizeNotificationSearch(text).contains(needle));
+}
+
+/// هل يطابق اسم دوري/بطولة بحث الإعدادات؟
+bool notificationLeagueMatchesSearch(String arabicName, String query) {
+  final needle = normalizeNotificationSearch(query);
+  if (needle.isEmpty) return true;
+  return normalizeNotificationSearch(arabicName).contains(needle);
+}

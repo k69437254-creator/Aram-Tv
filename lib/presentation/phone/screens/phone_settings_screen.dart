@@ -26,9 +26,9 @@ class PhoneSettingsScreen extends StatelessWidget {
             const SizedBox(height: 18),
             _studioAction(context),
             const SizedBox(height: 14),
-            const MatchNotificationsSettingsCard(),
-            const SizedBox(height: 14),
-            const NewsNotificationsSettingsCard(),
+            // قسم صغير واحد للإشعارات يفتح صفحتها المضغوطة،
+            // بدل قوائم الأندية والبطولات الضخمة هنا.
+            const NewsNotificationsSettingsTile(),
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),

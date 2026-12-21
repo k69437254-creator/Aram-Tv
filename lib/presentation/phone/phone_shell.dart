@@ -117,7 +117,10 @@ class _PhoneShellState extends State<PhoneShell> {
 
   /// Tab swipe, decided only on release from a clearly horizontal travel,
   /// so it can never steal or block a vertical scroll drag in a tab.
+  /// Disabled inside cinema (tab 1): horizontal drags there belong to
+  /// the catalog's own rows and must never switch app sections.
   void _onHorizontalDragEnd(Offset delta, double velocityX) {
+    if (_index == 1) return;
     // Search inputs keep full control of horizontal drags while the keyboard is active.
     if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
       return;

@@ -210,7 +210,7 @@ void main() {
       final scorers = await s.ask('من سجل؟');
       expect(scorers.text, contains('Mbappé'));
       expect(scorers.text, contains('Bellingham'));
-      expect(scorers.text, contains('ESPN'));
+      expect(scorers.text, isNot(contains('ESPN')));
     });
 
     test('classifier taxonomy: story, app question, result image', () {
@@ -310,7 +310,12 @@ void main() {
       expect(reply.text, contains('قسم المساعد'));
       expect(reply.text, contains('Aram Aoyal'));
       expect(reply.text, isNot(contains('خارج ما أستطيع تأكيده')));
-      expect(reply.actions.single.destination, AssistantDestination.settings);
+      expect(
+          reply.actions
+              .any((a) => a.destination == AssistantDestination.settings),
+          isTrue);
+      expect(reply.actions.any((a) => a.url == 'https://t.me/ro_gy'), isTrue);
+      expect(reply.text, isNot(contains('t.me')));
     });
 
     test('«هل التطبيق يتطلب كود تفعيل لاستخدامه» honest yes with steps',

@@ -17,10 +17,15 @@ class GeminiKeyPool {
     List<String> keys, {
     required Future<GeminiReply> Function(String key, String prompt) transport,
     Future<Uint8List?> Function(String key, String prompt)? imageTransport,
+    Future<GeminiGroundedReply?> Function(String key, String prompt)?
+        groundedTransport,
   }) {
     final pool = GeminiKeyPool._(keys);
     pool._transportOverride = transport;
     pool._imageTransportOverride = imageTransport;
+    // في الاختبارات بلا نقل بحث مخصص: لا شبكة حقيقية أبداً.
+    pool._groundedTransportOverride =
+        groundedTransport ?? ((_, __) async => null);
     return pool;
   }
 
@@ -43,10 +48,16 @@ class GeminiKeyPool {
   /// تبريد منفصل لنموذج الصور: فشل/حدّ النص لا يمنع توليد صورة
   /// بنفس المفتاح، والعكس.
   final Map<int, DateTime> _imageCooldownUntil = <int, DateTime>{};
+
+  /// تبريد منفصل للبحث المُسند: فشله (نموذج لا يدعم الأداة مثلاً)
+  /// لا يحجب توليد النص العادي بنفس المفتاح، خصوصاً بمفتاح واحد.
+  final Map<int, DateTime> _groundedCooldownUntil = <int, DateTime>{};
   int _activeIndex = 0;
   Future<GeminiReply> Function(String key, String prompt)? _transportOverride;
   Future<Uint8List?> Function(String key, String prompt)?
       _imageTransportOverride;
+  Future<GeminiGroundedReply?> Function(String key, String prompt)?
+      _groundedTransportOverride;
 
   bool get hasKeys => _keys.isNotEmpty;
   int get keyCount => _keys.length;
@@ -82,6 +93,125 @@ class GeminiKeyPool {
     }
     throw StateError(
         'تعذّر الوصول إلى Gemini بكل المفاتيح المتاحة: $lastError');
+  }
+
+  /// بحث إنترنت مُسند عبر أداة Google Search الرسمية في Gemini API
+  /// (tools: google_search). لا يُقبل الجواب إلا إن حملت الاستجابة
+  /// groundingMetadata بمصادر فعلية؛ بلا إسناد يعود null ليُقال
+  /// للمستخدم بصدق إن الخبر لم يثبت، بدل تقديم ذاكرة النموذج حقيقة.
+  /// أسماء المصادر فقط تُعاد للعرض، لا روابطها.
+  Future<GeminiGroundedReply?> generateGroundedText(String prompt) async {
+    if (!hasKeys) return null;
+    for (var attempt = 0; attempt < _keys.length; attempt++) {
+      final index = _nextAvailableIndex(grounded: true);
+      if (index == null) break;
+      try {
+        final reply = await _sendGrounded(_keys[index], prompt)
+            .timeout(const Duration(seconds: 30));
+        if (reply != null && reply.text.trim().isNotEmpty) {
+          _activeIndex = index;
+          _groundedCooldownUntil.remove(index);
+          return reply;
+        }
+        // مفتاح/نموذج بلا إسناد: جرّب التالي دون تبريد طويل،
+        // ودون حجب توليد النص العادي بنفس المفتاح.
+        _coolDown(index, const Duration(minutes: 1), grounded: true);
+      } catch (error) {
+        _coolDown(index, _cooldownFor(error), grounded: true);
+      }
+    }
+    return null;
+  }
+
+  Future<GeminiGroundedReply?> _sendGrounded(String key, String prompt) async {
+    final override = _groundedTransportOverride;
+    if (override != null) return override(key, prompt);
+    Object? lastError;
+    for (final model in _models) {
+      try {
+        return await _sendGroundedToModel(key, model, prompt);
+      } catch (error) {
+        lastError = error;
+        final text = error.toString();
+        // نموذج لا يدعم أداة البحث: جرّب النموذج التالي بنفس المفتاح.
+        if (text.contains('404') ||
+            text.contains('400') ||
+            text.contains('not found')) {
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw lastError ?? StateError('لا نموذج بحث متاحاً.');
+  }
+
+  Future<GeminiGroundedReply?> _sendGroundedToModel(
+      String key, String model, String prompt) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final uri = Uri.https(
+        'generativelanguage.googleapis.com',
+        '/v1beta/models/$model:generateContent',
+      );
+      final request = await client.postUrl(uri);
+      request.headers.contentType = ContentType.json;
+      request.headers.set('x-goog-api-key', key);
+      request.write(jsonEncode(<String, dynamic>{
+        'contents': <dynamic>[
+          <String, dynamic>{
+            'parts': <dynamic>[
+              <String, String>{'text': prompt},
+            ],
+          },
+        ],
+        'tools': <dynamic>[
+          <String, dynamic>{'google_search': <String, dynamic>{}},
+        ],
+        'generationConfig': <String, dynamic>{
+          'temperature': 0.2,
+          'maxOutputTokens': 1024,
+        },
+      }));
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+            'Gemini grounded HTTP ${response.statusCode}: ${_short(body)}');
+      }
+      return extractGroundedReply(jsonDecode(body));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// استخراج نص مُسند وأسماء مصادره من groundingMetadata.
+  /// بلا مصادر فعلية يعيد null: جواب ذاكرة لا يُقدَّم خبراً مثبتاً.
+  static GeminiGroundedReply? extractGroundedReply(dynamic decoded) {
+    if (decoded is! Map) return null;
+    final candidates = decoded['candidates'];
+    if (candidates is! List || candidates.isEmpty) return null;
+    final candidate = candidates.first;
+    if (candidate is! Map) return null;
+    final text = _extractText(decoded);
+    if (text == null) return null;
+    final metadata =
+        candidate['groundingMetadata'] ?? candidate['grounding_metadata'];
+    if (metadata is! Map) return null;
+    final chunks = metadata['groundingChunks'] ?? metadata['grounding_chunks'];
+    if (chunks is! List || chunks.isEmpty) return null;
+    final sources = <String>[];
+    for (final chunk in chunks) {
+      if (chunk is! Map) continue;
+      final web = chunk['web'];
+      if (web is! Map) continue;
+      final title = (web['title'] ?? '').toString().trim();
+      final uri = (web['uri'] ?? '').toString().trim();
+      final name =
+          title.isNotEmpty ? title : (Uri.tryParse(uri)?.host ?? '').trim();
+      if (name.isNotEmpty && !sources.contains(name)) sources.add(name);
+    }
+    if (sources.isEmpty) return null;
+    return GeminiGroundedReply(text, sources);
   }
 
   /// نموذج توليد الصور الرسمي في Gemini API؛ إن لم يدعمه المفتاح/الحساب
@@ -169,8 +299,12 @@ class GeminiKeyPool {
     return null;
   }
 
-  int? _nextAvailableIndex({bool image = false}) {
-    final cooldowns = image ? _imageCooldownUntil : _cooldownUntil;
+  int? _nextAvailableIndex({bool image = false, bool grounded = false}) {
+    final cooldowns = grounded
+        ? _groundedCooldownUntil
+        : image
+            ? _imageCooldownUntil
+            : _cooldownUntil;
     final now = DateTime.now();
     for (var step = 0; step < _keys.length; step++) {
       final index = (_activeIndex + step) % _keys.length;
@@ -180,9 +314,13 @@ class GeminiKeyPool {
     return null;
   }
 
-  void _coolDown(int index, Duration duration, {bool image = false}) {
-    (image ? _imageCooldownUntil : _cooldownUntil)[index] =
-        DateTime.now().add(duration);
+  void _coolDown(int index, Duration duration,
+      {bool image = false, bool grounded = false}) {
+    (grounded
+        ? _groundedCooldownUntil
+        : image
+            ? _imageCooldownUntil
+            : _cooldownUntil)[index] = DateTime.now().add(duration);
     if (_keys.length > 1) {
       _activeIndex = (index + 1) % _keys.length;
     }
@@ -278,4 +416,11 @@ class GeminiKeyPool {
 class GeminiReply {
   const GeminiReply(this.text);
   final String text;
+}
+
+/// جواب بحث إنترنت مُسند فعلاً: نص + أسماء مصادر الإسناد (بلا روابط).
+class GeminiGroundedReply {
+  const GeminiGroundedReply(this.text, this.sourceNames);
+  final String text;
+  final List<String> sourceNames;
 }

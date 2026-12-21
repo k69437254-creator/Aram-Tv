@@ -132,7 +132,7 @@ class AssistantSportsFacts {
   Future<SportsResultFact?> resultFor(AssistantTeam team) async {
     final now = _now();
     SportsResultFact? fromApp;
-    for (final offset in const <int>[0, -1]) {
+    for (final offset in const <int>[0, -1, -2, -3, -5, -7]) {
       try {
         final feed = await _matches.load(day: now.add(Duration(days: offset)));
         final candidates = feed.matches
@@ -176,7 +176,7 @@ class AssistantSportsFacts {
         homeScore: fromApp.homeScore,
         awayScore: fromApp.awayScore,
         clockLabel: fromEspn.clockLabel ?? fromApp.clockLabel,
-        sourceLabel: 'جدول مباريات التطبيق وESPN (متطابقان)',
+        sourceLabel: 'جدول مباريات التطبيق ومصادر النتائج الرياضية (متطابقان)',
         fetchedAt: fromEspn.fetchedAt,
         crossChecked: true,
         tvChannels: fromApp.tvChannels,
@@ -194,12 +194,12 @@ class AssistantSportsFacts {
       homeScore: fromEspn.homeScore,
       awayScore: fromEspn.awayScore,
       clockLabel: fromEspn.clockLabel,
-      sourceLabel: 'ESPN',
+      sourceLabel: 'مصادر النتائج الرياضية',
       fetchedAt: fromEspn.fetchedAt,
       conflictNote: 'تنبيه: جدول التطبيق يعرض '
-          '${fromApp.homeScore}-${fromApp.awayScore} بينما ESPN يعرض '
+          '${fromApp.homeScore}-${fromApp.awayScore} بينما مصادر النتائج تعرض '
           '${fromEspn.homeScore}-${fromEspn.awayScore}؛ '
-          'اعتمدتُ ESPN الأحدث ولم أخفِ التعارض.',
+          'اعتمدتُ الأحدث ولم أخفِ التعارض.',
       tvChannels: fromApp.tvChannels,
       espnEventId: fromEspn.espnEventId,
       espnLeagueCode: fromEspn.espnLeagueCode,
@@ -242,56 +242,121 @@ class AssistantSportsFacts {
     return (int.parse(match.group(1)!), int.parse(match.group(2)!));
   }
 
+  /// بطولات إضافية يلعبها فريق الدوري عادة (كؤوس محلية وقارية)،
+  /// حتى لا تقف النتيجة/الموعد عند دوريه الأساسي وحده.
+  static const Map<String, List<String>> _extraCodes = <String, List<String>>{
+    'laliga': <String>['esp.copa_del_rey', 'esp.super_cup'],
+    'premierleague': <String>['eng.fa', 'eng.league_cup'],
+    'bundesliga': <String>['ger.dfb_pokal'],
+    'seriea': <String>['ita.coppa_italia'],
+    'ligue1': <String>['fra.coupe_de_france'],
+    'primeiraliga': <String>['por.taca.portugal'],
+    'eredivisie': <String>['ned.knvb_beker'],
+    'roshnleague': <String>['afc.champions'],
+    'iraqleague': <String>['afc.champions'],
+  };
+
+  List<String> _codesFor(AssistantTeam team) {
+    final leagueKey = team.leagueKey;
+    final main = leagueKey == null ? null : _espnCodes[leagueKey];
+    return <String>{
+      if (main != null) main,
+      // فريق خارج دوريات الجدول (منتخب/نادياً آخر): بحث في كل
+      // الدوريات والبطولات المعروفة بدل حصره بدوري غير دوريه.
+      if (leagueKey == null) ..._espnCodes.values,
+      'uefa.champions',
+      'uefa.europa',
+      'uefa.europa.conf',
+      if (leagueKey != null) ...?_extraCodes[leagueKey],
+      if (leagueKey == null) ...const <String>[
+        'fifa.world',
+        'uefa.euro',
+        'fifa.worldq.uefa',
+        'fifa.worldq.afc',
+        'fifa.worldq.caf',
+        'fifa.worldq.concacaf',
+        'fifa.worldq.conmebol',
+        'afc.asian.cup',
+        'concacaf.gold',
+        'caf.nations',
+        'conmebol.america',
+      ],
+    }.toList(growable: false);
+  }
+
+  String _dateParam(DateTime day) => '${day.year.toString().padLeft(4, '0')}'
+      '${day.month.toString().padLeft(2, '0')}'
+      '${day.day.toString().padLeft(2, '0')}';
+
+  /// نتيجة الفريق بنطاق زمني واسع (آخر ١٤ يوماً) وكل بطولاته،
+  /// بنداء نطاق واحد لكل بطولة بدل يوم بيوم. الأحدث الجارية/المنتهية
+  /// تفوز؛ المجدولة وحدها آخر خيار.
   Future<SportsResultFact?> _espnResult(
       AssistantTeam team, DateTime now) async {
-    final leagueKey = team.leagueKey;
-    final code = leagueKey == null ? null : _espnCodes[leagueKey];
-    if (code == null) return null;
-    for (final offset in const <int>[0, -1]) {
-      final day = now.toUtc().add(Duration(days: offset));
-      final dates = '${day.year.toString().padLeft(4, '0')}'
-          '${day.month.toString().padLeft(2, '0')}'
-          '${day.day.toString().padLeft(2, '0')}';
+    final to = now.toUtc().add(const Duration(days: 1));
+    final from = now.toUtc().subtract(const Duration(days: 14));
+    final dates = '${_dateParam(from)}-${_dateParam(to)}';
+    SportsResultFact? best;
+    for (final code in _codesFor(team)) {
       try {
         final body = await _fetchJson(Uri.https(
           'site.api.espn.com',
           '/apis/site/v2/sports/soccer/$code/scoreboard',
-          <String, String>{'dates': dates},
+          <String, String>{'dates': dates, 'limit': '200'},
         ));
         final fact = parseEspnScoreboard(body, team,
             fetchedAt: _now(), leagueCode: code);
-        if (fact != null && fact.state != 'scheduled') return fact;
-        if (fact != null && offset == -1) return fact;
-        if (fact != null) {
-          // مجدولة اليوم: قد توجد نتيجة أمس أهم؛ أكمل ثم عد لها إن لزم.
-          final yesterday = await _espnResultYesterday(team, code, now);
-          return yesterday ?? fact;
+        if (fact == null) continue;
+        if (fact.state == 'live') return fact;
+        if (best == null ||
+            (best.state == 'scheduled' && fact.state != 'scheduled') ||
+            (fact.state != 'scheduled' &&
+                fact.kickoffUtc.isAfter(best.kickoffUtc))) {
+          best = fact;
+        }
+        // نتيجة اليوم/أمس من دوريه الأساسي تكفي ولا نستهلك نداءات أكثر.
+        if (best.state != 'scheduled' &&
+            now.difference(best.kickoffUtc) < const Duration(days: 2)) {
+          break;
         }
       } catch (_) {
-        return null;
+        // بطولة تعذرت: أكمل للبقية ولا أسقط البحث كله.
+        continue;
       }
     }
-    return null;
+    return best;
   }
 
-  Future<SportsResultFact?> _espnResultYesterday(
-      AssistantTeam team, String code, DateTime now) async {
-    final day = now.toUtc().subtract(const Duration(days: 1));
-    final dates = '${day.year.toString().padLeft(4, '0')}'
-        '${day.month.toString().padLeft(2, '0')}'
-        '${day.day.toString().padLeft(2, '0')}';
-    try {
-      final body = await _fetchJson(Uri.https(
-        'site.api.espn.com',
-        '/apis/site/v2/sports/soccer/$code/scoreboard',
-        <String, String>{'dates': dates},
-      ));
-      final fact =
-          parseEspnScoreboard(body, team, fetchedAt: _now(), leagueCode: code);
-      return (fact != null && fact.state != 'scheduled') ? fact : null;
-    } catch (_) {
-      return null;
+  /// مباراة الفريق القادمة بنطاق ٣٥ يوماً وكل بطولاته، عند غيابها
+  /// من جدول التطبيق القريب. مجدولة/جارية فقط، والأقرب زمنياً تفوز.
+  Future<SportsResultFact?> nextMatchFact(AssistantTeam team) async {
+    final now = _now().toUtc();
+    final dates = '${_dateParam(now.subtract(const Duration(hours: 6)))}-'
+        '${_dateParam(now.add(const Duration(days: 35)))}';
+    SportsResultFact? best;
+    for (final code in _codesFor(team)) {
+      try {
+        final body = await _fetchJson(Uri.https(
+          'site.api.espn.com',
+          '/apis/site/v2/sports/soccer/$code/scoreboard',
+          <String, String>{'dates': dates, 'limit': '200'},
+        ));
+        final fact = parseEspnScoreboard(body, team,
+            fetchedAt: _now(), leagueCode: code, preferScheduled: true);
+        if (fact == null) continue;
+        if (fact.state == 'live') return fact;
+        if (fact.state != 'scheduled') continue;
+        if (best == null || fact.kickoffUtc.isBefore(best.kickoffUtc)) {
+          best = fact;
+        }
+        if (best.kickoffUtc.difference(now) < const Duration(days: 8)) {
+          break;
+        }
+      } catch (_) {
+        continue;
+      }
     }
+    return best;
   }
 
   /// تحليل ESPN scoreboard: events[].competitions[0].competitors[].
@@ -300,11 +365,14 @@ class AssistantSportsFacts {
     AssistantTeam team, {
     required DateTime fetchedAt,
     required String leagueCode,
+    bool preferScheduled = false,
   }) {
     final decoded = jsonDecode(body);
     if (decoded is! Map) return null;
     final events = decoded['events'];
     if (events is! List) return null;
+    SportsResultFact? live;
+    SportsResultFact? finished;
     SportsResultFact? scheduled;
     for (final event in events) {
       if (event is! Map) continue;
@@ -367,16 +435,27 @@ class AssistantSportsFacts {
             .toString()
             .trim()
             .replaceAll(RegExp(r'\s+'), ' '),
-        sourceLabel: 'ESPN',
+        sourceLabel: 'مصادر النتائج الرياضية',
         fetchedAt: fetchedAt,
         espnEventId: (event['id'] ?? '').toString(),
         espnLeagueCode: leagueCode,
         scorers: parseEspnScorers(competition),
       );
-      if (state != 'scheduled') return fact;
-      scheduled ??= fact;
+      switch (state) {
+        case 'live':
+          if (live == null || kickoff.isAfter(live.kickoffUtc)) live = fact;
+        case 'finished':
+          if (finished == null || kickoff.isAfter(finished.kickoffUtc)) {
+            finished = fact;
+          }
+        default:
+          if (scheduled == null || kickoff.isBefore(scheduled.kickoffUtc)) {
+            scheduled = fact;
+          }
+      }
     }
-    return scheduled;
+    if (preferScheduled) return live ?? scheduled ?? finished;
+    return live ?? finished ?? scheduled;
   }
 
   /// مسجلون من competitions[].details[] في ESPN scoreboard نفسه:
@@ -472,12 +551,20 @@ class AssistantSportsFacts {
   Future<List<LeagueStandingEntry>> standings(String leagueKey) =>
       _standings.standingsFor(leagueKey);
 
+  /// صف الفريق المطلوب بعينه من جدول الترتيب: الأدق مطابقة يفوز
+  /// («ميلان» لا يأخذ صف «إنتر ميلان» ولو سبقه بالجدول).
   LeagueStandingEntry? entryForTeam(
       List<LeagueStandingEntry> entries, AssistantTeam team) {
+    LeagueStandingEntry? best;
+    var bestScore = -1;
     for (final entry in entries) {
-      if (team.matchesEnglishName(entry.teamName)) return entry;
+      final score = team.standingsMatchScore(entry.teamName);
+      if (score > bestScore) {
+        bestScore = score;
+        best = entry;
+      }
     }
-    return null;
+    return bestScore >= 0 ? best : null;
   }
 
   /// نتائج/مباريات اليوم الجارية والمنتهية من جدول التطبيق.
