@@ -4,12 +4,12 @@ enum CinemaCategory { movie, series, anime, cartoon, asianDrama }
 
 extension CinemaCategoryLabel on CinemaCategory {
   String get labelAr => switch (this) {
-    CinemaCategory.movie => 'الأفلام',
-    CinemaCategory.series => 'المسلسلات',
-    CinemaCategory.anime => 'الأنمي',
-    CinemaCategory.cartoon => 'الكرتون',
-    CinemaCategory.asianDrama => 'الدراما الآسيوية',
-  };
+        CinemaCategory.movie => 'الأفلام',
+        CinemaCategory.series => 'المسلسلات',
+        CinemaCategory.anime => 'الأنمي',
+        CinemaCategory.cartoon => 'الكرتون',
+        CinemaCategory.asianDrama => 'الدراما الآسيوية',
+      };
 
   String get key => name;
 
@@ -87,14 +87,12 @@ class CinemaProvider {
         return home;
       case CinemaSearchMode.wordpress:
         final uri = Uri.parse(home);
-        return uri
-            .replace(queryParameters: <String, String>{'s': query.trim()})
-            .toString();
+        return uri.replace(
+            queryParameters: <String, String>{'s': query.trim()}).toString();
       case CinemaSearchMode.generic:
         final uri = Uri.parse(home);
-        return uri
-            .replace(queryParameters: <String, String>{'q': query.trim()})
-            .toString();
+        return uri.replace(
+            queryParameters: <String, String>{'q': query.trim()}).toString();
     }
   }
 }
@@ -162,7 +160,8 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     categoryPaths: {
       CinemaCategory.movie: 'movies',
       CinemaCategory.series: 'series',
-      CinemaCategory.asianDrama: 'series?section=33&category=0&rating=0&year=0&language=0&formats=0&quality=0',
+      CinemaCategory.asianDrama:
+          'series?section=33&category=0&rating=0&year=0&language=0&formats=0&quality=0',
     },
   ),
   CinemaProvider(
@@ -208,7 +207,8 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
       CinemaCategory.anime,
     },
     apiOnly: true,
-    notice: 'الإضافة المنشورة تعتمد API خاصًا وتحتاج موصلًا مستقلًا؛ لم يتم تقليد هوية تطبيق آخر أو تجاوز تسجيل المصدر.',
+    notice:
+        'الإضافة المنشورة تعتمد API خاصًا وتحتاج موصلًا مستقلًا؛ لم يتم تقليد هوية تطبيق آخر أو تجاوز تسجيل المصدر.',
   ),
   CinemaProvider(
     id: 'animewitcher',
@@ -265,7 +265,11 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     id: 'cinemana',
     name: 'Shabakaty Cinemana',
     homeUrl: 'https://cinemana.shabakaty.com',
-    categories: {CinemaCategory.movie, CinemaCategory.series, CinemaCategory.anime},
+    categories: {
+      CinemaCategory.movie,
+      CinemaCategory.series,
+      CinemaCategory.anime
+    },
     notice: 'بحسب تعريف الإضافة: يحتاج شبكة مدعومة داخل العراق',
   ),
   CinemaProvider(
@@ -457,7 +461,8 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
     name: 'YouTube',
     homeUrl: 'https://www.youtube.com',
     categories: {CinemaCategory.movie},
-    notice: 'مصدر فيديو عام؛ التصنيف السينمائي يعتمد على نتائج YouTube وليس كل الفيديوهات أفلامًا.',
+    notice:
+        'مصدر فيديو عام؛ التصنيف السينمائي يعتمد على نتائج YouTube وليس كل الفيديوهات أفلامًا.',
   ),
 ];
 
@@ -483,12 +488,29 @@ bool isFakeCinemaTitle(String raw) {
   if (title.length < 2) return true;
   final lower = title.toLowerCase();
   const adSignals = <String>[
-    'اعلان', 'إعلان', 'advertisement', 'sponsored', 'promo',
-    'انضم الى قناتنا', 'انضم لقناتنا', 'قناتنا على تيليجرام',
-    'قناتنا على التليجرام', 'telegram channel', 'join our telegram',
-    'حمل التطبيق', 'حمّل التطبيق', 'download our app', 'download app',
-    'اشترك الان', 'اشترك الآن', 'subscribe now', 'تابعنا على',
-    'follow us', 'اضغط هنا', 'click here', 'رابط التحميل المباشر',
+    'اعلان',
+    'إعلان',
+    'advertisement',
+    'sponsored',
+    'promo',
+    'انضم الى قناتنا',
+    'انضم لقناتنا',
+    'قناتنا على تيليجرام',
+    'قناتنا على التليجرام',
+    'telegram channel',
+    'join our telegram',
+    'حمل التطبيق',
+    'حمّل التطبيق',
+    'download our app',
+    'download app',
+    'اشترك الان',
+    'اشترك الآن',
+    'subscribe now',
+    'تابعنا على',
+    'follow us',
+    'اضغط هنا',
+    'click here',
+    'رابط التحميل المباشر',
   ];
   if (adSignals.any(lower.contains)) return true;
   if (RegExp(r'^\d{4}[-/]\d{1,2}[-/]\d{1,2}\b').hasMatch(title)) {
@@ -609,4 +631,102 @@ String cinemaTitleGroupKey(String title) {
   key = key.replaceAll('ة', 'ه').replaceAll('ى', 'ي');
   key = key.replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ');
   return key.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
+/// عنوان حلقة عارٍ بلا اسم عمل («الحلقة 10»، «Episode 7»): بطاقة
+/// حلقة مبعثرة لا عملاً، واسم عملها الحقيقي في رابطها عادة.
+bool isBareEpisodeTitle(String raw) {
+  final title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (title.isEmpty) return true;
+  final ordinals = _arabicOrdinals.keys.join('|');
+  return RegExp(
+        '^(?:الحلقة|حلقة|الموسم|موسم|الجزء|جزء)\\s+(?:$ordinals|\\d+|[٠-٩]+)'
+        '(?:\\s+(?:والاخيرة|والأخيرة|الاخيرة|الأخيرة|كاملة|كامل))?\$',
+      ).hasMatch(title) ||
+      RegExp(
+        r'^(?:episode|ep|season|part)\s*[-#:]?\s*\d+$',
+        caseSensitive: false,
+      ).hasMatch(title) ||
+      RegExp(r'^s\d{1,2}\s*e\d{1,3}$', caseSensitive: false).hasMatch(title);
+}
+
+/// اسم العمل من رابط بطاقته حين يكون العنوان حلقة عارية:
+/// `/anime/one-piece-episode-1100/` ← «One Piece». يرجع فارغاً
+/// إن لم يحمل الرابط اسماً قابلاً للقراءة.
+String workTitleFromUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return '';
+  const stop = <String>{
+    'episode',
+    'episodes',
+    'ep',
+    'season',
+    'seasons',
+    'part',
+    'watch',
+    'anime',
+    'series',
+    'movie',
+    'movies',
+    'show',
+    'shows',
+    'title',
+    'الحلقة',
+    'حلقة',
+    'الموسم',
+    'موسم',
+    'الجزء',
+    'جزء',
+    'مشاهدة',
+    'مترجم',
+    'مترجمة',
+    'مدبلج',
+    'كامل',
+    'كاملة',
+    'اون',
+    'لاين',
+    'online',
+    'sub',
+    'dub',
+    'hd',
+    'full',
+  };
+  final segments = uri.pathSegments
+      .map((s) => Uri.decodeComponent(s).trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  // أطول مقطع يحمل كلمات اسم هو مرشح اسم العمل.
+  var best = <String>[];
+  for (final segment in segments) {
+    final words = segment
+        .replaceAll(RegExp(r'\.[a-z0-9]{2,5}$', caseSensitive: false), '')
+        .split(RegExp(r'[-_\s]+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final nameWords = <String>[];
+    for (final word in words) {
+      final lower = word.toLowerCase();
+      if (stop.contains(lower) ||
+          RegExp(r'^\d+$').hasMatch(word) ||
+          RegExp(r'^s\d{1,2}e\d{1,3}$', caseSensitive: false).hasMatch(word) ||
+          RegExp(r'^(19|20)\d{2}$').hasMatch(word)) {
+        if (nameWords.isNotEmpty) break;
+        continue;
+      }
+      nameWords.add(word);
+    }
+    if (nameWords.length > best.length) best = nameWords;
+  }
+  if (best.isEmpty) return '';
+  final joined = best.join(' ');
+  if (RegExp(r'[A-Za-z]').hasMatch(joined)) {
+    return best
+        .map(
+          (w) => w.length <= 2
+              ? w.toUpperCase()
+              : '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}',
+        )
+        .join(' ');
+  }
+  return joined;
 }

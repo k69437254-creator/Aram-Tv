@@ -47,29 +47,30 @@ class CinemaWork {
     double? rating,
     String? description,
     List<String>? genres,
-  }) => CinemaWork(
-    title: title ?? this.title,
-    url: url,
-    category: category,
-    providerId: providerId,
-    posterUrl: posterUrl ?? this.posterUrl,
-    year: year ?? this.year,
-    rating: rating ?? this.rating,
-    description: description ?? this.description,
-    genres: genres ?? this.genres,
-  );
+  }) =>
+      CinemaWork(
+        title: title ?? this.title,
+        url: url,
+        category: category,
+        providerId: providerId,
+        posterUrl: posterUrl ?? this.posterUrl,
+        year: year ?? this.year,
+        rating: rating ?? this.rating,
+        description: description ?? this.description,
+        genres: genres ?? this.genres,
+      );
 
   Map<String, dynamic> toMap() => <String, dynamic>{
-    'title': title,
-    'url': url,
-    'providerId': providerId,
-    'category': category.name,
-    'posterUrl': posterUrl ?? '',
-    'year': year,
-    'rating': rating,
-    'description': description,
-    'genres': genres,
-  };
+        'title': title,
+        'url': url,
+        'providerId': providerId,
+        'category': category.name,
+        'posterUrl': posterUrl ?? '',
+        'year': year,
+        'rating': rating,
+        'description': description,
+        'genres': genres,
+      };
 
   static CinemaWork? tryFromMap(Map<String, dynamic> value) {
     final title = (value['title'] ?? '').toString().trim();
@@ -120,7 +121,6 @@ int _workOpenScore(CinemaWork work) {
   return score;
 }
 
-
 /// Provider id of the Shabakaty (Cinemana) connector whose content lives
 /// inside the cinema section and is shown/searched first.
 const String shabakatyProviderId = 'cinemana';
@@ -161,13 +161,22 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
     for (final entry in posterUse.entries)
       if (entry.value.length >= 3) entry.key,
   };
-  for (final work in works) {
-    if (isBlockedCinemaTitle(work.title) || isFakeCinemaTitle(work.title)) {
+  for (final rawWork in works) {
+    if (isBlockedCinemaTitle(rawWork.title) ||
+        isFakeCinemaTitle(rawWork.title)) {
       continue;
     }
+    // بطاقة حلقة عارية («الحلقة 10»): اسم عملها من رابطها، فتندمج
+    // حلقات العمل الواحد في بطاقة العمل الأصلي بغلافها بدل التبعثر.
+    // ما لا اسم له في عنوانه ولا رابطه ليس عملاً فيُترك.
+    var work = rawWork;
+    if (isBareEpisodeTitle(work.title)) {
+      final derived = workTitleFromUrl(work.url);
+      if (derived.isEmpty) continue;
+      work = work.copyWith(title: derived);
+    }
     if (!seenUrls.add(work.url)) continue;
-    final key =
-        '${work.providerId}|${work.category.name}|'
+    final key = '${work.providerId}|${work.category.name}|'
         '${cinemaTitleGroupKey(work.title)}';
     if (!groups.containsKey(key)) order.add(key);
     groups.putIfAbsent(key, () => <CinemaWork>[]).add(work);
@@ -320,7 +329,7 @@ String extractCinemaPosterUrl(dom.Element element, Uri base) {
 class CinemaPosterResolver {
   CinemaPosterResolver._();
 
-  static const String _boxName = 'cinema_poster_cache';
+  static const String _boxName = 'cinema_poster_cache_v2';
   static final Map<String, Future<String?>> _inFlight =
       <String, Future<String?>>{};
   static final Map<String, String?> _memory = <String, String?>{};
@@ -342,7 +351,7 @@ class CinemaPosterResolver {
   }
 
   static Future<void> _acquire() async {
-    if (_active < 3) {
+    if (_active < 4) {
       _active++;
       return;
     }
@@ -354,7 +363,7 @@ class CinemaPosterResolver {
 
   static void _release() {
     _active--;
-    if (_waiters.isNotEmpty && _active < 3) {
+    if (_waiters.isNotEmpty && _active < 4) {
       _waiters.removeAt(0).complete();
     }
   }
@@ -379,16 +388,14 @@ class CinemaPosterResolver {
       if (cached is Map) {
         final url = (cached['url'] ?? '').toString();
         final at = (cached['at'] as num?)?.toInt() ?? 0;
-        final fresh =
-            DateTime.now().millisecondsSinceEpoch - at <
+        final fresh = DateTime.now().millisecondsSinceEpoch - at <
             const Duration(days: 30).inMilliseconds;
         if (url.startsWith('http') && fresh) {
           _memory[key] = url;
           return url;
         }
-        final negativeFresh =
-            DateTime.now().millisecondsSinceEpoch - at <
-            const Duration(days: 7).inMilliseconds;
+        final negativeFresh = DateTime.now().millisecondsSinceEpoch - at <
+            const Duration(hours: 12).inMilliseconds;
         if (url.isEmpty && negativeFresh) {
           _memory[key] = null;
           return null;
@@ -417,7 +424,7 @@ class CinemaPosterResolver {
   }
 
   /// بوابة ترشيد لطلبات مصادر الأغلفة الخارجية: طلب واحد كل
-  /// 700ms على الأكثر مهما كثرت البطاقات بلا غلاف، فوق سيمافور
+  /// 250ms على الأكثر مهما كثرت البطاقات بلا غلاف، فوق سيمافور
   /// التوازي القائم ودمج الطلبات المتطابقة والكاش الدائم.
   static Future<void> _apiGate = Future<void>.value();
   static DateTime? _lastApiCallAt;
@@ -428,8 +435,7 @@ class CinemaPosterResolver {
       final last = _lastApiCallAt;
       if (last != null) {
         final wait =
-            const Duration(milliseconds: 700) -
-            DateTime.now().difference(last);
+            const Duration(milliseconds: 250) - DateTime.now().difference(last);
         if (wait > Duration.zero) await Future<void>.delayed(wait);
       }
       _lastApiCallAt = DateTime.now();
@@ -446,7 +452,7 @@ class CinemaPosterResolver {
     const headers = <String, String>{
       'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml',
     };
     // 1) صفحة العمل نفسها: og:image/twitter:image فقط، لا أول صورة
@@ -474,26 +480,192 @@ class CinemaPosterResolver {
         }
       }
     } catch (_) {}
-    // 2) مصدر مفتوح بلا مفتاح مع تحقق هوية عنوان+سنة. العناوين
-    // العربية وحدها لا تُبحث خارجياً (نتائجها غير موثوقة الهوية).
+    // 2) مصادر مفتوحة بلا مفتاح مع تحقق هوية عنوان+سنة، لكل
+    // الفئات (الأفلام كانت بلا أي مصدر خارجي) وبالتوازي، فحجب
+    // مصدر واحد من شبكة ما لا يترك البطاقة بلا غلاف. العنوان
+    // العربي وحده يُبحث في ويكيبيديا العربية بتحقق الهوية نفسه.
     final title = work.displayTitle;
-    if (!RegExp(r'[A-Za-z]{3,}').hasMatch(title)) return null;
+    final latinTitle = RegExp(r'[A-Za-z]{3,}').hasMatch(title)
+        ? title
+        : (RegExp(r'[A-Za-z]{3,}').hasMatch(work.title)
+            ? cleanCinemaTitle(
+                work.title.replaceAll(RegExp(r"[^A-Za-z0-9 :-']"), ' '),
+              )
+            : '');
     try {
-      final candidates = switch (work.category) {
-        CinemaCategory.anime || CinemaCategory.cartoon =>
-          await _animeCoverCandidates(title),
-        CinemaCategory.series || CinemaCategory.asianDrama =>
-          await _seriesCoverCandidates(title),
-        CinemaCategory.movie => const <CinemaCoverCandidate>[],
-      };
-      final picked = pickVerifiedCover(
-        title: title,
-        year: work.year,
-        candidates: candidates,
+      final searches = <Future<List<CinemaCoverCandidate>>>[
+        _wikipediaCoverCandidates(title),
+        if (latinTitle.isNotEmpty) ...<Future<List<CinemaCoverCandidate>>>[
+          switch (work.category) {
+            CinemaCategory.anime ||
+            CinemaCategory.cartoon =>
+              _animeCoverCandidates(latinTitle),
+            CinemaCategory.series ||
+            CinemaCategory.asianDrama =>
+              _seriesCoverCandidates(latinTitle),
+            CinemaCategory.movie => Future<List<CinemaCoverCandidate>>.value(
+                const <CinemaCoverCandidate>[],
+              ),
+          },
+          _itunesCoverCandidates(latinTitle, work.category),
+          if (latinTitle != title) _wikipediaCoverCandidates(latinTitle),
+        ],
+      ];
+      final results = await Future.wait(
+        searches.map(
+          (future) => future.catchError(
+            (_) => const <CinemaCoverCandidate>[],
+          ),
+        ),
       );
-      if (picked != null) return picked.imageUrl;
+      final candidates = results.expand((rows) => rows).toList();
+      for (final queryTitle in <String>{title, latinTitle}) {
+        if (queryTitle.isEmpty) continue;
+        final picked = pickVerifiedCover(
+          title: queryTitle,
+          year: work.year,
+          candidates: candidates,
+        );
+        if (picked != null) return picked.imageUrl;
+      }
     } catch (_) {}
     return null;
+  }
+
+  /// Kitsu العام للأنمي بلا مفتاح، بديل ثالث عند حجب AniList/Jikan.
+  static Future<List<CinemaCoverCandidate>> _kitsuCoverCandidates(
+    String title,
+  ) {
+    return _throttledApi(() async {
+      final uri = Uri.parse('https://kitsu.io/api/edge/anime').replace(
+        queryParameters: <String, String>{
+          'filter[text]': title,
+          'page[limit]': '5',
+        },
+      );
+      final body = await _get(uri, const <String, String>{
+        'Accept': 'application/vnd.api+json',
+      });
+      final decoded = body == null ? null : jsonDecode(body);
+      final data = decoded is Map ? decoded['data'] : null;
+      if (data is! List) return const <CinemaCoverCandidate>[];
+      return data.whereType<Map>().map((row) {
+        final attrs = row['attributes'] is Map
+            ? row['attributes'] as Map
+            : const <String, dynamic>{};
+        final titles = attrs['titles'] is Map
+            ? (attrs['titles'] as Map).values
+            : const <dynamic>[];
+        final poster = attrs['posterImage'] is Map
+            ? attrs['posterImage'] as Map
+            : const <String, dynamic>{};
+        final start = (attrs['startDate'] ?? '').toString();
+        return CinemaCoverCandidate(
+          titles: <String>[
+            for (final name in <dynamic>[attrs['canonicalTitle'], ...titles])
+              if (name != null && name.toString().trim().isNotEmpty)
+                name.toString(),
+          ],
+          imageUrl: (poster['large'] ?? poster['original'] ?? '').toString(),
+          year: start.length >= 4 ? int.tryParse(start.substring(0, 4)) : null,
+        );
+      }).toList(growable: false);
+    }).catchError((_) => const <CinemaCoverCandidate>[]);
+  }
+
+  /// iTunes Search العام بلا مفتاح للأفلام والمسلسلات والأنمي؛
+  /// artworkUrl100 تُرفع إلى 600x600.
+  static Future<List<CinemaCoverCandidate>> _itunesCoverCandidates(
+    String title,
+    CinemaCategory category,
+  ) {
+    return _throttledApi(() async {
+      final entity = switch (category) {
+        CinemaCategory.movie => 'movie',
+        CinemaCategory.series ||
+        CinemaCategory.asianDrama ||
+        CinemaCategory.anime ||
+        CinemaCategory.cartoon =>
+          'tvSeason',
+      };
+      final uri = Uri.parse('https://itunes.apple.com/search').replace(
+        queryParameters: <String, String>{
+          'term': title,
+          'entity': entity,
+          'limit': '5',
+        },
+      );
+      final body = await _get(uri, const <String, String>{
+        'Accept': 'application/json',
+      });
+      final decoded = body == null ? null : jsonDecode(body);
+      final results = decoded is Map ? decoded['results'] : null;
+      if (results is! List) return const <CinemaCoverCandidate>[];
+      return results.whereType<Map>().map((row) {
+        final artwork = (row['artworkUrl100'] ?? '').toString().replaceAll(
+              '100x100',
+              '600x600',
+            );
+        final release = (row['releaseDate'] ?? '').toString();
+        final collection = (row['collectionName'] ?? '').toString();
+        return CinemaCoverCandidate(
+          titles: <String>[
+            (row['trackName'] ?? '').toString(),
+            collection.replaceAll(
+              RegExp(r',?\s*Season\s+\d+$', caseSensitive: false),
+              '',
+            ),
+          ].where((name) => name.trim().isNotEmpty).toList(),
+          imageUrl: artwork,
+          year: release.length >= 4
+              ? int.tryParse(release.substring(0, 4))
+              : null,
+        );
+      }).toList(growable: false);
+    }).catchError((_) => const <CinemaCoverCandidate>[]);
+  }
+
+  /// ويكيبيديا (عربية للعنوان العربي، إنجليزية للاتيني) بصور
+  /// الصفحات، بتحقق هوية العنوان نفسه.
+  static Future<List<CinemaCoverCandidate>> _wikipediaCoverCandidates(
+    String title,
+  ) {
+    return _throttledApi(() async {
+      final lang = RegExp(r'[\u0600-\u06FF]').hasMatch(title) ? 'ar' : 'en';
+      final uri = Uri.parse('https://$lang.wikipedia.org/w/api.php').replace(
+        queryParameters: <String, String>{
+          'action': 'query',
+          'generator': 'search',
+          'gsrsearch': title,
+          'gsrlimit': '5',
+          'prop': 'pageimages|extracts',
+          'piprop': 'original',
+          'exintro': '1',
+          'explaintext': '1',
+          'exchars': '120',
+          'format': 'json',
+        },
+      );
+      final body = await _get(uri, const <String, String>{
+        'Accept': 'application/json',
+      });
+      final decoded = body == null ? null : jsonDecode(body);
+      final pages =
+          decoded is Map ? ((decoded['query'] as Map?)?['pages']) : null;
+      if (pages is! Map) return const <CinemaCoverCandidate>[];
+      return pages.values.whereType<Map>().map((row) {
+        final original = row['original'] is Map
+            ? row['original'] as Map
+            : const <String, dynamic>{};
+        final extract = (row['extract'] ?? '').toString();
+        final yearMatch = RegExp(r'\b(19|20)\d{2}\b').firstMatch(extract);
+        return CinemaCoverCandidate(
+          titles: <String>[(row['title'] ?? '').toString()],
+          imageUrl: (original['source'] ?? '').toString(),
+          year: yearMatch == null ? null : int.tryParse(yearMatch.group(0)!),
+        );
+      }).toList(growable: false);
+    }).catchError((_) => const <CinemaCoverCandidate>[]);
   }
 
   /// AniList GraphQL العام أولاً ثم Jikan/MyAnimeList، كلاهما بلا
@@ -505,8 +677,7 @@ class CinemaPosterResolver {
       final body = await _postJson(
         Uri.parse('https://graphql.anilist.co'),
         jsonEncode(<String, dynamic>{
-          'query':
-              'query(\$s:String){Page(perPage:5){media(search:\$s,'
+          'query': 'query(\$s:String){Page(perPage:5){media(search:\$s,'
               'type:ANIME){title{romaji english native} synonyms '
               'seasonYear coverImage{extraLarge large}}}}',
           'variables': <String, String>{'s': title},
@@ -539,6 +710,8 @@ class CinemaPosterResolver {
       }).toList(growable: false);
     }).catchError((_) => const <CinemaCoverCandidate>[]);
     if (aniList.isNotEmpty) return aniList;
+    final kitsu = await _kitsuCoverCandidates(title);
+    if (kitsu.isNotEmpty) return kitsu;
     return _throttledApi(() async {
       final uri = Uri.parse('https://api.jikan.moe/v4/anime').replace(
         queryParameters: <String, String>{
@@ -559,8 +732,8 @@ class CinemaPosterResolver {
             : const <String, dynamic>{};
         final airedYear = row['aired'] is Map
             ? ((((row['aired'] as Map)['prop'] as Map?)?['from']
-                      as Map?)?['year'] as num?)
-                  ?.toInt()
+                    as Map?)?['year'] as num?)
+                ?.toInt()
             : null;
         return CinemaCoverCandidate(
           titles: <String>[
@@ -597,9 +770,8 @@ class CinemaPosterResolver {
       final decoded = body == null ? null : jsonDecode(body);
       if (decoded is! List) return const <CinemaCoverCandidate>[];
       return decoded.whereType<Map>().map((row) {
-        final show = row['show'] is Map
-            ? row['show'] as Map
-            : const <String, dynamic>{};
+        final show =
+            row['show'] is Map ? row['show'] as Map : const <String, dynamic>{};
         final image = show['image'] is Map
             ? show['image'] as Map
             : const <String, dynamic>{};
@@ -616,18 +788,17 @@ class CinemaPosterResolver {
   }
 
   static Future<String?> _postJson(Uri uri, String payload) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final request = await client.postUrl(uri).timeout(
-        const Duration(seconds: 10),
-      );
+            const Duration(seconds: 10),
+          );
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       request.write(payload);
       final response = await request.close().timeout(
-        const Duration(seconds: 12),
-      );
+            const Duration(seconds: 12),
+          );
       if (response.statusCode < 200 || response.statusCode >= 400) {
         await response.drain<void>();
         return null;
@@ -646,16 +817,15 @@ class CinemaPosterResolver {
   }
 
   static Future<String?> _get(Uri uri, Map<String, String> headers) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final request = await client.getUrl(uri).timeout(
-        const Duration(seconds: 10),
-      );
+            const Duration(seconds: 10),
+          );
       headers.forEach(request.headers.set);
       final response = await request.close().timeout(
-        const Duration(seconds: 12),
-      );
+            const Duration(seconds: 12),
+          );
       if (response.statusCode < 200 || response.statusCode >= 400) {
         await response.drain<void>();
         return null;
@@ -673,7 +843,6 @@ class CinemaPosterResolver {
     }
   }
 }
-
 
 class CinemaEpisode {
   const CinemaEpisode({
@@ -734,6 +903,7 @@ class CinemaDetails {
 
   /// Exact movie payload returned by the CloudStream extension, when applicable.
   final String? cloudStreamData;
+
   /// Optional intro boundaries explicitly supplied by the source.
   final int? skipIntroStartMilliseconds;
   final int? skipIntroEndMilliseconds;
@@ -894,16 +1064,14 @@ class CinemaPlaybackResolutionEngine {
         prefix.startsWith('<body') ||
         prefix.startsWith('<script') ||
         prefix.contains('cloudflare ray id') ||
-        prefix.contains('just a moment'))
-      return true;
+        prefix.contains('just a moment')) return true;
     if (type.contains('text/html')) {
       // A text/html response is a page, not a playable stream, even when a
       // server returns it with an error status and an empty Range response.
       if (prefix.isEmpty) return true;
       final playlist = prefix.startsWith('#extm3u');
       final dash = prefix.contains('<mpd') || prefix.contains(':mpd');
-      final binary =
-          prefix.contains('ftyp') ||
+      final binary = prefix.contains('ftyp') ||
           prefix.startsWith('oggs') ||
           prefix.startsWith('id3');
       return !playlist && !dash && !binary;
@@ -937,12 +1105,11 @@ class CinemaPlaybackResolutionEngine {
     final format = mediaPrefix.startsWith('#extm3u')
         ? CinemaStreamFormat.hls
         : (mediaPrefix.contains('<mpd') || mediaPrefix.contains(':mpd'))
-        ? CinemaStreamFormat.dash
-        : _format(uri, probe.contentType);
+            ? CinemaStreamFormat.dash
+            : _format(uri, probe.contentType);
     final hls = format == CinemaStreamFormat.hls;
     final dash = format == CinemaStreamFormat.dash;
-    final knownMedia =
-        explicitMedia ||
+    final knownMedia = explicitMedia ||
         _hasMediaExtension(uri) ||
         type.startsWith('video/') ||
         type.contains('mpegurl') ||
@@ -982,7 +1149,8 @@ class CinemaPlaybackResolutionEngine {
         return CinemaMediaValidation(
           format: format,
           verified: false,
-          note: 'استجاب الخادم دون بيانات قابلة للفحص؛ ستتم تجربة الرابط مع الترويسات',
+          note:
+              'استجاب الخادم دون بيانات قابلة للفحص؛ ستتم تجربة الرابط مع الترويسات',
         );
       }
       if (_hasMediaExtension(uri) &&
@@ -1002,8 +1170,7 @@ class CinemaPlaybackResolutionEngine {
       return CinemaMediaValidation(
         format: format,
         verified: false,
-        note:
-            'رفض الخادم فحص الرابط أو قيّد الوصول (HTTP ' +
+        note: 'رفض الخادم فحص الرابط أو قيّد الوصول (HTTP ' +
             probe.statusCode.toString() +
             ')',
       );
@@ -1050,9 +1217,8 @@ class IoCinemaTransport implements CinemaTransport, CinemaPostTransport {
     Uri uri, {
     required Map<String, String> headers,
   }) async {
-    final request = await _client
-        .getUrl(uri)
-        .timeout(const Duration(seconds: 8));
+    final request =
+        await _client.getUrl(uri).timeout(const Duration(seconds: 8));
     request.followRedirects = true;
     request.maxRedirects = 8;
     headers.forEach((name, value) => request.headers.set(name, value));
@@ -1086,9 +1252,8 @@ class IoCinemaTransport implements CinemaTransport, CinemaPostTransport {
     required Map<String, String> headers,
     required String body,
   }) async {
-    final request = await _client
-        .postUrl(uri)
-        .timeout(const Duration(seconds: 8));
+    final request =
+        await _client.postUrl(uri).timeout(const Duration(seconds: 8));
     request.followRedirects = true;
     request.maxRedirects = 8;
     headers.forEach((name, value) => request.headers.set(name, value));
@@ -1122,9 +1287,8 @@ class IoCinemaTransport implements CinemaTransport, CinemaPostTransport {
     Uri uri, {
     required Map<String, String> headers,
   }) async {
-    final request = await _client
-        .getUrl(uri)
-        .timeout(const Duration(seconds: 8));
+    final request =
+        await _client.getUrl(uri).timeout(const Duration(seconds: 8));
     request.followRedirects = true;
     request.maxRedirects = 8;
     headers.forEach((name, value) => request.headers.set(name, value));
@@ -1191,7 +1355,7 @@ mixin _CinemaCatalogOperations implements CinemaCatalogConnector {
 
 class _CinemaConnectorBase {
   _CinemaConnectorBase({CinemaTransport? transport})
-    : transport = transport ?? IoCinemaTransport();
+      : transport = transport ?? IoCinemaTransport();
 
   final CinemaTransport transport;
   late final CinemaPlaybackResolutionEngine _playbackEngine =
@@ -1306,9 +1470,8 @@ class _CinemaConnectorBase {
   String? decodeBase64Payload(String raw) {
     final original = raw.trim();
     if (original.isEmpty) return null;
-    final cleaned = original
-        .replaceAll(' ', '+')
-        .replaceAll(RegExp(r'\s+'), '');
+    final cleaned =
+        original.replaceAll(' ', '+').replaceAll(RegExp(r'\s+'), '');
     final variants = <String>{
       cleaned,
       if (!cleaned.startsWith('aHR0c')) 'aHR0c$cleaned',
@@ -1322,9 +1485,8 @@ class _CinemaConnectorBase {
           encoded.length + ((4 - encoded.length % 4) % 4),
           '=',
         );
-        var decoded = utf8
-            .decode(base64.decode(encoded), allowMalformed: true)
-            .trim();
+        var decoded =
+            utf8.decode(base64.decode(encoded), allowMalformed: true).trim();
         if (RegExp(r'%[0-9a-fA-F]{2}').hasMatch(decoded) &&
             !decoded.startsWith('http')) {
           try {
@@ -1517,8 +1679,8 @@ class _CinemaConnectorBase {
                 }
               }
               if (next.isEmpty) continue;
-              final match = RegExp(r'RESOLUTION=[0-9]+x([0-9]+)')
-                  .firstMatch(line);
+              final match =
+                  RegExp(r'RESOLUTION=[0-9]+x([0-9]+)').firstMatch(line);
               final height = int.tryParse(match?.group(1) ?? '');
               await validateMedia(
                 output,
@@ -1552,8 +1714,7 @@ class _CinemaConnectorBase {
             return;
           }
           final lower = body.toLowerCase();
-          final html =
-              lower.startsWith('<!doctype html') ||
+          final html = lower.startsWith('<!doctype html') ||
               lower.startsWith('<html') ||
               lower.startsWith('<head') ||
               lower.startsWith('<body') ||
@@ -1703,12 +1864,10 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         for (final card in document.querySelectorAll(
           'div.col-lg-auto.col-md-4.col-6, div.col-lg-4.col-md-6',
         )) {
-          final anchor =
-              card.querySelector('h3.entry-title a') ??
+          final anchor = card.querySelector('h3.entry-title a') ??
               card.querySelector('h3 a');
           final title = anchor?.text.trim() ?? '';
-          final rawUrl =
-              anchor?.attributes['href'] ??
+          final rawUrl = anchor?.attributes['href'] ??
               card.querySelector('a[href]')?.attributes['href'] ??
               '';
           if (title.isEmpty || rawUrl.isEmpty) continue;
@@ -1718,8 +1877,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
             title + ' ' + card.text,
             itemUri,
             route,
-          ))
-            continue;
+          )) continue;
           if (!seen.add(itemUri.toString())) continue;
           final image = poster(card, response.finalUri);
           output.add(
@@ -1861,15 +2019,14 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
     final title = heading?.text.trim().isNotEmpty == true
         ? heading!.text.trim()
         : work.title;
-    final image =
-        document
+    final image = document
             .querySelector('meta[property="og:image"]')
             ?.attributes['content'] ??
         work.posterUrl ??
         '';
     final description = plotFrom(document);
-    final rating =
-        ratingFrom(document.querySelector('span.mx-2')?.text ?? '', explicit: true) ??
+    final rating = ratingFrom(document.querySelector('span.mx-2')?.text ?? '',
+            explicit: true) ??
         work.rating;
     final yearLink = document.querySelector(
       'div.font-size-16.text-white a[href*="/year/"]',
@@ -2048,9 +2205,8 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
       // extracted HTTPS media URLs to HTTP. Keep the original HTTPS URL as a
       // fallback so Aram can retry it if the source rejects HTTP.
       // Do not Range-probe here: some signed servers reject Range but stream normally.
-      final playbackTarget = target.scheme == 'https'
-          ? target.replace(scheme: 'http')
-          : target;
+      final playbackTarget =
+          target.scheme == 'https' ? target.replace(scheme: 'http') : target;
       final fallbackUrls = playbackTarget.toString() == target.toString()
           ? const <String>[]
           : <String>[target.toString()];
@@ -2103,7 +2259,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         final downloadDocument = html_parser.parse(downloadResponse.body);
         final sizeText =
             downloadElement.querySelector('span.font-size-14')?.text.trim() ??
-            '';
+                '';
         final directElements = downloadDocument.querySelectorAll(
           'a[href*="downet.net"], a[href*=".mp4"], a.link-btn',
         );
@@ -2154,15 +2310,13 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         );
         for (final sourceElement in sourceElements) {
           if (output.length >= maxSources) break;
-          final rawUrl =
-              sourceElement.attributes['src'] ??
+          final rawUrl = sourceElement.attributes['src'] ??
               sourceElement.attributes['data-src'] ??
               sourceElement.attributes['data-url'] ??
               sourceElement.attributes['data-hls'] ??
               '';
           if (rawUrl.trim().isEmpty) continue;
-          final qualityText =
-              sourceElement.attributes['size'] ??
+          final qualityText = sourceElement.attributes['size'] ??
               sourceElement.attributes['label'] ??
               '720p';
           await addCandidate(
@@ -2384,8 +2538,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         'video[src], source[src], video[data-src], source[data-src], '
         'video[data-url], source[data-url], video[data-hls], source[data-hls]',
       )) {
-        final raw =
-            element.attributes['src'] ??
+        final raw = element.attributes['src'] ??
             element.attributes['data-src'] ??
             element.attributes['data-url'] ??
             element.attributes['data-hls'] ??
@@ -2413,16 +2566,16 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
         final identity = '${element.id} ${element.className}'.toLowerCase();
         final playerContext =
             (element.localName ?? '').toLowerCase() == 'iframe' ||
-            RegExp(
-              r'(player|server|watch|embed|video|stream)',
-              caseSensitive: false,
-            ).hasMatch(identity) ||
-            <String>[
-              'data-embed',
-              'data-player',
-              'data-server',
-              'data-hls',
-            ].any(element.attributes.containsKey);
+                RegExp(
+                  r'(player|server|watch|embed|video|stream)',
+                  caseSensitive: false,
+                ).hasMatch(identity) ||
+                <String>[
+                  'data-embed',
+                  'data-player',
+                  'data-server',
+                  'data-hls',
+                ].any(element.attributes.containsKey);
         if (!playerContext) continue;
         for (final key in <String>[
           'src',
@@ -2455,8 +2608,7 @@ class CinemaAkwamConnector extends _CinemaConnectorBase
       )) {
         final textLabel = element.text.trim();
         final classes = element.className.toLowerCase();
-        final looksLikeServer =
-            classes.contains('link-show') ||
+        final looksLikeServer = classes.contains('link-show') ||
             classes.contains('server') ||
             classes.contains('watch') ||
             classes.contains('player') ||
@@ -2611,13 +2763,11 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
       category == CinemaCategory.cartoon || category == CinemaCategory.anime;
 
   CinemaWork? _parseCard(dom.Element card, Uri base, CinemaCategory category) {
-    final anchor =
-        card.querySelector('a.eael-grid-post-link') ??
+    final anchor = card.querySelector('a.eael-grid-post-link') ??
         card.querySelector('a[href]');
     final altTitle = card.querySelector('p, .episode-title')?.text.trim() ?? '';
-    final title = anchor?.text.trim().isNotEmpty == true
-        ? anchor!.text.trim()
-        : altTitle;
+    final title =
+        anchor?.text.trim().isNotEmpty == true ? anchor!.text.trim() : altTitle;
     final raw = anchor?.attributes['href'] ?? '';
     if (title.isEmpty || raw.isEmpty) return null;
     final uri = absolute(raw, base).removeFragment();
@@ -2694,20 +2844,20 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
     final isEpisode = uri.path.contains('/cartoon-episode/');
     final title = isEpisode
         ? (document.querySelector('h1.xpro-post-title')?.text.trim() ??
-              document.querySelector('title')?.text.split('|').first.trim() ??
-              work.title)
+            document.querySelector('title')?.text.split('|').first.trim() ??
+            work.title)
         : (document.querySelector('h1.anime-title')?.text.trim() ?? work.title);
     final posterUrl = isEpisode
         ? document
-              .querySelector('div.elementor-element-e7ee95b img')
-              ?.attributes['src']
+            .querySelector('div.elementor-element-e7ee95b img')
+            ?.attributes['src']
         : document.querySelector('div.cartoon-image img')?.attributes['src'];
     final description = isEpisode
         ? document
-                  .querySelector('div.elementor-element-024e1d8')
-                  ?.text
-                  .trim() ??
-              ''
+                .querySelector('div.elementor-element-024e1d8')
+                ?.text
+                .trim() ??
+            ''
         : document.querySelector('div.brief-story p')?.text.trim() ?? '';
     final episodes = <CinemaEpisode>[];
     if (!isEpisode) {
@@ -2764,8 +2914,7 @@ class CinemaDimaToonConnector extends _CinemaConnectorBase
       referer: _baseUri.toString(),
     );
     final document = html_parser.parse(response.body);
-    final raw =
-        document
+    final raw = document
             .querySelector('video.easy-video-player > source')
             ?.attributes['src']
             ?.trim() ??
@@ -2808,7 +2957,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     with _CinemaCatalogOperations
     implements CinemaCatalogConnector {
   CinemaConfiguredProviderConnector(this.provider, {CinemaTransport? transport})
-    : super(transport: transport);
+      : super(transport: transport);
 
   final CinemaProvider provider;
   static const String _userAgent =
@@ -2978,9 +3127,21 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
 
   bool _apiRowLooksLikeAnime(Map<String, dynamic> item) {
     const fields = <String>[
-      'ar_title', 'en_title', 'title', 'name', 'genre', 'genres',
-      'category', 'categories', 'subCategory', 'sub_category', 'tags',
-      'description', 'ar_content', 'contentType', 'mediaType',
+      'ar_title',
+      'en_title',
+      'title',
+      'name',
+      'genre',
+      'genres',
+      'category',
+      'categories',
+      'subCategory',
+      'sub_category',
+      'tags',
+      'description',
+      'ar_content',
+      'contentType',
+      'mediaType',
     ];
     String flatten(dynamic value) {
       if (value == null) return '';
@@ -2988,7 +3149,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (value is Iterable) return value.map(flatten).join(' ');
       return value.toString();
     }
-    final searchable = fields.map((key) => flatten(item[key])).join(' ').toLowerCase();
+
+    final searchable =
+        fields.map((key) => flatten(item[key])).join(' ').toLowerCase();
     return RegExp(r'anime|animation|animated|أنمي|انمي|مانغا|manga')
         .hasMatch(searchable);
   }
@@ -3023,9 +3186,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       'imageUrl',
       'thumbnail',
     ]);
-    final parsedPoster = image.isEmpty
-        ? null
-        : absolute(image, _siteUri).toString();
+    final parsedPoster =
+        image.isEmpty ? null : absolute(image, _siteUri).toString();
     final year = int.tryParse(
       _firstText(item, <String>['year', 'release_year']),
     );
@@ -3131,21 +3293,19 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (parsed.path.isEmpty) parsed = parsed.replace(path: '/');
       routes.add(parsed);
     }
-    return routes
-        .map((uri) {
-          if (page <= 1) return uri;
-          if (uri.queryParameters.isNotEmpty) {
-            return uri.replace(
-              queryParameters: <String, String>{
-                ...uri.queryParameters,
-                'page': page.toString(),
-              },
-            );
-          }
-          final cleanPath = uri.path.endsWith('/') ? uri.path : '${uri.path}/';
-          return uri.replace(path: '${cleanPath}page/$page/');
-        })
-        .toList(growable: false);
+    return routes.map((uri) {
+      if (page <= 1) return uri;
+      if (uri.queryParameters.isNotEmpty) {
+        return uri.replace(
+          queryParameters: <String, String>{
+            ...uri.queryParameters,
+            'page': page.toString(),
+          },
+        );
+      }
+      final cleanPath = uri.path.endsWith('/') ? uri.path : '${uri.path}/';
+      return uri.replace(path: '${cleanPath}page/$page/');
+    }).toList(growable: false);
   }
 
   bool _matchesCategory(CinemaWork work, CinemaCategory category) {
@@ -3154,8 +3314,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         RegExp(r'/(series|season|episode|episodes)(/|$)').hasMatch(path))
       return false;
     if (category == CinemaCategory.series &&
-        RegExp(r'/(movie|movies|film|films)(/|$)').hasMatch(path))
-      return false;
+        RegExp(r'/(movie|movies|film|films)(/|$)').hasMatch(path)) return false;
     return true;
   }
 
@@ -3178,8 +3337,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       anchor = card;
     }
     anchor ??= card.querySelector('a[href]');
-    final rawUrl = (anchor?.attributes['href'] ?? card.attributes['href'] ?? '')
-        .trim();
+    final rawUrl =
+        (anchor?.attributes['href'] ?? card.attributes['href'] ?? '').trim();
     if (rawUrl.isEmpty || rawUrl == '#' || rawUrl.startsWith('javascript:'))
       return null;
     final uri = absolute(rawUrl, base).removeFragment();
@@ -3201,8 +3360,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         uri.path.toLowerCase().endsWith('.png') ||
         uri.path.toLowerCase().endsWith('.webp') ||
         uri.path.toLowerCase().endsWith('.css') ||
-        uri.path.toLowerCase().endsWith('.js'))
-      return null;
+        uri.path.toLowerCase().endsWith('.js')) return null;
     final image = poster(card, base);
     final text = card.text;
     return CinemaWork(
@@ -3308,12 +3466,10 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     }
     String? raw;
     if (provider.id == 'youtube') {
-      raw = _siteUri
-          .replace(
-            path: '/results',
-            queryParameters: <String, String>{'search_query': term},
-          )
-          .toString();
+      raw = _siteUri.replace(
+        path: '/results',
+        queryParameters: <String, String>{'search_query': term},
+      ).toString();
     } else {
       raw = provider.searchUrl(term, category);
     }
@@ -3368,15 +3524,13 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final response = await _fetchPage(pageUri);
     final document = html_parser.parse(response.body);
     final documentText = document.text ?? '';
-    final title =
-        _firstNodeText(
+    final title = _firstNodeText(
           document,
           _profile.detailsTitleSelectors ?? _profile.titleSelectors,
         ) ??
         _firstNodeText(document, 'h1, [property="og:title"], title') ??
         work.title;
-    final posterRaw =
-        document
+    final posterRaw = document
             .querySelector('meta[property="og:image"]')
             ?.attributes['content'] ??
         document
@@ -3386,8 +3540,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final posterUrl = posterRaw.trim().isEmpty
         ? work.posterUrl
         : absolute(posterRaw, response.finalUri).toString();
-    final description =
-        _firstNodeText(document, 'meta[name="description"]') ??
+    final description = _firstNodeText(document, 'meta[name="description"]') ??
         _firstNodeText(document, 'meta[property="og:description"]') ??
         plotFrom(document);
     final year = yearFrom(documentText) ?? work.year;
@@ -3418,8 +3571,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           episodeUri.host.isEmpty ||
           episodeUri == response.finalUri ||
           _looksLikeAsset(episodeUri) ||
-          !seenEpisodes.add(episodeUri.toString()))
-        continue;
+          !seenEpisodes.add(episodeUri.toString())) continue;
       var episodeTitle = anchor.text.trim();
       if (provider.id == 'anime3rb') {
         final videoData = anchor.querySelector('.video-data');
@@ -3435,12 +3587,11 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (episodeTitle.isEmpty)
         episodeTitle = (anchor.attributes['aria-label'] ?? '').trim();
       if (episodeTitle.isEmpty)
-        episodeTitle = (anchor.querySelector('img')?.attributes['alt'] ?? '')
-            .trim();
+        episodeTitle =
+            (anchor.querySelector('img')?.attributes['alt'] ?? '').trim();
       // رقم الحلقة من نص الرابط نفسه أولاً: نص الحاوية الأب يجمع
       // كل الحلقات فيعطي آخر رقم لكل رابط ويكسر الترتيب.
-      final parsedEpisodeNumber =
-          episodeNumber(anchor.text) ??
+      final parsedEpisodeNumber = episodeNumber(anchor.text) ??
           episodeNumber(anchor.parent?.text ?? '');
       if (episodeTitle.isEmpty && parsedEpisodeNumber != null)
         episodeTitle = 'الحلقة $parsedEpisodeNumber';
@@ -3451,9 +3602,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         caseSensitive: false,
       ).firstMatch(contextText);
       final season = int.tryParse(seasonMatch?.group(1) ?? '') ?? 1;
-      episodeGroups
-          .putIfAbsent(season, () => <CinemaEpisode>[])
-          .add(
+      episodeGroups.putIfAbsent(season, () => <CinemaEpisode>[]).add(
             CinemaEpisode(
               title: episodeTitle,
               url: episodeUri.toString(),
@@ -3487,11 +3636,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           final raw = (anchor.attributes['href'] ?? '').trim();
           if (raw.isEmpty || raw == '#') continue;
           final target = absolute(raw, latest.finalUri).removeFragment();
-          final segments = target.pathSegments
-              .map((value) => value.toLowerCase())
-              .toList();
-          final belongsToSeries =
-              segments.length >= 3 &&
+          final segments =
+              target.pathSegments.map((value) => value.toLowerCase()).toList();
+          final belongsToSeries = segments.length >= 3 &&
               segments.first == 'episode' &&
               segments[1] == slug;
           if (!belongsToSeries ||
@@ -3507,9 +3654,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           if (episodeTitle.isEmpty) {
             episodeTitle = number == null ? 'أحدث حلقة' : 'الحلقة $number';
           }
-          episodeGroups
-              .putIfAbsent(1, () => <CinemaEpisode>[])
-              .add(
+          episodeGroups.putIfAbsent(1, () => <CinemaEpisode>[]).add(
                 CinemaEpisode(
                   title: episodeTitle,
                   url: target.toString(),
@@ -3535,15 +3680,14 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     // episode page. Follow that provider-specific route as in its CloudStream
     // extension, and merge all episodes while de-duplicating the initial link.
     if (provider.id == 'anime4up') {
-      final firstEpisodeAnchor =
-          document.querySelector(
+      final firstEpisodeAnchor = document.querySelector(
             '.anime-external-links a.anime-first-ep[href]',
           ) ??
           document.querySelector('#episodesList .themexblock a[href]') ??
           document.querySelector('.anime-page-link a[href]') ??
           document.querySelector('a[href*="/episode/"]');
-      final firstEpisodeRaw = (firstEpisodeAnchor?.attributes['href'] ?? '')
-          .trim();
+      final firstEpisodeRaw =
+          (firstEpisodeAnchor?.attributes['href'] ?? '').trim();
       if (firstEpisodeRaw.isNotEmpty && firstEpisodeRaw != '#') {
         final firstEpisodeUri = absolute(
           firstEpisodeRaw,
@@ -3618,8 +3762,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (target.host == response.finalUri.host &&
           target != response.finalUri &&
           !_looksLikeAsset(target) &&
-          !seasonLinks.contains(target))
-        seasonLinks.add(target);
+          !seasonLinks.contains(target)) seasonLinks.add(target);
     }
     for (final seasonUri in seasonLinks.take(8)) {
       try {
@@ -3674,7 +3817,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         title: entry.key == 1 ? 'الحلقات' : 'الموسم ${entry.key}',
         episodes: List<CinemaEpisode>.unmodifiable(entry.value),
       );
-    }).toList()..sort((a, b) => a.number.compareTo(b.number));
+    }).toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
     final updatedWork = CinemaWork(
       title: title,
       url: work.url,
@@ -3811,8 +3955,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       for (final rawItem in decoded) {
         if (rawItem is! Map) continue;
         final item = _stringMap(rawItem);
-        final premium =
-            item['premium'] == true ||
+        final premium = item['premium'] == true ||
             item['premium']?.toString().toLowerCase() == 'true' ||
             item['premium']?.toString() == '1';
         if (premium) continue;
@@ -3823,8 +3966,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         final mediaUri = absolute(rawSource, playerResponse.finalUri);
         if ((mediaUri.scheme != 'http' && mediaUri.scheme != 'https') ||
             mediaUri.host.isEmpty ||
-            !seenUrls.add(mediaUri.toString()))
-          continue;
+            !seenUrls.add(mediaUri.toString())) continue;
         final label = _firstText(item, <String>['label', 'quality', 'name']);
         final quality = int.tryParse(
           RegExp(r'\d{3,4}').firstMatch(label)?.group(0) ?? '',
@@ -3843,7 +3985,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
             },
             quality: quality,
             verified: false,
-            verificationNote: 'رابط صريح من video_sources في إضافة Anime3rb؛ سيُختبر داخل مشغل أرام مع Referer المصدر.',
+            verificationNote:
+                'رابط صريح من video_sources في إضافة Anime3rb؛ سيُختبر داخل مشغل أرام مع Referer المصدر.',
           ),
         );
         if (output.length >= 8) return output;
@@ -3862,8 +4005,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       );
       if (raw.trim().isEmpty ||
           (target.scheme != 'http' && target.scheme != 'https') ||
-          !seenUrls.add(target.toString()))
-        continue;
+          !seenUrls.add(target.toString())) continue;
       output.add(
         CinemaStreamSource(
           name: provider.name,
@@ -3891,13 +4033,12 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     ).timeout(const Duration(seconds: 8));
     final finalUri = page.finalUri;
     final document = html_parser.parse(page.body);
-    final episodeId =
-        (document.querySelector('#ep-comments')?.attributes['data-ep'] ??
-                RegExp(r'episodeId\s*=\s*(\d+)')
-                    .firstMatch(page.body)
-                    ?.group(1) ??
-                '')
-            .trim();
+    final episodeId = (document
+                .querySelector('#ep-comments')
+                ?.attributes['data-ep'] ??
+            RegExp(r'episodeId\s*=\s*(\d+)').firstMatch(page.body)?.group(1) ??
+            '')
+        .trim();
     final endpointBase = finalUri.hasQuery
         ? finalUri.replace(query: null, fragment: null).toString()
         : finalUri.toString().replaceFirst(RegExp(r'/+$'), '');
@@ -3951,8 +4092,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       final target = absolute(normalizeInlineSourceText(rawUrl), finalUri);
       if ((target.scheme != 'http' && target.scheme != 'https') ||
           target.host.isEmpty ||
-          !seen.add(target.toString()))
-        return null;
+          !seen.add(target.toString())) return null;
       return (
         uri: target,
         referer: finalUri.toString(),
@@ -3965,12 +4105,11 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     output.addAll(
       serverResults.whereType<({Uri uri, String referer, String label})>(),
     );
-    for (final anchor
-        in document
-            .querySelectorAll(
-              'div.download-list table.table tbody tr td.td-link a[href]',
-            )
-            .take(6)) {
+    for (final anchor in document
+        .querySelectorAll(
+          'div.download-list table.table tbody tr td.td-link a[href]',
+        )
+        .take(6)) {
       final raw = (anchor.attributes['href'] ?? '').trim();
       final target = absolute(raw, finalUri);
       if (raw.isNotEmpty &&
@@ -4028,8 +4167,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         seconds: provider.id == 'anime3rb'
             ? 12
             : provider.id == 'anime4up'
-            ? 18
-            : 22,
+                ? 18
+                : 22,
       ),
     );
     final output = <CinemaStreamSource>[];
@@ -4038,36 +4177,35 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final pending = <({Uri uri, String referer, String label, int depth})>[];
 
     bool isMediaUri(Uri uri) => RegExp(
-      r'\.(?:m3u8|mpd|mp4|m4v|webm|mov|mkv|ts)(?:$)',
-      caseSensitive: false,
-    ).hasMatch(uri.path);
+          r'\.(?:m3u8|mpd|mp4|m4v|webm|mov|mkv|ts)(?:$)',
+          caseSensitive: false,
+        ).hasMatch(uri.path);
     bool isPlayerUri(Uri uri) => RegExp(
-      r'/(?:watch|embed|player|server|download|play|video)(?:/|$)',
-      caseSensitive: false,
-    ).hasMatch(uri.path);
+          r'/(?:watch|embed|player|server|download|play|video)(?:/|$)',
+          caseSensitive: false,
+        ).hasMatch(uri.path);
     bool isIgnoredHost(String host) => const <String>[
-      'facebook.com',
-      'instagram.com',
-      'tiktok.com',
-      'twitter.com',
-      'x.com',
-      'telegram.me',
-      't.me',
-      'pinterest.com',
-      'imdb.com',
-      'themoviedb.org',
-      'wikipedia.org',
-      'google.com',
-      'googleusercontent.com',
-    ].any((domain) => host == domain || host.endsWith('.$domain'));
+          'facebook.com',
+          'instagram.com',
+          'tiktok.com',
+          'twitter.com',
+          'x.com',
+          'telegram.me',
+          't.me',
+          'pinterest.com',
+          'imdb.com',
+          'themoviedb.org',
+          'wikipedia.org',
+          'google.com',
+          'googleusercontent.com',
+        ].any((domain) => host == domain || host.endsWith('.$domain'));
 
     void enqueue(Uri uri, String referer, String label, int depth) {
       if (pending.length >= 14 ||
           depth > 3 ||
           uri.host.isEmpty ||
           (uri.scheme != 'http' && uri.scheme != 'https') ||
-          isIgnoredHost(uri.host))
-        return;
+          isIgnoredHost(uri.host)) return;
       if (queued.add(uri.toString()) && !seen.contains(uri.toString())) {
         pending.add((uri: uri, referer: referer, label: label, depth: depth));
       }
@@ -4096,8 +4234,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (value.isEmpty ||
           value == '#' ||
           value.startsWith('javascript:') ||
-          value.startsWith('blob:'))
-        return;
+          value.startsWith('blob:')) return;
       final parsed = Uri.tryParse(value);
       if (parsed == null) return;
       final target = (parsed.hasScheme ? parsed : base.resolveUri(parsed))
@@ -4113,8 +4250,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           ...cookieHeader(target),
         };
         final refererUri = Uri.tryParse(referer);
-        final originHeaders =
-            provider.id == 'anime4up' &&
+        final originHeaders = provider.id == 'anime4up' &&
                 refererUri != null &&
                 (refererUri.scheme == 'http' || refererUri.scheme == 'https') &&
                 refererUri.host.isNotEmpty
@@ -4201,15 +4337,13 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       for (final element in document.querySelectorAll(
         '[data-server], [data-url], [data-href]',
       )) {
-        final rawEncoded =
-            element.attributes['data-server'] ??
+        final rawEncoded = element.attributes['data-server'] ??
             element.attributes['data-url'] ??
             element.attributes['data-href'];
         if (rawEncoded == null || rawEncoded.trim().isEmpty) continue;
         final decodedPayload = decodeBase64Payload(rawEncoded);
         if (decodedPayload == null ||
-            decodedPayload.trim() == rawEncoded.trim())
-          continue;
+            decodedPayload.trim() == rawEncoded.trim()) continue;
         final decodedJson = _decodeJson(decodedPayload);
         var rawLink = '';
         var serverName = '';
@@ -4243,10 +4377,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         final linkUri = parsedLink == null
             ? null
             : (parsedLink.hasScheme
-                  ? parsedLink
-                  : currentUri.resolveUri(parsedLink));
-        final directType =
-            linkType == 'direct' ||
+                ? parsedLink
+                : currentUri.resolveUri(parsedLink));
+        final directType = linkType == 'direct' ||
             (linkUri != null &&
                 (linkUri.path.toLowerCase().endsWith('.m3u8') ||
                     linkUri.path.toLowerCase().endsWith('.mp4') ||
@@ -4265,8 +4398,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       for (final element in document.querySelectorAll(
         'video[src], source[src], video[data-src], source[data-src], video[data-url], source[data-url], video[data-hls], source[data-hls], source[data-file], video[data-file]',
       )) {
-        final raw =
-            element.attributes['src'] ??
+        final raw = element.attributes['src'] ??
             element.attributes['data-src'] ??
             element.attributes['data-url'] ??
             element.attributes['data-hls'] ??
@@ -4288,8 +4420,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       )) {
         final tag = (element.localName ?? '').toLowerCase();
         final identity = '${element.id} ${element.className}'.toLowerCase();
-        final playerContext =
-            tag == 'iframe' ||
+        final playerContext = tag == 'iframe' ||
             RegExp(r'player|server|embed|watch|stream|video|download|xtgo')
                 .hasMatch(identity) ||
             <String>[
@@ -4336,10 +4467,9 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         'a[href], button[onclick], [role="button"][onclick], a.xtgo[href], ul#watch li[data-watch], div.embeding li[data-embed], .ServersList.Download a[href], ul.downloads li a[href], .openLinkDown[data-href]',
       )) {
         final rawHref = (anchor.attributes['href'] ?? '').trim();
-        final identity = '${anchor.className} ${anchor.id} ${anchor.text}'
-            .toLowerCase();
-        final likelyServer =
-            RegExp(
+        final identity =
+            '${anchor.className} ${anchor.id} ${anchor.text}'.toLowerCase();
+        final likelyServer = RegExp(
               r'player|server|watch|embed|stream|download|xtgo|مشاهدة|سيرفر|مشغل|تنزيل',
             ).hasMatch(identity) ||
             anchor.attributes.containsKey('data-watch') ||
@@ -4539,15 +4669,14 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     final nested = root['data'] is Map
         ? _stringMap(root['data'])
         : root['item'] is Map
-        ? _stringMap(root['item'])
-        : root;
-    final title =
-        _firstText(nested, <String>[
-          'ar_title',
-          'en_title',
-          'title',
-          'name',
-        ]).isEmpty
+            ? _stringMap(root['item'])
+            : root;
+    final title = _firstText(nested, <String>[
+      'ar_title',
+      'en_title',
+      'title',
+      'name',
+    ]).isEmpty
         ? work.title
         : _firstText(nested, <String>['ar_title', 'en_title', 'title', 'name']);
     final posterRaw = _firstText(nested, <String>[
@@ -4566,8 +4695,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       'plot',
     ]);
     final kind = _firstText(nested, <String>['kind', 'videoKind', 'type']);
-    final isSeries =
-        work.category == CinemaCategory.series ||
+    final isSeries = work.category == CinemaCategory.series ||
         kind == '2' ||
         kind.toLowerCase() == 'series';
     final episodes = <CinemaEpisode>[];
@@ -4581,8 +4709,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         for (final row in rows) {
           final nestedEpisodes =
               row['episodes'] ?? row['items'] ?? row['videos'];
-          final seasonNumber =
-              int.tryParse(
+          final seasonNumber = int.tryParse(
                 _firstText(row, <String>[
                   'season',
                   'seasonNumber',
@@ -4617,16 +4744,21 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
                       title: epTitle,
                       url: _apiItemUrl(episodeId, episode: true),
                       season: seasonNumber,
-                      skipIntroStartMilliseconds: _apiMilliseconds(epMap, <String>[
-                        'skipIntroStartMilliseconds', 'skipIntroStartMs', 'introStartMs',
+                      skipIntroStartMilliseconds:
+                          _apiMilliseconds(epMap, <String>[
+                        'skipIntroStartMilliseconds',
+                        'skipIntroStartMs',
+                        'introStartMs',
                         'intro_start_ms',
                       ]),
-                      skipIntroEndMilliseconds: _apiMilliseconds(epMap, <String>[
-                        'skipIntroEndMilliseconds', 'skipIntroEndMs', 'introEndMs',
+                      skipIntroEndMilliseconds:
+                          _apiMilliseconds(epMap, <String>[
+                        'skipIntroEndMilliseconds',
+                        'skipIntroEndMs',
+                        'introEndMs',
                         'intro_end_ms',
                       ]),
-                      number:
-                          int.tryParse(
+                      number: int.tryParse(
                             _firstText(epMap, <String>[
                               'episodeNummer',
                               'episode_number',
@@ -4667,16 +4799,20 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
                       title: epTitle,
                       url: _apiItemUrl(episodeId, episode: true),
                       season: seasonNumber,
-                      skipIntroStartMilliseconds: _apiMilliseconds(row, <String>[
-                        'skipIntroStartMilliseconds', 'skipIntroStartMs', 'introStartMs',
+                      skipIntroStartMilliseconds:
+                          _apiMilliseconds(row, <String>[
+                        'skipIntroStartMilliseconds',
+                        'skipIntroStartMs',
+                        'introStartMs',
                         'intro_start_ms',
                       ]),
                       skipIntroEndMilliseconds: _apiMilliseconds(row, <String>[
-                        'skipIntroEndMilliseconds', 'skipIntroEndMs', 'introEndMs',
+                        'skipIntroEndMilliseconds',
+                        'skipIntroEndMs',
+                        'introEndMs',
                         'intro_end_ms',
                       ]),
-                      number:
-                          int.tryParse(
+                      number: int.tryParse(
                             _firstText(row, <String>[
                               'episodeNummer',
                               'episode_number',
@@ -4700,17 +4836,16 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       );
       episodes.addAll(entry.value);
     }
-    final seasons =
-        seasonGroups.entries
-            .map(
-              (entry) => CinemaSeason(
-                number: entry.key,
-                title: entry.key == 1 ? 'الحلقات' : 'الموسم ${entry.key}',
-                episodes: List<CinemaEpisode>.unmodifiable(entry.value),
-              ),
-            )
-            .toList()
-          ..sort((a, b) => a.number.compareTo(b.number));
+    final seasons = seasonGroups.entries
+        .map(
+          (entry) => CinemaSeason(
+            number: entry.key,
+            title: entry.key == 1 ? 'الحلقات' : 'الموسم ${entry.key}',
+            episodes: List<CinemaEpisode>.unmodifiable(entry.value),
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
     final updated = CinemaWork(
       title: title,
       url: work.url,
@@ -4719,9 +4854,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       posterUrl: posterUrl,
       year:
           int.tryParse(_firstText(nested, <String>['year', 'release_year'])) ??
-          work.year,
-      rating:
-          sanitizeCinemaRating(
+              work.year,
+      rating: sanitizeCinemaRating(
             double.tryParse(
               _firstText(nested, <String>['stars', 'rating', 'rate']),
             ),
@@ -4738,19 +4872,22 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       rating: updated.rating,
       seasons: seasons,
       skipIntroStartMilliseconds: _apiMilliseconds(nested, <String>[
-        'skipIntroStartMilliseconds', 'skipIntroStartMs', 'introStartMs',
+        'skipIntroStartMilliseconds',
+        'skipIntroStartMs',
+        'introStartMs',
         'intro_start_ms',
       ]),
       skipIntroEndMilliseconds: _apiMilliseconds(nested, <String>[
-        'skipIntroEndMilliseconds', 'skipIntroEndMs', 'introEndMs',
+        'skipIntroEndMilliseconds',
+        'skipIntroEndMs',
+        'introEndMs',
         'intro_end_ms',
       ]),
     );
   }
 
   Future<List<CinemaStreamSource>> _resolveApiV2(Uri page) async {
-    final isEpisode =
-        page.pathSegments.length >= 2 &&
+    final isEpisode = page.pathSegments.length >= 2 &&
         page.pathSegments[page.pathSegments.length - 2] ==
             '__aram_api_episode__';
     final itemId = _apiIdFromUrl(page.toString());
@@ -4772,8 +4909,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
       if (raw.isEmpty) continue;
       final target = absolute(raw, _siteUri);
       if ((target.scheme != 'http' && target.scheme != 'https') ||
-          !seen.add(target.toString()))
-        continue;
+          !seen.add(target.toString())) continue;
       final quality = _firstText(row, <String>[
         'resolution',
         'quality',
@@ -4836,7 +4972,11 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     for (final value in rawTracks) {
       final row = _stringMap(value);
       final rawFile = _firstText(row, <String>[
-        'file', 'url', 'subtitleUrl', 'subtitle_url', 'src',
+        'file',
+        'url',
+        'subtitleUrl',
+        'subtitle_url',
+        'src',
       ]);
       if (rawFile.isEmpty ||
           RegExp(r'defaultImages/loading\.gif', caseSensitive: false)
@@ -4844,7 +4984,12 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         continue;
       }
       final language = _firstText(row, <String>[
-        'type', 'name', 'language', 'lang', 'label', 'langCode',
+        'type',
+        'name',
+        'language',
+        'lang',
+        'label',
+        'langCode',
       ]);
       if (!RegExp(
         r'(^|[^a-z])ar(?:a|abic)?([^a-z]|$)|عربي|العربية',
@@ -4858,7 +5003,10 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
         continue;
       }
       final format = _firstText(row, <String>[
-        'ext', 'extension', 'format', 'fileType',
+        'ext',
+        'extension',
+        'format',
+        'fileType',
       ]).toLowerCase();
       final extension = '${target.path} $format'.toLowerCase();
       if (!RegExp(r'\.(srt|vtt)(?:$|[^a-z])|\b(srt|vtt)\b')
@@ -4876,8 +5024,10 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
     }
     if (tracks.isEmpty) return null;
     tracks.sort((a, b) {
-      final avtt = Uri.tryParse(a.url)?.path.toLowerCase().endsWith('.vtt') ?? false;
-      final bvtt = Uri.tryParse(b.url)?.path.toLowerCase().endsWith('.vtt') ?? false;
+      final avtt =
+          Uri.tryParse(a.url)?.path.toLowerCase().endsWith('.vtt') ?? false;
+      final bvtt =
+          Uri.tryParse(b.url)?.path.toLowerCase().endsWith('.vtt') ?? false;
       return avtt == bvtt ? 0 : (avtt ? -1 : 1);
     });
     return tracks.first;
@@ -4887,15 +5037,14 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
 class CinemaCatalogConnectors {
   static final List<CinemaCatalogConnector> all =
       List<CinemaCatalogConnector>.unmodifiable(<CinemaCatalogConnector>[
-        CinemaAkwamConnector.instance,
-        CinemaDimaToonConnector.instance,
-        ...cinemaProviders
-            .where(
-              (provider) =>
-                  provider.id != 'akwam' && provider.id != 'dima-toon',
-            )
-            .map((provider) => CinemaConfiguredProviderConnector(provider)),
-      ]);
+    CinemaAkwamConnector.instance,
+    CinemaDimaToonConnector.instance,
+    ...cinemaProviders
+        .where(
+          (provider) => provider.id != 'akwam' && provider.id != 'dima-toon',
+        )
+        .map((provider) => CinemaConfiguredProviderConnector(provider)),
+  ]);
 
   static CinemaCatalogConnector? forWork(CinemaWork work) {
     for (final connector in all) {

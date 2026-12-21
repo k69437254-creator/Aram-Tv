@@ -58,6 +58,17 @@ class YacineTvService {
   static const String _savedEtagKey = 'YACINE_REMOTE_CONFIG_ETAG';
   static const String _defaultApiUrl = 'https://def11.ycnapi.com/api';
   static const String _fallbackApiUrl = 'https://deft.yacinelive.com/api';
+
+  /// كل مضيفي API المعروفين للمصدر. المضيف الواحد يموت أو يُحجب
+  /// بمنطقة دون إشعار، فلا يعتمد VIP2 على عنوان واحد أبداً: تُجرَّب
+  /// كلها بسباق متوازٍ وأول رد صالح يفوز، فوق العنوان المحفوظ
+  /// والعنوان الديناميكي من Remote Config.
+  static const List<String> knownApiUrls = <String>[
+    'https://def11.ycnapi.com/api',
+    'https://deft.yacinelive.com/api',
+    'https://def001.ycnapi.com/api',
+    'https://def.yacinelive.com/api',
+  ];
   static const String _baseKey = 'c!xZj+N9&G@Ev@vw';
   static const String _androidUserAgent =
       'Dalvik/2.1.0 (Linux; U; Android 16; RMX5061 Build/BP2A.250605.015)';
@@ -110,11 +121,18 @@ class YacineTvService {
     final data = await _fetchChannelStreams(safeId);
     final result = <YacineStream>[];
     final seen = <String>{};
+    final pending = <({
+      String uri,
+      String referer,
+      String userAgent,
+      String name,
+      Map<String, String> headers
+    })>[];
 
     for (var index = 0; index < data.length; index++) {
       final item = data[index];
-      final rawUrl = _string(item['url'])
-          .replaceAll('www.elahmad.coo', 'www.elahmad.com');
+      final rawUrl =
+          _string(item['url']).replaceAll('www.elahmad.coo', 'www.elahmad.com');
       final uri = Uri.tryParse(rawUrl);
       if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
         continue;
@@ -124,17 +142,29 @@ class YacineTvService {
       final headers = normalizeStreamHeaders(item['headers']);
       final referer = _headerValue(headers, 'referer') ?? _defaultStreamReferer;
       final userAgent = _headerValue(headers, 'user-agent') ?? _streamUserAgent;
-      final resolvedUrl = await _resolveKnownRedirect(
-        uri.toString(),
+      pending.add((
+        uri: uri.toString(),
         referer: referer,
         userAgent: userAgent,
-      );
-
+        name: _string(item['name'], fallback: 'السيرفر ${index + 1}'),
+        headers: headers,
+      ));
+    }
+    final resolvedUrls = await Future.wait(
+      pending.map(
+        (entry) => _resolveKnownRedirect(
+          entry.uri,
+          referer: entry.referer,
+          userAgent: entry.userAgent,
+        ),
+      ),
+    );
+    for (var i = 0; i < pending.length; i++) {
       result.add(
         YacineStream(
-          url: resolvedUrl,
-          name: _string(item['name'], fallback: 'السيرفر ${index + 1}'),
-          headers: Map<String, String>.unmodifiable(headers),
+          url: resolvedUrls[i],
+          name: pending[i].name,
+          headers: Map<String, String>.unmodifiable(pending[i].headers),
         ),
       );
     }
@@ -167,8 +197,7 @@ class YacineTvService {
     }
 
     final userAgent = _headerValue(headers, 'user-agent') ?? _streamUserAgent;
-    final referer =
-        _headerValue(headers, 'referer') ??
+    final referer = _headerValue(headers, 'referer') ??
         _headerValue(headers, 'referrer') ??
         _defaultStreamReferer;
     headers.removeWhere((key, _) {
@@ -180,92 +209,207 @@ class YacineTvService {
     return headers;
   }
 
-  /// Match the upstream Yacine provider's stream-list request order:
-  /// saved endpoint over HTTP, main endpoint over HTTP, then HTTPS fallback.
-  /// Catalog endpoints continue to use HTTPS through _fetchYacine.
-  /// Try HTTP first as the upstream provider does, but also try HTTPS for
-  /// each known endpoint. Some current hosts no longer accept cleartext HTTP.
-  Future<List<Map<String, dynamic>>> _fetchChannelStreams(
-    String channelId,
-  ) async {
+  /// سباق متوازٍ بين كل العناوين المعروفة والمحفوظة والديناميكية:
+  /// أول رد صالح غير فارغ يفوز ويُحفظ عنوانه. التسلسل القديم كان
+  /// يستهلك مهلة كل مضيف ميت على حدة (دقائق على 3G) ثم يفشل،
+  /// وغياب المضيف الافتراضي من مسار الكتالوج كان يترك VIP2 رهين
+  /// عنوان محفوظ ميت واحد.
+  Future<List<Map<String, dynamic>>> _fetchRaced(
+    List<String> paths, {
+    required bool tryHttp,
+  }) async {
     final savedUrl = await _getSavedApiUrl();
-    final initialBases = <String>{savedUrl, _defaultApiUrl, _fallbackApiUrl};
-    final initialEndpoints = <String>{};
-
-    // Preserve the upstream HTTP-first order while retaining HTTPS retries.
-    for (final base in initialBases) {
-      final uri = Uri.tryParse(base.trim());
-      if (uri == null || !uri.hasAuthority) continue;
-      if (uri.isScheme('https')) {
-        initialEndpoints.add(uri.replace(scheme: 'http').toString());
-        initialEndpoints.add(uri.toString());
-      } else if (uri.isScheme('http')) {
-        initialEndpoints.add(uri.toString());
-        initialEndpoints.add(uri.replace(scheme: 'https').toString());
-      }
-    }
-
-    for (final baseUrl in initialEndpoints) {
-      final data = await _executeYacineRequest(baseUrl, 'channel/$channelId');
-      if (data != null) {
-        await _saveApiUrl(
-          baseUrl.replaceFirst(
-            RegExp(r'^http://', caseSensitive: false),
-            'https://',
-          ),
-        );
-        return data;
-      }
-    }
-
+    final bases = <String>{savedUrl, ...knownApiUrls};
+    var data = await _raceBases(bases, paths, tryHttp: tryHttp);
+    if (data != null) return data;
     final dynamicUrl = await _syncDynamicApiUrl();
-    final dynamicUri = Uri.tryParse(dynamicUrl.trim());
-    if (dynamicUri != null && dynamicUri.hasAuthority) {
-      final dynamicCandidates = <String>[
-        if (dynamicUri.isScheme('https'))
-          dynamicUri.replace(scheme: 'http').toString(),
-        dynamicUri.toString(),
-        if (dynamicUri.isScheme('http'))
-          dynamicUri.replace(scheme: 'https').toString(),
-      ];
-      for (final baseUrl in dynamicCandidates.toSet()) {
-        if (initialEndpoints.contains(baseUrl)) continue;
-        final data = await _executeYacineRequest(baseUrl, 'channel/$channelId');
-        if (data != null) {
-          await _saveApiUrl(
-            baseUrl.replaceFirst(
-              RegExp(r'^http://', caseSensitive: false),
-              'https://',
-            ),
-          );
-          return data;
-        }
-      }
+    if (dynamicUrl.isNotEmpty && !bases.contains(dynamicUrl)) {
+      data = await _raceBases(
+        <String>{dynamicUrl},
+        paths,
+        tryHttp: tryHttp,
+      );
+      if (data != null) return data;
     }
-
     throw const YacineTvException(_connectionError);
   }
 
-  Future<List<Map<String, dynamic>>> _fetchYacine(String path) async {
-    final savedUrl = await _getSavedApiUrl();
-    final initial = <String>{savedUrl, _fallbackApiUrl};
-    for (final base in initial) {
-      final data = await _executeYacineRequest(base, path);
-      if (data != null) {
-        await _saveApiUrl(base);
-        return data;
+  Future<List<Map<String, dynamic>>?> _raceBases(
+    Set<String> bases,
+    List<String> paths, {
+    required bool tryHttp,
+  }) async {
+    final endpoints = <String>{};
+    for (final base in bases) {
+      final uri = Uri.tryParse(base.trim());
+      if (uri == null || !uri.hasAuthority) continue;
+      endpoints.add(uri.toString());
+      if (tryHttp) {
+        endpoints.add(
+          uri
+              .replace(scheme: uri.isScheme('https') ? 'http' : 'https')
+              .toString(),
+        );
       }
+    }
+    if (endpoints.isEmpty) return null;
+    final completer = Completer<List<Map<String, dynamic>>?>();
+    var remaining = 0;
+    var sawEmpty = false;
+    for (final baseUrl in endpoints) {
+      for (final path in paths) {
+        remaining++;
+        unawaited(() async {
+          List<Map<String, dynamic>>? data;
+          try {
+            data = await _executeYacineRequest(baseUrl, path);
+          } catch (_) {
+            data = null;
+          }
+          if (completer.isCompleted) return;
+          if (data != null && data.isNotEmpty) {
+            unawaited(
+              _saveApiUrl(
+                baseUrl.replaceFirst(
+                  RegExp(r'^http://', caseSensitive: false),
+                  'https://',
+                ),
+              ),
+            );
+            completer.complete(data);
+            return;
+          }
+          if (data != null) sawEmpty = true;
+          remaining--;
+          if (remaining == 0 && !completer.isCompleted) {
+            completer.complete(sawEmpty ? const [] : null);
+          }
+        }());
+      }
+    }
+    return completer.future;
+  }
+
+  /// كاش كتالوج دائم: عند فشل الشبكة يُعرض آخر كتالوج ناجح بدل
+  /// شاشة خطأ، والسيرفرات تُكاش ٣٠ دقيقة فقط لأن روابطها تنتهي.
+  Future<List<Map<String, dynamic>>> _fetchCached(
+    String cacheKey,
+    List<String> paths, {
+    required bool tryHttp,
+    required Duration ttl,
+  }) async {
+    try {
+      final data = await _fetchRaced(paths, tryHttp: tryHttp);
+      if (data.isNotEmpty) unawaited(_saveCatalogCache(cacheKey, data));
+      return data;
+    } catch (_) {
+      final cached = await _readCatalogCache(cacheKey, ttl);
+      if (cached != null && cached.isNotEmpty) return cached;
+      rethrow;
+    }
+  }
+
+  Future<void> _saveCatalogCache(
+    String key,
+    List<Map<String, dynamic>> data,
+  ) async {
+    try {
+      await Hive.box<dynamic>('app_settings').put(key, <String, dynamic>{
+        'at': DateTime.now().millisecondsSinceEpoch,
+        'data': data,
+      });
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>?> _readCatalogCache(
+    String key,
+    Duration ttl,
+  ) async {
+    try {
+      final raw = Hive.box<dynamic>('app_settings').get(key);
+      if (raw is! Map) return null;
+      final at = (raw['at'] as num?)?.toInt() ?? 0;
+      if (DateTime.now().millisecondsSinceEpoch - at > ttl.inMilliseconds) {
+        return null;
+      }
+      final data = raw['data'];
+      if (data is! List) return null;
+      return data
+          .whereType<Map>()
+          .map((value) => Map<String, dynamic>.from(value))
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchChannelStreams(
+    String channelId,
+  ) {
+    // صيغ مسار بديلة: غيّر المصدر مساره أكثر من مرة، فلا يموت
+    // التشغيل كله لتغيّر اسم مسار واحد.
+    return _fetchCached(
+      'VIP_CACHE_STREAMS_$channelId',
+      <String>[
+        'channel/$channelId',
+        'channels/$channelId',
+        'channel/$channelId/streams',
+      ],
+      tryHttp: true,
+      ttl: const Duration(minutes: 30),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchYacine(String path) {
+    return _fetchCached(
+      'VIP_CACHE_${path.replaceAll('/', '_')}',
+      <String>[path],
+      tryHttp: false,
+      ttl: const Duration(days: 7),
+    );
+  }
+
+  /// استخراج قائمة البيانات من صيغ رد المصدر المتغيرة: `data`
+  /// قائمة، أو خريطة فيها قائمة، أو قائمة جذرية، أو مفاتيح
+  /// channels/streams/servers/categories.
+  static List<Map<String, dynamic>>? parseDataList(dynamic payload) {
+    List<Map<String, dynamic>>? asRows(dynamic value) {
+      if (value is! List) return null;
+      return value
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList(growable: false);
     }
 
-    final dynamicUrl = await _syncDynamicApiUrl();
-    if (dynamicUrl.isNotEmpty && !initial.contains(dynamicUrl)) {
-      final data = await _executeYacineRequest(dynamicUrl, path);
-      if (data != null) {
-        await _saveApiUrl(dynamicUrl);
-        return data;
+    final root = asRows(payload);
+    if (root != null) return root;
+    if (payload is! Map) return null;
+    for (final key in const <String>[
+      'data',
+      'channels',
+      'streams',
+      'servers',
+      'categories',
+      'result',
+      'items',
+    ]) {
+      final rows = asRows(payload[key]);
+      if (rows != null) return rows;
+      final nested = payload[key];
+      if (nested is Map) {
+        for (final inner in const <String>[
+          'data',
+          'channels',
+          'streams',
+          'servers',
+          'items',
+        ]) {
+          final innerRows = asRows(nested[inner]);
+          if (innerRows != null) return innerRows;
+        }
       }
     }
-    throw const YacineTvException(_connectionError);
+    return null;
   }
 
   Future<List<Map<String, dynamic>>?> _executeYacineRequest(
@@ -278,32 +422,24 @@ class YacineTvService {
         !(base.isScheme('https') || base.isScheme('http'))) {
       return null;
     }
-    final cleanPath =
-        '${base.path.replaceAll(RegExp(r'/+$'), '')}/'
+    final cleanPath = '${base.path.replaceAll(RegExp(r'/+$'), '')}/'
         '${path.replaceFirst(RegExp(r'^/+'), '')}';
     final uri = base.replace(path: cleanPath);
     final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12)
-      ..idleTimeout = const Duration(seconds: 10);
+      ..connectionTimeout = const Duration(seconds: 8)
+      ..idleTimeout = const Duration(seconds: 8);
     try {
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 15));
+      final request =
+          await client.getUrl(uri).timeout(const Duration(seconds: 10));
       request.headers.set(HttpHeaders.userAgentHeader, 'okhttp/4.12.0');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final response = await request.close().timeout(
-        const Duration(seconds: 18),
-      );
+            const Duration(seconds: 12),
+          );
       if (response.statusCode != HttpStatus.ok) return null;
       final body = await _readResponse(response, client, _maxResponseBytes);
       final payload = decodeApiPayload(body, response.headers.value('t') ?? '');
-      if (payload is! Map) return null;
-      final rawData = payload['data'];
-      if (rawData is! List) return null;
-      return rawData
-          .whereType<Map>()
-          .map((value) => Map<String, dynamic>.from(value))
-          .toList(growable: false);
+      return parseDataList(payload);
     } catch (_) {
       return null;
     } finally {
@@ -327,8 +463,7 @@ class YacineTvService {
     }
 
     final utc = DateTime.now().toUtc();
-    final now =
-        '${utc.year.toString().padLeft(4, '0')}-'
+    final now = '${utc.year.toString().padLeft(4, '0')}-'
         '${utc.month.toString().padLeft(2, '0')}-'
         '${utc.day.toString().padLeft(2, '0')}T'
         '${utc.hour.toString().padLeft(2, '0')}:'
@@ -358,9 +493,8 @@ class YacineTvService {
       ..connectionTimeout = const Duration(seconds: 12)
       ..idleTimeout = const Duration(seconds: 10);
     try {
-      final request = await client
-          .postUrl(url)
-          .timeout(const Duration(seconds: 15));
+      final request =
+          await client.postUrl(url).timeout(const Duration(seconds: 15));
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       request.headers.set('X-Goog-Api-Key', _firebaseApiKey);
       request.headers.set('X-Android-Package', _androidPackage);
@@ -373,8 +507,8 @@ class YacineTvService {
       }
       request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close().timeout(
-        const Duration(seconds: 18),
-      );
+            const Duration(seconds: 18),
+          );
       final responseEtag = response.headers.value(HttpHeaders.etagHeader);
       if (responseEtag != null && responseEtag.isNotEmpty)
         _cachedEtag = responseEtag;
@@ -392,9 +526,8 @@ class YacineTvService {
       }
       if (decoded is Map && decoded['state'] == 'UPDATE') {
         final entries = decoded['entries'];
-        final domain = entries is Map
-            ? entries['defaults']?.toString().trim()
-            : null;
+        final domain =
+            entries is Map ? entries['defaults']?.toString().trim() : null;
         if (domain != null && domain.isNotEmpty) {
           final dynamicUrl = _normaliseRemoteDomain(domain);
           if (dynamicUrl != null) {
@@ -426,9 +559,8 @@ class YacineTvService {
       ..connectionTimeout = const Duration(seconds: 12)
       ..idleTimeout = const Duration(seconds: 10);
     try {
-      final request = await client
-          .postUrl(url)
-          .timeout(const Duration(seconds: 15));
+      final request =
+          await client.postUrl(url).timeout(const Duration(seconds: 15));
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       request.headers.set('X-Android-Package', _androidPackage);
       request.headers.set('X-Android-Cert', _androidCert);
@@ -437,8 +569,8 @@ class YacineTvService {
       request.headers.set(HttpHeaders.userAgentHeader, _androidUserAgent);
       request.add(utf8.encode(body));
       final response = await request.close().timeout(
-        const Duration(seconds: 18),
-      );
+            const Duration(seconds: 18),
+          );
       if (response.statusCode < 200 || response.statusCode >= 300) return null;
       final text = await _readResponse(response, client, 1024 * 1024);
       final decoded = jsonDecode(text);
@@ -531,9 +663,8 @@ class YacineTvService {
       ..connectionTimeout = const Duration(seconds: 8)
       ..idleTimeout = const Duration(seconds: 8);
     try {
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 8));
+      final request =
+          await client.getUrl(uri).timeout(const Duration(seconds: 8));
       request.followRedirects = false;
       request.headers.set(HttpHeaders.userAgentHeader, userAgent);
       request.headers.set(HttpHeaders.acceptHeader, '*/*');
@@ -550,8 +681,8 @@ class YacineTvService {
       request.headers.set('sec-fetch-dest', 'video');
       request.persistentConnection = false;
       final response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
+            const Duration(seconds: 8),
+          );
       final location = response.headers.value(HttpHeaders.locationHeader);
       if (location == null || location.trim().isEmpty) return rawUrl;
       final resolved = uri.resolve(location.trim());

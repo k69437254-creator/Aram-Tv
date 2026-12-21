@@ -296,8 +296,28 @@ class AssistantUnderstandingEngine {
   /// الإشارة. يرجع (النص المصحح، وصف التصحيحات).
   (String, List<String>) correct(String normalized) {
     final corrections = <String>[];
+    // عبارات متعددة الكلمات أولاً («في اي بي 2»، «ما تشتغل»).
+    var text = normalized;
+    const phrases = <String, String>{
+      'في اي بي 2': 'vip2',
+      'في اي بي': 'vip',
+      'فيب 2': 'vip2',
+      'بي ان سبورت': 'beIN SPORTS',
+      'بين سبورت': 'beIN SPORTS',
+      'ما تشتغل': 'لا تعمل',
+      'ما يشتغل': 'لا يعمل',
+      'بدون صوره': 'بلا غلاف',
+      'ماكو صوره': 'بلا غلاف',
+      'حلقات مبعثره': 'حلقات منفصله',
+    };
+    phrases.forEach((from, to) {
+      if (text.contains(from)) {
+        text = text.replaceAll(from, to);
+        corrections.add('$from ← $to');
+      }
+    });
     final out = <String>[];
-    for (final word in normalized.split(' ')) {
+    for (final word in text.split(' ')) {
       if (word.isEmpty) continue;
       final replacement = _wordFixes[word];
       if (replacement != null) {
@@ -366,6 +386,23 @@ class AssistantUnderstandingEngine {
     'الفلاش': 'فلاش',
     'فلاشش': 'فلاش',
     'flach': 'flash',
+    'فيب': 'vip',
+    'فيب2': 'vip2',
+    'فيب 2': 'vip2',
+    'في اي بي': 'vip',
+    'vip2': 'vip2',
+    'بين سبورت': 'beIN SPORTS',
+    'بي ان سبورت': 'beIN SPORTS',
+    'بين': 'beIN',
+    'ما تشتغل': 'لا تعمل',
+    'ماتشتغل': 'لا تعمل',
+    'ما يشتغل': 'لا يعمل',
+    'مايشتغل': 'لا يعمل',
+    'عطلانه': 'لا تعمل',
+    'خربانه': 'لا تعمل',
+    'بدون صوره': 'بلا غلاف',
+    'ماكو صوره': 'بلا غلاف',
+    'حلقات مبعثره': 'حلقات منفصله',
     'falsh': 'flash',
     'كارايتين': 'كراتين',
     'انيميركو': 'انمي',
