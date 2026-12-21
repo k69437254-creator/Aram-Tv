@@ -1,7 +1,9 @@
 import '../../data/local/bein_sports_channels.dart';
 import '../../data/models/models.dart';
 import '../news/football_news_service.dart';
+import '../cinema/cinema_catalog_connectors.dart';
 import '../sports/tvevents_match_service.dart';
+import 'assistant_cinema_finder.dart';
 import 'gemini_key_pool.dart';
 
 /// وجهات داخلية يستطيع المساعد نقل المستخدم إليها بزر حقيقي.
@@ -20,12 +22,20 @@ class AssistantAction {
     this.destination,
     this.channel,
     this.url,
+    this.cinemaWork,
+    this.cinemaSeason,
+    this.cinemaEpisode,
   });
 
   final String label;
   final AssistantDestination? destination;
   final Channel? channel;
   final String? url;
+
+  /// عمل سينمائي تحققنا من مصدر تشغيله؛ الزر ينقل إليه مباشرة.
+  final CinemaWork? cinemaWork;
+  final int? cinemaSeason;
+  final int? cinemaEpisode;
 }
 
 class AssistantReply {
@@ -47,12 +57,22 @@ class AssistantReply {
 /// التطبيق الحقيقية دائماً؛ وGemini (إن حُقنت مفاتيحه) يصيغ ويوسّع
 /// ضمن نفس الحقائق دون اختلاق قنوات غير موجودة.
 class AramAssistantService {
-  AramAssistantService({GeminiKeyPool? pool, TvEventsMatchService? matches})
-      : _pool = pool ?? GeminiKeyPool.instance,
-        _matches = matches ?? TvEventsMatchService();
+  AramAssistantService({
+    GeminiKeyPool? pool,
+    TvEventsMatchService? matches,
+    AssistantCinemaFinder? cinemaFinder,
+    Future<bool> Function(String url)? streamProbe,
+  })  : _pool = pool ?? GeminiKeyPool.instance,
+        _matches = matches ?? TvEventsMatchService(),
+        _cinemaFinder = cinemaFinder ?? AssistantCinemaFinder(),
+        _streamProbe = streamProbe ?? probeStreamUrl;
 
   final GeminiKeyPool _pool;
   final TvEventsMatchService _matches;
+  final AssistantCinemaFinder _cinemaFinder;
+
+  /// تحقق فعلي سريع من بث قناة قبل إرفاق زرها: لا قناة تالفة.
+  final Future<bool> Function(String url) _streamProbe;
 
   bool get hasGemini => _pool.hasKeys;
 
@@ -162,9 +182,27 @@ class AramAssistantService {
           'شغل',
           'شغّل'
         ])) {
+      final works = await _streamProbe(channel.streamUrl)
+          .timeout(const Duration(seconds: 7), onTimeout: () => false)
+          .catchError((_) => false);
+      if (!works) {
+        return AssistantReply(
+          text:
+              'قناة ${channel.name} موجودة في: رياضة ← البث المباشر ← beIN SPORTS، '
+              'لكن بثها لم يستجب عند فحصه الآن، فلم أرفق لك زراً لا يعمل. '
+              'جرّب بعد قليل أو افتح القسم واختر قناة أخرى.',
+          actions: const <AssistantAction>[
+            AssistantAction(
+              label: 'قسم beIN SPORTS',
+              destination: AssistantDestination.sportsLive,
+            ),
+          ],
+        );
+      }
       return AssistantReply(
         text:
-            'قناة ${channel.name} موجودة في: رياضة ← البث المباشر ← beIN SPORTS.\n'
+            'قناة ${channel.name} موجودة في: رياضة ← البث المباشر ← beIN SPORTS، '
+            'وتحققّت من بثها الآن وهو يعمل.\n'
             'اضغط الزر وسأنقلك إليها مباشرة.',
         actions: <AssistantAction>[
           AssistantAction(label: 'فتح ${channel.name}', channel: channel),
@@ -189,6 +227,12 @@ class AramAssistantService {
           'channel'
         ])) {
       return _matchChannelReply(team);
+    }
+
+    // فيلم/مسلسل/أنمي/حلقة محددة: بحث ضبابي وتحقق من المصدر ثم زر.
+    final cinemaRequest = _cinemaFinder.parse(q);
+    if (cinemaRequest != null) {
+      return _cinemaReply(cinemaRequest);
     }
 
     // إرشاد لأقسام التطبيق.
@@ -262,12 +306,36 @@ class AramAssistantService {
           ],
         );
       }
+      Channel? working;
+      for (final candidate in available.take(4)) {
+        final ok = await _streamProbe(candidate.streamUrl)
+            .timeout(const Duration(seconds: 7), onTimeout: () => false)
+            .catchError((_) => false);
+        if (ok) {
+          working = candidate;
+          break;
+        }
+      }
+      if (working == null) {
+        return AssistantReply(
+          text:
+              'مباراة ${match.homeTeam} × ${match.awayTeam} (${match.league}) '
+              'الساعة $when، وقناتها في التطبيق ${available.first.name}، '
+              'لكن بثها لم يستجب عند فحصه الآن فلم أرفق زراً لا يعمل.',
+          actions: const <AssistantAction>[
+            AssistantAction(
+              label: 'جدول المباريات',
+              destination: AssistantDestination.matchSchedule,
+            ),
+          ],
+        );
+      }
       return AssistantReply(
         text: 'مباراة ${match.homeTeam} × ${match.awayTeam} (${match.league}) '
-            'الساعة $when، وتنقلها داخل التطبيق قناة ${available.first.name}.',
+            'الساعة $when، وتنقلها داخل التطبيق قناة ${working.name} '
+            '(تحققت من بثها الآن).',
         actions: <AssistantAction>[
-          AssistantAction(
-              label: 'فتح ${available.first.name}', channel: available.first),
+          AssistantAction(label: 'فتح ${working.name}', channel: working),
           const AssistantAction(
             label: 'جدول المباريات',
             destination: AssistantDestination.matchSchedule,
@@ -285,6 +353,58 @@ class AramAssistantService {
         ],
       );
     }
+  }
+
+  Future<AssistantReply> _cinemaReply(CinemaRequest request) async {
+    final result = await _cinemaFinder.find(request);
+    final work = result.work;
+    if (work != null) {
+      final where = <String>[
+        if (result.season != null) 'الموسم ${result.season}',
+        if (result.episode != null) 'الحلقة ${result.episode}',
+      ].join('، ');
+      return AssistantReply(
+        text: 'وجدت «${work.displayTitle}»${where.isEmpty ? '' : ' ($where)'} '
+            'في التطبيق، وتحققت من مصدر تشغيله الآن وهو يعمل. '
+            'اضغط العلامة وسأنقلك إليه مباشرة.',
+        actions: <AssistantAction>[
+          AssistantAction(
+            label: 'فتح ${work.displayTitle}',
+            cinemaWork: work,
+            cinemaSeason: result.season,
+            cinemaEpisode: result.episode,
+          ),
+          const AssistantAction(
+            label: 'السينما',
+            destination: AssistantDestination.cinema,
+          ),
+        ],
+      );
+    }
+    if (result.brokenTitle != null) {
+      return AssistantReply(
+        text: 'وجدت «${result.brokenTitle}» في التطبيق، لكن مصدر تشغيله '
+            'لم يعمل عند فحصه الآن ولم أجد بديلاً عاملاً، فلم أرفق لك '
+            'رابطاً تالفاً. جرّب لاحقاً أو ابحث في السينما عن عمل آخر.',
+        actions: const <AssistantAction>[
+          AssistantAction(
+            label: 'فتح السينما',
+            destination: AssistantDestination.cinema,
+          ),
+        ],
+      );
+    }
+    return AssistantReply(
+      text: 'بحثت في أفلام ومسلسلات وأنمي التطبيق عن «${request.title}» '
+          'ولم أجده حالياً. تأكد من الاسم أو جرّب اسماً آخر، '
+          'وأنا أفهم الأخطاء الإملائية بالعربية والإنجليزية.',
+      actions: const <AssistantAction>[
+        AssistantAction(
+          label: 'فتح السينما',
+          destination: AssistantDestination.cinema,
+        ),
+      ],
+    );
   }
 
   AssistantReply? _sectionReply(String lower) {

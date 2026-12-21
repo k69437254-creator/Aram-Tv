@@ -13,8 +13,17 @@ import '../widgets/web_stream_resolver_screen.dart';
 import 'cinema_player_screen.dart';
 
 class CinemaDetailsScreen extends StatefulWidget {
-  const CinemaDetailsScreen({super.key, required this.work});
+  const CinemaDetailsScreen({
+    super.key,
+    required this.work,
+    this.initialSeason,
+    this.initialEpisode,
+  });
   final CinemaWork work;
+
+  /// موسم/حلقة طلبها المستخدم من المساعد: تُفتح الصفحة عليها مباشرة.
+  final int? initialSeason;
+  final int? initialEpisode;
 
   @override
   State<CinemaDetailsScreen> createState() => _CinemaDetailsScreenState();
@@ -99,6 +108,12 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
             );
       }
       if (!mounted || generation != _loadGeneration) return;
+      final wantedSeason = widget.initialSeason;
+      if (wantedSeason != null) {
+        final index = details.seasons
+            .indexWhere((season) => season.number == wantedSeason);
+        if (index >= 0) _selectedSeason = index;
+      }
       setState(() {
         _connector = connector;
         _details = details;
@@ -972,7 +987,16 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 onTap: _resolving ? null : () => _play(episode),
                 child: Container(
                   padding: const EdgeInsets.all(13),
-                  decoration: Golden.card(radius: 18),
+                  decoration: widget.initialEpisode != null &&
+                          episode.number == widget.initialEpisode &&
+                          (widget.initialSeason == null ||
+                              episode.season == widget.initialSeason)
+                      ? BoxDecoration(
+                          color: Golden.gold.withOpacity(0.14),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Golden.gold, width: 1.6),
+                        )
+                      : Golden.card(radius: 18),
                   child: Row(
                     children: <Widget>[
                       Container(

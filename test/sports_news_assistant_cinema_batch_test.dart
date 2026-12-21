@@ -71,7 +71,8 @@ void main() {
 
   group('assistant local catalog', () {
     test('guides to beIN SPORTS 1 with a real channel action', () async {
-      final reply = await AramAssistantService().ask('أين أجد beIN SPORTS 1؟');
+      final reply = await AramAssistantService(streamProbe: (_) async => true)
+          .ask('أين أجد beIN SPORTS 1؟');
       expect(reply.text, contains('رياضة'));
       expect(reply.actions.first.channel?.name, 'beIN SPORTS 1');
     });

@@ -8,6 +8,7 @@ import '../../core/theme/golden_design.dart';
 import '../../data/models/models.dart';
 import '../../services/assistant/aram_assistant_service.dart';
 import '../bein_sports_screen.dart';
+import '../cinema/cinema_details_screen.dart';
 import '../phone/player/phone_player_screen.dart';
 
 /// قسم المساعد: محادثة مع Aram مربوطة بالتطبيق كله.
@@ -116,6 +117,19 @@ class _AramAssistantScreenState extends State<AramAssistantScreen> {
   }
 
   void _runAction(AssistantAction action) {
+    final work = action.cinemaWork;
+    if (work != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CinemaDetailsScreen(
+            work: work,
+            initialSeason: action.cinemaSeason,
+            initialEpisode: action.cinemaEpisode,
+          ),
+        ),
+      );
+      return;
+    }
     final channel = action.channel;
     if (channel != null) {
       _openChannel(channel);
