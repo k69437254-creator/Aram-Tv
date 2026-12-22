@@ -53,11 +53,10 @@ New version: **v1.0.28+36**.
 ## Verification
 
 - Dart analysis: no errors in `lib` (pre-existing info/warnings only).
-- Full local test suite: 724 passed with the 3 intentional behaviour
-  changes above initially failing their old expectations; after
-  updating the cache expectation and keeping social replies local,
-  the three affected files pass fully (68 tests), including 10 new
-  batch-35 tests.
+- Full local test suite: **727 passed, 0 failed** (10 new batch-35
+  tests), after updating one old cache expectation to the new
+  no-canned-cache behaviour and keeping short social replies local
+  for quota discipline.
 - CI on the exact new head: see the delivery report for the run link
   and artifact size as actually observed; nothing is claimed beyond
   what the run page showed.
