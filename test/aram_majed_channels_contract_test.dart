@@ -38,14 +38,16 @@ void main() {
     expect(hub, contains('BeinSportsScreen(isTv: widget.isTv)'));
     expect(hub, contains('VipScreen(isTv: widget.isTv, onExit: _returnToHub)'));
 
-    final aramIndex = hub.indexOf("title: 'قنوات آرام'");
-    final openIndex = hub.indexOf("title: 'القنوات المفتوحة'");
     final beinIndex = hub.indexOf("title: 'beIN SPORTS'");
+    final vip3Index = hub.indexOf("title: 'VIP3'");
+    final openIndex = hub.indexOf("title: 'القنوات المفتوحة'");
+    final aramIndex = hub.indexOf("title: 'قنوات آرام'");
     final vipIndex = hub.indexOf("title: 'VIP2'");
-    expect(aramIndex, greaterThanOrEqualTo(0));
-    expect(openIndex, greaterThan(aramIndex));
-    expect(beinIndex, greaterThan(openIndex));
-    expect(vipIndex, greaterThan(beinIndex));
+    expect(beinIndex, greaterThanOrEqualTo(0));
+    expect(vip3Index, greaterThan(beinIndex));
+    expect(openIndex, greaterThan(vip3Index));
+    expect(aramIndex, greaterThan(openIndex));
+    expect(vipIndex, greaterThan(aramIndex));
 
     expect(sourcePicker, contains('المصدر الأول'));
     expect(sourcePicker, contains('المصدر الثاني'));

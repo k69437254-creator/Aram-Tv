@@ -48,19 +48,9 @@ class LiveBroadcastScreen extends StatefulWidget {
 class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
   _BroadcastDestination? _selectedDestination;
 
+  // الصدارة لـbeIN SPORTS وVIP3، و«قنوات آرام» وVIP2 المقفلتان
+  // في الأسفل جداً مع بقاء قفلهما ورسالته دون حذف محتواهما.
   static const _sections = <_BroadcastSectionInfo>[
-    _BroadcastSectionInfo(
-      destination: _BroadcastDestination.aramChannels,
-      title: 'قنوات آرام',
-      subtitle: 'المباريات ومصادر البث الخاصة بآرام',
-      icon: Icons.live_tv_rounded,
-    ),
-    _BroadcastSectionInfo(
-      destination: _BroadcastDestination.openChannels,
-      title: 'القنوات المفتوحة',
-      subtitle: 'تصفّح مكتبة القنوات المتاحة',
-      icon: Icons.live_tv_rounded,
-    ),
     _BroadcastSectionInfo(
       destination: _BroadcastDestination.beinSports,
       title: 'beIN SPORTS',
@@ -68,9 +58,15 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
-      destination: _BroadcastDestination.vip,
-      title: 'VIP2',
+      destination: _BroadcastDestination.oscarTv,
+      title: 'VIP3',
       subtitle: 'قنوات مباشرة وسيرفراتها',
+      icon: Icons.live_tv_rounded,
+    ),
+    _BroadcastSectionInfo(
+      destination: _BroadcastDestination.openChannels,
+      title: 'القنوات المفتوحة',
+      subtitle: 'تصفّح مكتبة القنوات المتاحة',
       icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
@@ -86,8 +82,14 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       icon: Icons.live_tv_rounded,
     ),
     _BroadcastSectionInfo(
-      destination: _BroadcastDestination.oscarTv,
-      title: 'VIP3',
+      destination: _BroadcastDestination.aramChannels,
+      title: 'قنوات آرام',
+      subtitle: 'المباريات ومصادر البث الخاصة بآرام',
+      icon: Icons.live_tv_rounded,
+    ),
+    _BroadcastSectionInfo(
+      destination: _BroadcastDestination.vip,
+      title: 'VIP2',
       subtitle: 'قنوات مباشرة وسيرفراتها',
       icon: Icons.live_tv_rounded,
     ),
@@ -208,8 +210,8 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
                   borderRadius: BorderRadius.circular(20),
                   side: BorderSide(color: Golden.gold.withOpacity(0.55)),
                 ),
-                icon: Icon(Icons.lock_rounded,
-                    color: Golden.goldLight, size: 34),
+                icon:
+                    Icon(Icons.lock_rounded, color: Golden.goldLight, size: 34),
                 content: const Text(
                   'تم قفل هذا القسم مؤقتًا من قبل المطور لغرض الصيانة، يُفتح لاحقًا',
                   textAlign: TextAlign.center,

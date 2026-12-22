@@ -55,7 +55,7 @@ void main() {
     expect(tv, isNot(contains("label: 'جديدي'")));
   });
 
-  test('Shabakaty absolute in anime, 70 percent in films/series', () {
+  test('Shabakaty 100 percent first in films/series/anime', () {
     final works = <CinemaWork>[
       for (var i = 0; i < 10; i++)
         work('Other $i', provider: 'akwam', category: CinemaCategory.movie),
@@ -65,7 +65,7 @@ void main() {
     ];
     final films = orderCinemaWorks(works, category: CinemaCategory.movie);
     final firstTen = films.take(10).where(isShabakatyWork).length;
-    expect(firstTen, 7);
+    expect(firstTen, 10);
     final anime = orderCinemaWorks(works, category: CinemaCategory.anime);
     expect(anime.take(10).every(isShabakatyWork), isTrue);
   });

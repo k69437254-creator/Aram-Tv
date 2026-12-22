@@ -29,9 +29,13 @@ typedef CinemaConnectorsFor = List<CinemaCatalogConnector> Function(
 );
 
 class _CatalogCacheEntry {
-  const _CatalogCacheEntry(this.at, this.works);
+  const _CatalogCacheEntry(this.at, this.works, {this.shortLived = false});
   final DateTime at;
   final List<CinemaWork> works;
+
+  /// قائمة وصلت بلا شبكتي (فشل/مهلة جلبه): عمرها قصير فلا تُحبس
+  /// السينما 30 دقيقة بلا مصدرها الأول، ويُعاد جلبه سريعاً.
+  final bool shortLived;
 }
 
 class _CatalogJob {
@@ -104,7 +108,8 @@ class CinemaCatalogLoader {
         maxConcurrent: 12,
         connectorTimeout: const Duration(seconds: 6),
         connectorsFor: (category) => CinemaCatalogConnectors.forCategory(
-          category, providerIds: ids.toSet(),
+          category,
+          providerIds: ids.toSet(),
         ),
       ),
     );
@@ -127,7 +132,7 @@ class CinemaCatalogLoader {
   int _running = 0;
   int _sequence = 0;
 
-  String _key(CinemaCategory category, int page) => '${category.name}|$page';
+  String _key(CinemaCategory category, int page) => 'v2|${category.name}|$page';
 
   /// أعمال مكاشة لقسم/صفحة إن وجدت، حتى لو قدمت: للعرض الفوري
   /// أثناء تحديث خلفي بدل شاشة فارغة.
@@ -135,7 +140,8 @@ class CinemaCatalogLoader {
       _cache[_key(category, page)]?.works;
 
   bool _isFresh(_CatalogCacheEntry entry) {
-    final ttl = entry.works.isEmpty ? emptyCacheTtl : cacheTtl;
+    final ttl =
+        entry.works.isEmpty || entry.shortLived ? emptyCacheTtl : cacheTtl;
     return _now().difference(entry.at) < ttl;
   }
 
@@ -217,8 +223,7 @@ class CinemaCatalogLoader {
     // الكاش، والقسم المعروض يرقّي مهمته فوقها دائماً.
     await Future.wait(<Future<void>>[
       for (final category in categories)
-        load(category, background: true).then<void>((_) {},
-            onError: (_) {}),
+        load(category, background: true).then<void>((_) {}, onError: (_) {}),
     ]);
   }
 
@@ -286,6 +291,10 @@ class CinemaCatalogLoader {
       final byPriority =
           (a.job.background ? 1 : 0).compareTo(b.job.background ? 1 : 0);
       if (byPriority != 0) return byPriority;
+      // شبكتي أول مهمة جلب دائماً حتى لا يزاحمه الجلب المسبق.
+      final aShab = a.job.connectors[a.index].id == shabakatyProviderId ? 0 : 1;
+      final bShab = b.job.connectors[b.index].id == shabakatyProviderId ? 0 : 1;
+      if (aShab != bShab) return aShab.compareTo(bShab);
       final byJob = a.job.sequence.compareTo(b.job.sequence);
       if (byJob != 0) return byJob;
       return a.index.compareTo(b.index);
@@ -302,10 +311,11 @@ class CinemaCatalogLoader {
     List<CinemaWork> works;
     final connector = job.connectors[task.index];
     try {
-      works = await connector
-          .browse(job.category, page: job.page)
-          .timeout(
-            isExperimentalCinemaProvider(connector.id)
+      works = await connector.browse(job.category, page: job.page).timeout(
+            // شبكتي طلبه الداخلي مهلته 12 ثانية؛ قطع المحمّل عند 6
+            // كان يقتله على 3G قبل اكتماله فيختفي من السينما.
+            connector.id == shabakatyProviderId ||
+                    isExperimentalCinemaProvider(connector.id)
                 ? const Duration(seconds: 14)
                 : connectorTimeout,
             onTimeout: () => const <CinemaWork>[],
@@ -336,7 +346,12 @@ class CinemaCatalogLoader {
       // تحديث فاشل كلياً لا يمسح كاشاً صالحاً أقدم.
       final previous = _cache[job.key];
       if (merged.isNotEmpty || previous == null || previous.works.isEmpty) {
-        _cache[job.key] = _CatalogCacheEntry(_now(), merged);
+        final shabakatyIndex = job.connectors
+            .indexWhere((connector) => connector.id == shabakatyProviderId);
+        final shabakatyMissing = shabakatyIndex >= 0 &&
+            (job.results[shabakatyIndex]?.isEmpty ?? true);
+        _cache[job.key] =
+            _CatalogCacheEntry(_now(), merged, shortLived: shabakatyMissing);
       }
       _jobs.remove(job.key);
       if (!job.completer.isCompleted) job.completer.complete(merged);

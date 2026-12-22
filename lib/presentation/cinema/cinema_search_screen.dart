@@ -131,7 +131,8 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         List<CinemaWork> works;
         try {
           works = await connector.search(variant, category, page: page).timeout(
-                isExperimentalCinemaProvider(connector.id)
+                connector.id == shabakatyProviderId ||
+                        isExperimentalCinemaProvider(connector.id)
                     ? const Duration(seconds: 15)
                     : const Duration(seconds: 6),
                 onTimeout: () => const <CinemaWork>[],
@@ -155,9 +156,9 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     return out;
   }
 
-  /// الأقرب للمقصود أولاً: تشابه العنوان مع ما كتبه المستخدم
-  /// (عربياً أو إنجليزياً أو بخطأ إملائي) يقدّم العمل المقصود،
-  /// وترتيب الصحة/شبكتي يبقى حكماً عند تساوي القرب.
+  /// شبكتي أولاً 100% في البحث أيضاً، ثم الأقرب للمقصود بتشابه
+  /// العنوان (عربياً أو إنجليزياً أو بخطأ إملائي)، وأنمي سلاير
+  /// أخيراً دائماً.
   List<CinemaWork> _rankForQuery(List<CinemaWork> works, String term) {
     final scored = <(int, double, CinemaWork)>[
       for (var i = 0; i < works.length; i++)
@@ -173,6 +174,9 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       final slayer = (isAnimeSlayerWork(a.$3) ? 1 : 0)
           .compareTo(isAnimeSlayerWork(b.$3) ? 1 : 0);
       if (slayer != 0) return slayer;
+      final shabakaty = (isShabakatyWork(b.$3) ? 1 : 0)
+          .compareTo(isShabakatyWork(a.$3) ? 1 : 0);
+      if (shabakaty != 0) return shabakaty;
       final byScore = b.$2.compareTo(a.$2);
       return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
     });
@@ -351,7 +355,8 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
                     },
                     style: const TextStyle(color: Golden.text, fontSize: 15),
                     decoration: InputDecoration(
-                      hintText: 'ابحث بالعربية أو الإنجليزية عن فيلم أو مسلسل أو أنمي',
+                      hintText:
+                          'ابحث بالعربية أو الإنجليزية عن فيلم أو مسلسل أو أنمي',
                       hintStyle: const TextStyle(color: Golden.faint),
                       prefixIcon: const Icon(
                         Icons.search_rounded,

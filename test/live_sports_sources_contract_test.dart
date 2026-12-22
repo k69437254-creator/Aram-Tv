@@ -38,21 +38,21 @@ void main() {
         ),
       );
 
-      // Keep the existing four sections and their order stable.
-      final aram = hub.indexOf("title: 'قنوات آرام'");
-      final open = hub.indexOf("title: 'القنوات المفتوحة'");
+      // beIN SPORTS وVIP3 في الصدارة، والمقفلتان في الأسفل جداً.
       final bein = hub.indexOf("title: 'beIN SPORTS'");
-      final vip2 = hub.indexOf("title: 'VIP2'");
+      final vip3 = hub.indexOf("title: 'VIP3'");
+      final open = hub.indexOf("title: 'القنوات المفتوحة'");
       final flash = hub.indexOf("title: 'Flash'");
       final arabSports = hub.indexOf("title: 'قنوات رياضية عربية'");
-      final vip3 = hub.indexOf("title: 'VIP3'");
-      expect(aram, greaterThanOrEqualTo(0));
-      expect(open, greaterThan(aram));
-      expect(bein, greaterThan(open));
-      expect(vip2, greaterThan(bein));
-      expect(flash, greaterThan(vip2));
+      final aram = hub.indexOf("title: 'قنوات آرام'");
+      final vip2 = hub.indexOf("title: 'VIP2'");
+      expect(bein, greaterThanOrEqualTo(0));
+      expect(vip3, greaterThan(bein));
+      expect(open, greaterThan(vip3));
+      expect(flash, greaterThan(open));
       expect(arabSports, greaterThan(flash));
-      expect(vip3, greaterThan(arabSports));
+      expect(aram, greaterThan(arabSports));
+      expect(vip2, greaterThan(aram));
     },
   );
 

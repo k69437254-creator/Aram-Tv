@@ -729,8 +729,7 @@ class AssistantCinemaFinder {
       final key = normalizeTitle(entry.key);
       // المعنى داخل جملة أطول: «انمي هجوم العمالقة الموسم الرابع»
       // يحتوي الاسم الشائع فيُعرف باسمه الأصلي.
-      if (key.length >= 4 &&
-          (base.contains(key) || key.contains(base))) {
+      if (key.length >= 4 && (base.contains(key) || key.contains(base))) {
         forms.add('${entry.value}$suffix');
         continue;
       }
@@ -886,7 +885,7 @@ class AssistantCinemaFinder {
       final jobs = <Future<List<CinemaWork>>>[
         for (final category in categories)
           _search(variant, category)
-              .timeout(const Duration(seconds: 9),
+              .timeout(const Duration(seconds: 16),
                   onTimeout: () => const <CinemaWork>[])
               .catchError((_) => const <CinemaWork>[]),
       ];
@@ -916,7 +915,13 @@ class AssistantCinemaFinder {
     final ranked = scored.values.toList()
       ..sort((a, b) {
         final score = b.$2.compareTo(a.$2);
-        if (score != 0 && (a.$2 - b.$2).abs() > 0.02) return score;
+        // نسخة شبكتي من العمل المطلوب بعينه تُرسل أولاً دائماً،
+        // وإن تعطلت نسختها بعد التحقق تُجرَّب النسخ الأخرى.
+        final bothStrict = isStrictTitleMatch(request.title, a.$1.title) &&
+            isStrictTitleMatch(request.title, b.$1.title);
+        if (!bothStrict && score != 0 && (a.$2 - b.$2).abs() > 0.02) {
+          return score;
+        }
         final shabakaty = (isShabakatyWork(b.$1) ? 1 : 0)
             .compareTo(isShabakatyWork(a.$1) ? 1 : 0);
         if (shabakaty != 0) return shabakaty;
@@ -1021,17 +1026,20 @@ class AssistantCinemaFinder {
     if (genreTerms.isNotEmpty && matching.isEmpty) {
       return const CinemaFindResult(genreUnavailable: true);
     }
-    // ترشيح شبكتي أولاً بشرط عمل رابطه، ثم بقية المصادر؛ وداخل
-    // كل مجموعة التقييم ثم البوستر ثم السنة.
+    // ترشيح شبكتي أولاً 100% بشرط عمل رابطه، ثم بقية المصادر
+    // بطبقات الصحة؛ وداخل كل مجموعة التقييم ثم البوستر ثم السنة.
+    // أنمي سلاير أخيراً في ترشيح الأنمي.
     final ranked = (genreTerms.isEmpty ? works : matching)
       ..sort((a, b) {
-        // الشغال المثبت أولاً وغير الشغال آخراً حتى في الترشيح.
-        final tier = CinemaHealthRegistry.tierOf(a)
-            .compareTo(CinemaHealthRegistry.tierOf(b));
-        if (tier != 0) return tier;
+        final slayer = (isAnimeSlayerWork(a) ? 1 : 0)
+            .compareTo(isAnimeSlayerWork(b) ? 1 : 0);
+        if (slayer != 0) return slayer;
         final shabakaty =
             (isShabakatyWork(b) ? 1 : 0).compareTo(isShabakatyWork(a) ? 1 : 0);
         if (shabakaty != 0) return shabakaty;
+        final tier = CinemaHealthRegistry.tierOf(a)
+            .compareTo(CinemaHealthRegistry.tierOf(b));
+        if (tier != 0) return tier;
         final rating = (b.rating ?? 0).compareTo(a.rating ?? 0);
         if (rating != 0) return rating;
         final poster = ((b.posterUrl ?? '').isNotEmpty ? 1 : 0)
@@ -1046,7 +1054,7 @@ class AssistantCinemaFinder {
     var checkedOthers = 0;
     for (final work in ranked) {
       if (isShabakatyWork(work)) {
-        if (checkedShabakaty >= 6) continue;
+        if (checkedShabakaty >= 10) continue;
       } else if (checkedOthers >= 6) {
         continue;
       }
@@ -1111,7 +1119,10 @@ class AssistantCinemaFinder {
         for (final connector in batch)
           connector
               .search(query, category)
-              .timeout(const Duration(seconds: 8),
+              .timeout(
+                  connector.id == shabakatyProviderId
+                      ? const Duration(seconds: 14)
+                      : const Duration(seconds: 8),
                   onTimeout: () => const <CinemaWork>[])
               .catchError((_) => const <CinemaWork>[]),
       ]);

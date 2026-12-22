@@ -30,8 +30,16 @@ bool isAllowedCinemaWorkUrl(String rawUrl, String providerId) {
   if (!isExperimentalCinemaProvider(providerId)) return false;
   if (!RegExp(r'^[a-z][a-z0-9+.-]*$').hasMatch(scheme)) return false;
   const blocked = <String>{
-    'javascript', 'data', 'file', 'content', 'intent',
-    'ftp', 'ws', 'wss', 'http', 'https',
+    'javascript',
+    'data',
+    'file',
+    'content',
+    'intent',
+    'ftp',
+    'ws',
+    'wss',
+    'http',
+    'https',
   };
   if (blocked.contains(scheme)) return false;
   if (uri.host.isEmpty && uri.path.isEmpty) return false;
@@ -154,7 +162,7 @@ const String shabakatyProviderId = 'cinemana';
 bool isShabakatyWork(CinemaWork work) => work.providerId == shabakatyProviderId;
 
 /// أنمي سلاير غالباً لا يعمل كما ينبغي: نتائجه في الأخير دائماً،
-/// بعد شبكتي (أولوية مطلقة في الأنمي) وباقي الموصلات الشغالة.
+/// بعد شبكتي (أولوية 100% في كل الأقسام) وباقي الموصلات الشغالة.
 bool isAnimeSlayerWork(CinemaWork work) => work.providerId == 'animeslayer';
 
 /// ترويسات عرض الغلاف: بعض المصادر تحجب الربط الساخن بلا Referer.
@@ -175,7 +183,6 @@ List<CinemaWork> prioritizeShabakatyWorks(Iterable<CinemaWork> works) {
   return <CinemaWork>[...shabakaty, ...others];
 }
 
-
 /// نظام صحة ذكي للموصلات والمحتوى: كل نجاح/فشل فعلي (تصفح موصّل،
 /// فتح تفاصيل، استخراج تشغيل، تحقق مساعد) يُسجَّل بنتيجة ووقت،
 /// فيتقدم الشغال الصحيح وينزل غير الشغال لنهاية القائمة جداً في
@@ -191,15 +198,28 @@ class CinemaHealthRegistry {
   static bool _loadStarted = false;
   static Box<dynamic>? _box;
 
-  static String _workKey(CinemaWork work) =>
-      'w|${work.providerId}|${work.url}';
+  static String _workKey(CinemaWork work) => 'w|${work.providerId}|${work.url}';
   static String _providerKey(String providerId) => 'p|$providerId';
 
   static Future<void> ensureLoaded() async {
     if (_loadStarted) return;
     _loadStarted = true;
     try {
-      _box = await Hive.openBox<dynamic>('cinema_health_v1');
+      _box = await Hive.openBox<dynamic>('cinema_health_v2');
+      if (_box!.isEmpty) {
+        // ترحيل من v1 مع تصفير نقاط شبكتي: مهلة المحمّل القديمة
+        // (6 ثوانٍ) كانت تقطع جلبه فتُسجَّل فشلاً وتدفنه آخر
+        // القائمة؛ نقاطه القديمة غير عادلة فلا تُرحَّل أبداً.
+        final legacy = await Hive.openBox<dynamic>('cinema_health_v1');
+        for (final key in legacy.keys) {
+          final name = key.toString();
+          if (name == 'p|$shabakatyProviderId' ||
+              name.startsWith('w|$shabakatyProviderId|')) {
+            continue;
+          }
+          await _box!.put(key, legacy.get(key));
+        }
+      }
       for (final key in _box!.keys) {
         final value = _box!.get(key);
         if (value is! Map) continue;
@@ -230,24 +250,33 @@ class CinemaHealthRegistry {
     score = (score + delta).clamp(-6, 6).toDouble();
     map[key] = score;
     _updatedAt[key] = now;
-    unawaited(() async {
-      try {
-        _box ??= await Hive.openBox<dynamic>('cinema_health_v1');
-        await _box!.put(key, <String, dynamic>{
-          's': score,
-          't': now.toIso8601String(),
-        });
-      } catch (_) {}
-    }());
+    // الحفظ فقط إن كان الصندوق مفتوحاً من ensureLoaded؛ فتحه هنا
+    // قبل تهيئة Hive يرمي خطأ غير مُعالج داخل Hive نفسه.
+    final box = _box;
+    if (box != null) {
+      unawaited(() async {
+        try {
+          await box.put(key, <String, dynamic>{
+            's': score,
+            't': now.toIso8601String(),
+          });
+        } catch (_) {}
+      }());
+    }
   }
 
-  static void recordProvider(String providerId, {required bool success}) =>
-      _record(_providerScore, _providerKey(providerId), success ? 1 : -1.5);
+  static void recordProvider(String providerId, {required bool success}) {
+    // شبكتي مستثنى من عقوبة الصحة: أولويته 100% في كل الأقسام،
+    // وفشل جلب مؤقت (شبكة/مهلة) لا يدفن مصدره آخر القائمة.
+    if (providerId == shabakatyProviderId && !success) return;
+    _record(_providerScore, _providerKey(providerId), success ? 1 : -1.5);
+  }
 
   static void recordWork(CinemaWork work, {required bool success}) {
     _record(_workScore, _workKey(work), success ? 2 : -2.5);
-    _record(_providerScore, _providerKey(work.providerId),
-        success ? 0.5 : -0.5);
+    if (work.providerId == shabakatyProviderId && !success) return;
+    _record(
+        _providerScore, _providerKey(work.providerId), success ? 0.5 : -0.5);
   }
 
   /// 0 شغال مثبت، 1 غير معروف بعد، 2 غير شغال (آخر القائمة جداً).
@@ -255,6 +284,7 @@ class CinemaHealthRegistry {
     final workScore = _workScore[_workKey(work)] ?? 0;
     if (workScore <= -2) return 2;
     if (workScore >= 2) return 0;
+    if (isShabakatyWork(work)) return 1;
     final providerScore = _providerScore[_providerKey(work.providerId)] ?? 0;
     if (providerScore <= -3) return 2;
     if (providerScore >= 2) return 0;
@@ -351,8 +381,7 @@ String smartCinemaWorkTitle(CinemaWork work) {
     workTitleFromUrl(work.url),
     workTitleFromPosterUrl(work.posterUrl),
   ]) {
-    if (candidate.length >= 2 &&
-        !isGenericCinemaCollectionTitle(candidate)) {
+    if (candidate.length >= 2 && !isGenericCinemaCollectionTitle(candidate)) {
       return candidate;
     }
   }
@@ -413,68 +442,36 @@ Future<CinemaDetails?> _fetchWorkDetailsForTitle(CinemaWork work) async {
   }
   final connector = CinemaCatalogConnectors.forWork(work);
   if (connector == null) return null;
-  return connector
-      .details(work)
-      .timeout(const Duration(seconds: 8), onTimeout: () => throw TimeoutException('title'));
+  return connector.details(work).timeout(const Duration(seconds: 8),
+      onTimeout: () => throw TimeoutException('title'));
 }
 
-/// أولوية شبكتي: مطلقة في الأنمي (كل محتواها أولاً)، و70% في الأفلام
-/// والمسلسلات بتشابك 7:3 يحفظ الترتيب الداخلي لكل مجموعة. بلا فئة
-/// معروفة تبقى الأولوية المطلقة (سلوك سابق للمفضلة/المساعد).
+/// أولوية شبكتي 100% في كل الأقسام (أفلام/مسلسلات/أنمي) والبحث:
+/// كل محتواه أولاً قبل أي مصدر آخر وقبل طبقات الصحة، فلا يدفنه
+/// نظام الصحة مهما كانت نقاط غيره. داخل كتلة شبكتي نفسها يتقدم
+/// الشغال المثبت ويتأخر عمله المكسور بعينه، ثم بقية المصادر
+/// بطبقات الصحة (شغال مثبت ← غير معروف ← غير شغال آخراً جداً)،
+/// وأنمي سلاير أخيراً جداً في الأنمي.
 List<CinemaWork> orderCinemaWorks(
   Iterable<CinemaWork> works, {
   CinemaCategory? category,
 }) {
-  // الشغال المثبت أولاً، ثم غير المعروف، وغير الشغال نهاية القائمة
-  // جداً؛ وداخل كل طبقة أولوية شبكتي كما هي (مطلقة أنمي، 70% غيره).
+  final shabakatyTiers = <int, List<CinemaWork>>{0: [], 1: [], 2: []};
   final tiers = <int, List<CinemaWork>>{0: [], 1: [], 2: []};
   final slayerLast = <CinemaWork>[];
   for (final work in works) {
-    // أنمي سلاير أخيراً جداً في نتائج الأنمي مهما كانت صحته.
     if (category == CinemaCategory.anime && isAnimeSlayerWork(work)) {
       slayerLast.add(work);
       continue;
     }
-    tiers[CinemaHealthRegistry.tierOf(work)]!.add(work);
+    final tier = CinemaHealthRegistry.tierOf(work);
+    (isShabakatyWork(work) ? shabakatyTiers : tiers)[tier]!.add(work);
   }
   return <CinemaWork>[
-    for (final tier in const [0, 1, 2])
-      ..._orderByShabakaty(tiers[tier]!, category: category),
+    for (final tier in const [0, 1, 2]) ...shabakatyTiers[tier]!,
+    for (final tier in const [0, 1, 2]) ...tiers[tier]!,
     ...slayerLast,
   ];
-}
-
-List<CinemaWork> _orderByShabakaty(
-  Iterable<CinemaWork> works, {
-  CinemaCategory? category,
-}) {
-  if (category == null || category == CinemaCategory.anime) {
-    return prioritizeShabakatyWorks(works);
-  }
-  final shabakaty = <CinemaWork>[];
-  final others = <CinemaWork>[];
-  for (final work in works) {
-    (isShabakatyWork(work) ? shabakaty : others).add(work);
-  }
-  final out = <CinemaWork>[];
-  var s = 0, o = 0;
-  while (s < shabakaty.length || o < others.length) {
-    for (var i = 0; i < 7 && s < shabakaty.length; i++) {
-      out.add(shabakaty[s++]);
-    }
-    for (var i = 0; i < 3 && o < others.length; i++) {
-      out.add(others[o++]);
-    }
-    if (s >= shabakaty.length) {
-      out.addAll(others.skip(o));
-      break;
-    }
-    if (o >= others.length) {
-      out.addAll(shabakaty.skip(s));
-      break;
-    }
-  }
-  return out;
 }
 
 /// نقاء الأقسام بعلامات صريحة في العنوان/الرابط: الأنمي لا يقبل
@@ -538,8 +535,7 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works,
         isFakeCinemaTitle(rawWork.title)) {
       continue;
     }
-    if (category != null &&
-        !cinemaWorkMatchesCategory(rawWork, category)) {
+    if (category != null && !cinemaWorkMatchesCategory(rawWork, category)) {
       continue;
     }
     // بطاقة حلقة عارية («الحلقة 10»): اسم عملها من رابطها، فتندمج
@@ -556,9 +552,8 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works,
       url: repairCinemaUrl(work.url),
       category: work.category,
       providerId: work.providerId,
-      posterUrl: work.posterUrl == null
-          ? null
-          : repairCinemaUrl(work.posterUrl!),
+      posterUrl:
+          work.posterUrl == null ? null : repairCinemaUrl(work.posterUrl!),
       year: work.year,
       rating: work.rating,
       description: work.description,
@@ -5482,16 +5477,16 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
 class CinemaCatalogConnectors {
   static final List<CinemaCatalogConnector> all =
       List<CinemaCatalogConnector>.unmodifiable(<CinemaCatalogConnector>[
-        CinemaAkwamConnector.instance,
-        CinemaDimaToonConnector.instance,
-        ...cinemaProviders
-            .where((provider) =>
-                provider.id != 'akwam' &&
-                provider.id != 'dima-toon' &&
-                !isExperimentalCinemaProvider(provider.id))
-            .map((provider) => CinemaConfiguredProviderConnector(provider)),
-        ...CloudStreamCinemaCatalogConnector.all,
-      ]);
+    CinemaAkwamConnector.instance,
+    CinemaDimaToonConnector.instance,
+    ...cinemaProviders
+        .where((provider) =>
+            provider.id != 'akwam' &&
+            provider.id != 'dima-toon' &&
+            !isExperimentalCinemaProvider(provider.id))
+        .map((provider) => CinemaConfiguredProviderConnector(provider)),
+    ...CloudStreamCinemaCatalogConnector.all,
+  ]);
 
   static CinemaCatalogConnector? forWork(CinemaWork work) {
     for (final connector in all) {
@@ -5509,14 +5504,21 @@ class CinemaCatalogConnectors {
     // نقل الفروع المحذوفة: الكارتون يغذّي الأنمي، والدراما الآسيوية
     // تغذّي المسلسلات (وأفلامها تصل عبر مسار الأفلام للمصدر نفسه).
     final effective = switch (category) {
-      CinemaCategory.anime => const [CinemaCategory.anime, CinemaCategory.cartoon],
-      CinemaCategory.series =>
-        const [CinemaCategory.series, CinemaCategory.asianDrama],
+      CinemaCategory.anime => const [
+          CinemaCategory.anime,
+          CinemaCategory.cartoon
+        ],
+      CinemaCategory.series => const [
+          CinemaCategory.series,
+          CinemaCategory.asianDrama
+        ],
       _ => [category],
     };
-    final connectors = all.where((connector) =>
-        effective.any(connector.supports) &&
-        (providerIds == null || providerIds.contains(connector.id))).toList();
+    final connectors = all
+        .where((connector) =>
+            effective.any(connector.supports) &&
+            (providerIds == null || providerIds.contains(connector.id)))
+        .toList();
     connectors.sort((a, b) {
       final aFirst = a.id == shabakatyProviderId ? 0 : 1;
       final bFirst = b.id == shabakatyProviderId ? 0 : 1;
