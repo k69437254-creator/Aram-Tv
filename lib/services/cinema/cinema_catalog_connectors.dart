@@ -136,6 +136,9 @@ int _workOpenScore(CinemaWork work) {
   var score = 0;
   if ((work.posterUrl ?? '').trim().startsWith('http')) score += 4;
   if (!_isEpisodeUrl(work.url)) score += 3;
+  if (!RegExp(r'(?:الحلقة|حلقة)\s*[-:#]?\s*\d').hasMatch(work.title)) {
+    score += 2;
+  }
   if (work.year != null) score += 1;
   if (sanitizeCinemaRating(work.rating) != null) score += 1;
   if (work.description.trim().isNotEmpty) score += 1;
@@ -150,6 +153,13 @@ const String shabakatyProviderId = 'cinemana';
 
 bool isShabakatyWork(CinemaWork work) => work.providerId == shabakatyProviderId;
 
+/// ترويسات عرض الغلاف: بعض المصادر تحجب الربط الساخن بلا Referer.
+Map<String, String>? cinemaPosterHeaders(CinemaWork? work) {
+  final home = cinemaProviderById(work?.providerId)?.homeUrl;
+  if (home == null || home.isEmpty) return null;
+  return <String, String>{'Referer': home};
+}
+
 /// Stable ordering: Shabakaty works first, then every other source in its
 /// existing order.
 List<CinemaWork> prioritizeShabakatyWorks(Iterable<CinemaWork> works) {
@@ -161,11 +171,80 @@ List<CinemaWork> prioritizeShabakatyWorks(Iterable<CinemaWork> works) {
   return <CinemaWork>[...shabakaty, ...others];
 }
 
+/// أولوية شبكتي: مطلقة في الأنمي (كل محتواها أولاً)، و70% في الأفلام
+/// والمسلسلات بتشابك 7:3 يحفظ الترتيب الداخلي لكل مجموعة. بلا فئة
+/// معروفة تبقى الأولوية المطلقة (سلوك سابق للمفضلة/المساعد).
+List<CinemaWork> orderCinemaWorks(
+  Iterable<CinemaWork> works, {
+  CinemaCategory? category,
+}) {
+  if (category == null || category == CinemaCategory.anime) {
+    return prioritizeShabakatyWorks(works);
+  }
+  final shabakaty = <CinemaWork>[];
+  final others = <CinemaWork>[];
+  for (final work in works) {
+    (isShabakatyWork(work) ? shabakaty : others).add(work);
+  }
+  final out = <CinemaWork>[];
+  var s = 0, o = 0;
+  while (s < shabakaty.length || o < others.length) {
+    for (var i = 0; i < 7 && s < shabakaty.length; i++) {
+      out.add(shabakaty[s++]);
+    }
+    for (var i = 0; i < 3 && o < others.length; i++) {
+      out.add(others[o++]);
+    }
+    if (s >= shabakaty.length) {
+      out.addAll(others.skip(o));
+      break;
+    }
+    if (o >= others.length) {
+      out.addAll(shabakaty.skip(s));
+      break;
+    }
+  }
+  return out;
+}
+
+/// نقاء الأقسام بعلامات صريحة في العنوان/الرابط: الأنمي لا يقبل
+/// مسلسل/فيلم/برنامج بلا علامة أنمي، والمسلسلات ترفض الأنمي/الكرتون،
+/// والأفلام ترفض الحلقات والمسلسلات والأنمي.
+bool cinemaWorkMatchesCategory(CinemaWork work, CinemaCategory category) {
+  final title = work.title;
+  final path = (Uri.tryParse(work.url)?.path ?? '').toLowerCase();
+  final animeMark = title.contains('انمي') ||
+      title.contains('أنمي') ||
+      path.contains('anime');
+  final cartoonMark = title.contains('كرتون') || title.contains('كارتون');
+  final seriesMark = title.contains('مسلسل') ||
+      path.contains('/series') ||
+      path.contains('/show');
+  final movieMark = title.contains('فيلم') || path.contains('/movie');
+  final episodeMark = _isEpisodeUrl(work.url) ||
+      RegExp(r'(?:الحلقة|حلقة)\s*[-:#]?\s*\d').hasMatch(title);
+  switch (category) {
+    case CinemaCategory.anime:
+      if (animeMark || cartoonMark) return true;
+      return !seriesMark && !movieMark && !title.contains('برنامج');
+    case CinemaCategory.series:
+      if (animeMark || cartoonMark) return false;
+      return true;
+    case CinemaCategory.movie:
+      if (animeMark || cartoonMark || seriesMark || episodeMark) return false;
+      return true;
+    case CinemaCategory.cartoon:
+    case CinemaCategory.asianDrama:
+      return true;
+  }
+}
+
 /// Removes blocked warning cards, merges episode/season duplicates of the
 /// same work (cleaned title + provider + category) into a single entry that
 /// is the best one to open, and sanitises ratings. Shabakaty works come
 /// first; the relative order inside each source group is preserved.
-List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
+List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works,
+    {CinemaCategory? category}) {
   final groups = <String, List<CinemaWork>>{};
   final order = <String>[];
   final seenUrls = <String>{};
@@ -187,6 +266,10 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
   for (final rawWork in works) {
     if (isBlockedCinemaTitle(rawWork.title) ||
         isFakeCinemaTitle(rawWork.title)) {
+      continue;
+    }
+    if (category != null &&
+        !cinemaWorkMatchesCategory(rawWork, category)) {
       continue;
     }
     // بطاقة حلقة عارية («الحلقة 10»): اسم عملها من رابطها، فتندمج
@@ -244,7 +327,7 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works) {
       ),
     );
   }
-  return prioritizeShabakatyWorks(output);
+  return orderCinemaWorks(output, category: category);
 }
 
 bool _looksLikePlaceholderImage(String raw) {
@@ -255,6 +338,11 @@ bool _looksLikePlaceholderImage(String raw) {
       value.contains('no-image') ||
       value.contains('noimage') ||
       value.contains('default-thumb') ||
+      value.contains('transparent') ||
+      value.contains('lazy.') ||
+      value.contains('default.jpg') ||
+      value.contains('1x1') ||
+      value.contains('pixel') ||
       value.endsWith('logo.png') ||
       value.contains('/logo') ||
       value.contains('banner') ||
@@ -352,7 +440,7 @@ String extractCinemaPosterUrl(dom.Element element, Uri base) {
 class CinemaPosterResolver {
   CinemaPosterResolver._();
 
-  static const String _boxName = 'cinema_poster_cache_v2';
+  static const String _boxName = 'cinema_poster_cache_v3';
   static final Map<String, Future<String?>> _inFlight =
       <String, Future<String?>>{};
   static final Map<String, String?> _memory = <String, String?>{};
@@ -546,7 +634,9 @@ class CinemaPosterResolver {
         if (queryTitle.isEmpty) continue;
         final picked = pickVerifiedCover(
           title: queryTitle,
-          year: work.year,
+          // سنة تساوي السنة الحالية على بطاقة حلقية هي سنة النشر
+          // لا سنة العمل، فلا ترفض غلاف العمل الأصلي الأقدم.
+          year: work.year == DateTime.now().year ? null : work.year,
           candidates: candidates,
         );
         if (picked != null) return picked.imageUrl;
@@ -5084,8 +5174,16 @@ class CinemaCatalogConnectors {
     CinemaCategory category, {
     Set<String>? providerIds,
   }) {
+    // نقل الفروع المحذوفة: الكارتون يغذّي الأنمي، والدراما الآسيوية
+    // تغذّي المسلسلات (وأفلامها تصل عبر مسار الأفلام للمصدر نفسه).
+    final effective = switch (category) {
+      CinemaCategory.anime => const [CinemaCategory.anime, CinemaCategory.cartoon],
+      CinemaCategory.series =>
+        const [CinemaCategory.series, CinemaCategory.asianDrama],
+      _ => [category],
+    };
     final connectors = all.where((connector) =>
-        connector.supports(category) &&
+        effective.any(connector.supports) &&
         (providerIds == null || providerIds.contains(connector.id))).toList();
     connectors.sort((a, b) {
       final aFirst = a.id == shabakatyProviderId ? 0 : 1;

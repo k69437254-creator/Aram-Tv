@@ -99,10 +99,10 @@ class CinemaCatalogLoader {
     return _scoped.putIfAbsent(
       key,
       () => CinemaCatalogLoader(
-        maxConcurrent: ids.any(isExperimentalCinemaProvider) ? 3 : 6,
-        connectorTimeout: ids.any(isExperimentalCinemaProvider)
-            ? const Duration(seconds: 100)
-            : const Duration(seconds: 8),
+        // مهلة/تزامن لكل موصّل لا للكتالوج كله: دمج مصادر CloudStream
+        // في سينما لا يخنق المصادر القياسية السريعة.
+        maxConcurrent: 6,
+        connectorTimeout: const Duration(seconds: 8),
         connectorsFor: (category) => CinemaCatalogConnectors.forCategory(
           category, providerIds: ids.toSet(),
         ),
@@ -110,7 +110,7 @@ class CinemaCatalogLoader {
     );
   }
 
-  /// Production Cinema cache: never includes the experimental «جديدي» providers.
+  /// Production Cinema cache: includes former «جديدي» sources inside Cinema.
   static final CinemaCatalogLoader shared =
       CinemaCatalogLoader.forProviderIds(cinemaStandardProviderIds);
 
@@ -222,6 +222,7 @@ class CinemaCatalogLoader {
 
   List<CinemaWork> _merged(_CatalogJob job) => cleanCinemaWorks(
         job.results.whereType<List<CinemaWork>>().expand((works) => works),
+        category: job.category,
       );
 
   CinemaCatalogProgress _progressOf(_CatalogJob job,
@@ -298,9 +299,15 @@ class CinemaCatalogLoader {
     final job = task.job;
     List<CinemaWork> works;
     try {
-      works = await job.connectors[task.index]
+      final connector = job.connectors[task.index];
+      works = await connector
           .browse(job.category, page: job.page)
-          .timeout(connectorTimeout, onTimeout: () => const <CinemaWork>[]);
+          .timeout(
+            isExperimentalCinemaProvider(connector.id)
+                ? const Duration(seconds: 70)
+                : connectorTimeout,
+            onTimeout: () => const <CinemaWork>[],
+          );
     } catch (_) {
       // موصّل ميت/محجوب لا يسقط القسم كله.
       works = const <CinemaWork>[];

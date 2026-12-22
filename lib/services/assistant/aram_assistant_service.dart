@@ -703,6 +703,14 @@ class AramAssistantService {
       'ما الذي تستطيع',
       'قدراتك',
       'شنو تعرف تسوي',
+      'تندل كلشي',
+      'تندل كل شي',
+      'تعرف كلشي',
+      'تعرف كل شي',
+      'شنو نظامك',
+      'شلون تشتغل',
+      'شنو شغلك',
+      'انت ذكي',
       'ماذا يمكنك',
       'what can you do',
     ])) {
@@ -723,6 +731,26 @@ class AramAssistantService {
     final webSearch =
         await _searchWebReply(norm, previousQuestion: previousQuestion);
     if (webSearch != null) return webSearch;
+
+    // «ليش» متابعة تشرح سبب الرد السابق من السياق، لا قالب جديد.
+    if (short &&
+        _containsAny(norm, const [
+          'ليش',
+          'ليش هيج',
+          'شنو السبب',
+          'ليش ما',
+          'ليش ما تگدر',
+          'ليش ما تقدر',
+        ]) &&
+        previousQuestion != null &&
+        previousQuestion.trim().isNotEmpty) {
+      return AssistantReply(
+        text: 'لأن سؤالك السابق «${previousQuestion.trim()}» يحتاج '
+            'تحققاً من شي محدد حتى أجاوبك بدقة، وما أريد أخمّن عليك. '
+            'إذا توضّح لي قصدك أكثر أو تسمّي القناة/الفريق/العمل، '
+            'أدوّر وأتحقق وأوصلك للنتيجة مباشرة.',
+      );
+    }
 
     // محادثة طبيعية قصيرة: تحية/حال/شكر/وداع/نكتة/حالة المستخدم.
     if (short && !hasAppIntent) {
@@ -1226,7 +1254,12 @@ class AramAssistantService {
         'رسالة المستخدم الآن: $q';
   }
 
-  String _localGeneralFallback(String q) => _pick('fallback', <String>[
+  String _localGeneralFallback(String q) {
+    final topic = q.trim();
+    return _pick('fallback', <String>[
+        'فهمت عليك بخصوص «$topic»، وبصراحة ما عندي جواب مؤكد عنه '
+            'هسه وما أريد أخترع. وضّح لي أكثر أو گول لي اسماً محدداً '
+            'وراح أتحقق وأجاوبك بدقة.',
         'سمعتك، وأحب أكمل وياك الكلام، بس بهالنقطة بالذات ما عندي '
             'جواب واثق هسه. داخل التطبيق أنا أقوى: اسألني عن قناة أو '
             'مباراة أو فيلم وراح أتحقق وأوصلك للنتيجة.',
@@ -1237,6 +1270,7 @@ class AramAssistantService {
         'أفهم قصدك، بس جوابي هنا ما راح يكون دقيقاً بما يكفي. بدّل عليّ '
             'السؤال لشي داخل Aram TV وراح تشوف سرعتي 😄',
       ]);
+  }
 
   /// «افتحها/شغّلها» بعد نتيجة سابقة: إعادة فتح النتيجة نفسها بتحقق جديد.
   Future<AssistantReply?> _followUpReply(String norm) async {

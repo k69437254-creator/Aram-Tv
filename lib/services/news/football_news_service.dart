@@ -541,7 +541,7 @@ class FootballNewsPrefs {
   }
 }
 
-/// صياغة إشعار الخبر: العنوان الرئيسي المهم فقط «✦ خبر: العنوان»
+/// صياغة إشعار الأخبار: العنوان الرئيسي المهم فقط «✦ العنوان» دون كلمة «خبر»
 /// مع صورة الخبر الحقيقية الأولى إن صلحت للعرض الكبير، دون متن
 /// موسّع ودون أي عبارة إضافية. لا يُذكر اسم مصدر الخبر أبداً،
 /// والضغط على الإشعار يفتح الخبر نفسه داخل التطبيق. فشل الصورة
@@ -554,6 +554,8 @@ class FootballNewsPrefs {
         RegExp('^${RegExp.escape(item.source.trim())}\\s*[-–—:|]\\s*'), '');
   }
   headline = headline
+      .replaceFirst(
+          RegExp(r'^(?:خبر\s*عاجل|خبر)\s*[-–—:|]\s*'), '')
       .replaceAll(RegExp(r'\bESPN\b', caseSensitive: false), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
@@ -577,7 +579,7 @@ class FootballNewsPrefs {
     break;
   }
   return (
-    title: '✦ خبر: $headline',
+    title: '✦ $headline',
     body: '',
     summary: '',
     imageUrl: imageUrl,

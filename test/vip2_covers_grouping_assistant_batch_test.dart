@@ -131,7 +131,7 @@ void main() {
       expect(source, contains('_itunesCoverCandidates'));
       expect(source, contains('_wikipediaCoverCandidates'));
       expect(source, contains('_kitsuCoverCandidates'));
-      expect(source, contains('cinema_poster_cache_v2'));
+      expect(source, contains('cinema_poster_cache_v3'));
     });
   });
 

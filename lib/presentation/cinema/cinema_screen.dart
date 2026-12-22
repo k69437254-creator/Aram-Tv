@@ -69,7 +69,7 @@ class CinemaScreen extends StatelessWidget {
     this.catalogLoader,
     this.allowedCategories,
     this.sectionTitle = 'سينما أرام',
-    this.sectionSubtitle = 'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
+    this.sectionSubtitle = 'مكتبة الأفلام والمسلسلات والأنمي',
     this.providerIds,
     this.autoRefreshInterval,
     this.phoneBottomBarVisibility,
@@ -122,7 +122,7 @@ class CinemaCatalogScreen extends StatefulWidget {
     this.catalogLoader,
     this.allowedCategories,
     this.sectionTitle = 'سينما أرام',
-    this.sectionSubtitle = 'مكتبة الأفلام والمسلسلات والأنمي والكرتون',
+    this.sectionSubtitle = 'مكتبة الأفلام والمسلسلات والأنمي',
     this.providerIds,
     this.autoRefreshInterval,
     this.phoneBottomBarVisibility,
@@ -174,7 +174,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       widget.catalogLoader ?? CinemaCatalogLoader.forProviderIds(_visibleProviderIds);
 
   List<CinemaCategory> get _visibleCategories =>
-      widget.allowedCategories ?? CinemaCategory.values;
+      widget.allowedCategories ?? cinemaVisibleCategories;
 
   ValueNotifier<bool> get _phoneBottomBarVisibility =>
       widget.phoneBottomBarVisibility ?? CinemaScreen.phoneBottomBarVisible;
@@ -379,6 +379,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
           setState(() {
             _works = cleanCinemaWorks(
               <CinemaWork>[...baseWorks, ...progress.works],
+              category: category,
             );
           });
         },
@@ -386,7 +387,9 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
       if (isStale()) return;
       setState(() {
         _page = nextPage;
-        final merged = cleanCinemaWorks(<CinemaWork>[...baseWorks, ...additions]);
+        final merged = cleanCinemaWorks(
+            <CinemaWork>[...baseWorks, ...additions],
+            category: category);
         _works = merged;
         _hasMore = widget.providerIds != null
             ? merged.length > baseWorks.length
@@ -821,6 +824,8 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
                         delegate: SliverChildBuilderDelegate((context, index) {
                           final work = _works[index];
                           return _WorkCard(
+                            key: ValueKey<String>(
+                                '${work.providerId}|${work.url}'),
                             work: work,
                             isTv: widget.isTv,
                             onTap: () => _openWork(work),
@@ -1622,6 +1627,7 @@ class _CinemaCatalogFavoritesScreenState
 
 class _WorkCard extends StatelessWidget {
   const _WorkCard({
+    super.key,
     required this.work,
     required this.isTv,
     required this.onTap,
@@ -1786,6 +1792,18 @@ class _PosterState extends State<_Poster> {
   bool _resolveStarted = false;
   bool _primaryFailed = false;
 
+  @override
+  void didUpdateWidget(_Poster oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // إعادة ترتيب القائمة لا تورّث بطاقةً حالة غلاف عمل آخر.
+    if (oldWidget.work?.url != widget.work?.url ||
+        oldWidget.url != widget.url) {
+      _resolvedUrl = null;
+      _resolveStarted = false;
+      _primaryFailed = false;
+    }
+  }
+
   void _resolveFallback() {
     final work = widget.work;
     if (work == null || _resolveStarted) return;
@@ -1815,6 +1833,7 @@ class _PosterState extends State<_Poster> {
     final child = value.startsWith('http')
         ? Image.network(
             value,
+            headers: cinemaPosterHeaders(widget.work),
             cacheWidth: imageCacheWidthFor(context, displayWidth),
             fit: BoxFit.cover,
             gaplessPlayback: true,

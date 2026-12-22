@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'assistant_avatar.dart';
+
 /// سياسة رسالة المساعد المنبثقة: تظهر مرة واحدة في الجلسة بعد
 /// تصفح يتجاوز ثلاث دقائق دون دخول المساعد ودون صفحة مشغّلة
 /// فوق الشاشة الرئيسية (تشغيل محتوى/قناة يوقف العدّ ويعيد بدءه).
@@ -99,30 +101,7 @@ class _AssistantNudgeBannerState extends State<AssistantNudgeBanner>
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[Color(0xFFFFD98A), Color(0xFFC99635)],
-                        ),
-                        border: Border.all(color: const Color(0xFFFFE7B0)),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: const Color(0xFFF0C96A).withOpacity(0.35),
-                            blurRadius: 14,
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.smart_toy_rounded,
-                        color: Color(0xFF2A1D08),
-                        size: 24,
-                      ),
-                    ),
+                    const AramAssistantAvatar(size: 42, onGold: true),
                     const SizedBox(width: 10),
                     Flexible(
                       child: Column(

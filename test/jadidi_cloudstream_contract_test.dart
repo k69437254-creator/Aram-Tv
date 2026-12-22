@@ -9,15 +9,13 @@ import 'package:aram_tv/services/cinema/cloudstream_cinema_bridge.dart';
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
-  test('Jadidi is a separate phone and TV shell section', () {
+  test('Jadidi section hidden, content inside original Cinema', () {
     final phone = _read('lib/presentation/phone/phone_shell.dart');
     final tv = _read('lib/presentation/tv/tv_shell.dart');
-    expect(phone, contains("labelKey: 'new_section'"));
-    expect(phone, contains("tab(5, () => CinemaScreen("));
-    expect(tv, contains("label: 'جديدي'"));
-    expect(tv, contains('tab(7, () => CinemaScreen('));
+    expect(phone, isNot(contains("labelKey: 'new_section'")));
+    expect(tv, isNot(contains("label: 'جديدي'")));
     expect(cinemaExperimentalProviderIds, hasLength(13));
-    expect(cinemaStandardProviderIds, isNot(containsAll(cinemaExperimentalProviderIds)));
+    expect(cinemaStandardProviderIds, containsAll(cinemaExperimentalProviderIds));
     final assistant = _read('lib/services/assistant/assistant_cinema_finder.dart');
     expect(assistant, contains('providerIds: cinemaStandardProviderIds.toSet()'));
   });

@@ -255,7 +255,7 @@ class YacineTvService {
     if (endpoints.isEmpty) return null;
     final completer = Completer<List<Map<String, dynamic>>?>();
     var remaining = 0;
-    var sawEmpty = false;
+    var sawEmpty = false; // ignore: unused_local_variable
     for (final baseUrl in endpoints) {
       for (final path in paths) {
         remaining++;
@@ -282,12 +282,17 @@ class YacineTvService {
           if (data != null) sawEmpty = true;
           remaining--;
           if (remaining == 0 && !completer.isCompleted) {
-            completer.complete(sawEmpty ? const [] : null);
+            // رد فارغ من مضيف موقوف/محوّل لا يقتل القسم: يُعامل
+            // كفشل فيُجرَّب العنوان الديناميكي ثم كاش الكتالوج.
+            completer.complete(null);
           }
         }());
       }
     }
-    return completer.future;
+    return completer.future.timeout(
+      const Duration(seconds: 25),
+      onTimeout: () => null,
+    );
   }
 
   /// كاش كتالوج دائم: عند فشل الشبكة يُعرض آخر كتالوج ناجح بدل
@@ -300,7 +305,12 @@ class YacineTvService {
   }) async {
     try {
       final data = await _fetchRaced(paths, tryHttp: tryHttp);
-      if (data.isNotEmpty) unawaited(_saveCatalogCache(cacheKey, data));
+      if (data.isNotEmpty) {
+        unawaited(_saveCatalogCache(cacheKey, data));
+        return data;
+      }
+      final cached = await _readCatalogCache(cacheKey, ttl);
+      if (cached != null && cached.isNotEmpty) return cached;
       return data;
     } catch (_) {
       final cached = await _readCatalogCache(cacheKey, ttl);

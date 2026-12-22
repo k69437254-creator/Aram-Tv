@@ -171,7 +171,7 @@ void main() {
           .readAsStringSync();
       expect(shell, contains('_selectTab(2)'));
       expect(banner, contains('DismissDirection.horizontal'));
-      expect(banner, contains('Icons.smart_toy_rounded'));
+      expect(banner, contains('AramAssistantAvatar'));
     });
   });
 }

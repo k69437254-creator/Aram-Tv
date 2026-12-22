@@ -62,7 +62,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   }
 
   List<CinemaCategory> get _availableCategories =>
-      widget.availableCategories ?? CinemaCategory.values;
+      widget.availableCategories ?? cinemaVisibleCategories;
 
   List<CinemaCategory> get _scopeCategories {
     if (_category == null) return _availableCategories;
@@ -77,18 +77,34 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   }
 
   Future<List<CinemaWork>> _fetchPage(String term, int page) async {
-    final jobs = <Future<List<CinemaWork>>>[];
+    // إزالة تكرار المزوّد عبر الفئات + دفعات محدودة ومهلة لكل موصّل:
+    // بحث واحد لا يطلق عشرات المهام دفعة واحدة فيخنق الطابور الأصلي.
+    final seen = <String>{};
+    final tasks = <(CinemaCatalogConnector, CinemaCategory)>[];
     for (final category in _scopeCategories) {
       for (final connector in _connectorsFor(category)) {
-        jobs.add(
-          connector.search(term, category, page: page).catchError(
-            (_) => const <CinemaWork>[],
-          ),
-        );
+        if (seen.add('${connector.id}|${category.name}')) {
+          tasks.add((connector, category));
+        }
       }
     }
-    final responses = await Future.wait(jobs);
-    return responses.expand((value) => value).toList();
+    final out = <CinemaWork>[];
+    for (var i = 0; i < tasks.length; i += 8) {
+      final batch = tasks.skip(i).take(8);
+      final responses = await Future.wait(batch.map((task) {
+        final (connector, category) = task;
+        return connector.search(term, category, page: page)
+            .timeout(
+              isExperimentalCinemaProvider(connector.id)
+                  ? const Duration(seconds: 55)
+                  : const Duration(seconds: 8),
+              onTimeout: () => const <CinemaWork>[],
+            )
+            .catchError((_) => const <CinemaWork>[]);
+      }));
+      out.addAll(responses.expand((value) => value));
+    }
+    return out;
   }
 
   bool get _scopeHasPaging => _scopeCategories.any(
@@ -120,7 +136,8 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       });
     }
     try {
-      final items = cleanCinemaWorks(await _fetchPage(term, _page));
+      final items = cleanCinemaWorks(await _fetchPage(term, _page),
+          category: _category);
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _results = items;
@@ -151,7 +168,8 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _page = next;
-        _results = cleanCinemaWorks(<CinemaWork>[..._results, ...more]);
+        _results = cleanCinemaWorks(<CinemaWork>[..._results, ...more],
+            category: _category);
         _hasMore = more.isNotEmpty && _scopeHasPaging;
         _loadingMore = false;
       });

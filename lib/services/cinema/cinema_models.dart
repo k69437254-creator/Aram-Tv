@@ -2,6 +2,15 @@
 /// Media itself is never bundled into the APK; source sites are opened on demand.
 enum CinemaCategory { movie, series, anime, cartoon, asianDrama }
 
+/// الأقسام الظاهرة في سينما: أفلام/مسلسلات/أنمي فقط. الكارتون انتقل
+/// للأنمي والدراما الآسيوية للمسلسلات (والفيلم منها للأفلام)، وقيمتا
+/// الـenum باقيتان داخلياً لبيانات محفوظة وأنواع المصادر فقط.
+const List<CinemaCategory> cinemaVisibleCategories = <CinemaCategory>[
+  CinemaCategory.movie,
+  CinemaCategory.series,
+  CinemaCategory.anime,
+];
+
 extension CinemaCategoryLabel on CinemaCategory {
   String get labelAr => switch (this) {
         CinemaCategory.movie => 'الأفلام',
@@ -534,7 +543,9 @@ const List<CinemaProvider> cinemaProviders = <CinemaProvider>[
   ),
 ];
 
-/// Experimental cinema sources shown only inside the dedicated «جديدي» section.
+/// CloudStream («جديدي» سابقاً) sources: the section is hidden and its
+/// content lives inside the original Cinema section; this list only marks
+/// source identity for details/playback handling.
 const List<String> cinemaExperimentalProviderIds = <String>[
   'cinemabox', 'meowtv', 'cinemaplus', 'cartoondub', 'cimacloud',
   'moviebox', 'stardima', 'animeslayer', 'arabseed', 'viola',
@@ -544,11 +555,10 @@ const List<String> cinemaExperimentalProviderIds = <String>[
 bool isExperimentalCinemaProvider(String id) =>
     cinemaExperimentalProviderIds.contains(id);
 
-/// The original Cinema section deliberately excludes experimental sources.
+/// Every source (including the former «جديدي» CloudStream ones) feeds the
+/// original Cinema section, search and the assistant.
 final List<String> cinemaStandardProviderIds = List<String>.unmodifiable(
-  cinemaProviders
-      .where((provider) => !isExperimentalCinemaProvider(provider.id))
-      .map((provider) => provider.id),
+  cinemaProviders.map((provider) => provider.id),
 );
 
 CinemaProvider? cinemaProviderById(String? id) {
@@ -655,8 +665,8 @@ String cleanCinemaTitle(String raw) {
   final ordinals = _arabicOrdinals.keys.join('|');
   title = title.replaceAll(
     RegExp(
-      '(?:الموسم|موسم|الجزء|جزء)\\s+(?:$ordinals|\\d+)\\s*(?:كامل|كاملة)?'
-      '|(?:الحلقة|حلقة)\\s+(?:$ordinals|\\d+)\\s*(?:والاخيرة|والأخيرة|الاخيرة|الأخيرة)?',
+      '(?:الموسم|موسم|الجزء|جزء)\\s*[-:#]?\\s*(?:$ordinals|\\d+)\\s*(?:كامل|كاملة)?'
+      '|(?:الحلقة|الحلقه|حلقة|حلقه)\\s*[-:#]?\\s*(?:$ordinals|\\d+)\\s*(?:والاخيرة|والأخيرة|الاخيرة|الأخيرة)?',
     ),
     ' ',
   );
@@ -673,7 +683,7 @@ String cleanCinemaTitle(String raw) {
 
   // Category prefixes (repeated, e.g. «مسلسل انمي ...»).
   final prefix = RegExp(
-    r'^(?:فيلم|مسلسل|برنامج|انمي|أنمي|كرتون)\s*[:\-–]?\s+',
+    r'^(?:مشاهدة|مشاهده)?\s*(?:فيلم|مسلسل|برنامج|انمي|أنمي|كرتون|دراما)\s*[:\-–]?\s+',
   );
   while (prefix.hasMatch(title)) {
     title = title.replaceFirst(prefix, '').trim();
@@ -725,7 +735,7 @@ bool isBareEpisodeTitle(String raw) {
   if (title.isEmpty) return true;
   final ordinals = _arabicOrdinals.keys.join('|');
   return RegExp(
-        '^(?:الحلقة|حلقة|الموسم|موسم|الجزء|جزء)\\s+(?:$ordinals|\\d+|[٠-٩]+)'
+        '^(?:الحلقة|الحلقه|حلقة|حلقه|الموسم|موسم|الجزء|جزء)\\s*[-:#]?\\s*(?:$ordinals|\\d+|[٠-٩]+)'
         '(?:\\s+(?:والاخيرة|والأخيرة|الاخيرة|الأخيرة|كاملة|كامل))?\$',
       ).hasMatch(title) ||
       RegExp(

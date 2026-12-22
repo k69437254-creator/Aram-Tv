@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../assistant/aram_assistant_screen.dart';
+import '../assistant/assistant_avatar.dart';
 import '../cinema/cinema_screen.dart';
-import '../../services/cinema/cinema_models.dart';
 import '../announcements/announcements_screen.dart';
 import '../sports/sports_hub_screen.dart';
 import '../../services/assistant/aram_assistant_service.dart';
@@ -43,7 +43,6 @@ class _TvShellState extends State<TvShell> {
     (icon: Icons.phonelink_ring_rounded, label: 'ربط الهاتف'),
     (icon: Icons.campaign_rounded, label: 'الإعلانات'),
     (icon: Icons.settings_rounded, label: 'الإعدادات'),
-    (icon: Icons.auto_awesome_rounded, label: 'جديدي'),
   ];
 
   @override
@@ -85,13 +84,6 @@ class _TvShellState extends State<TvShell> {
       tab(4, () => const TvPairingScreen()),
       tab(5, () => AnnouncementsScreen(isActive: _index == 5)),
       tab(6, () => const TvSettingsScreen()),
-      tab(7, () => CinemaScreen(
-        isTv: true,
-        isActive: _index == 7,
-        providerIds: cinemaExperimentalProviderIds,
-        sectionTitle: 'جديدي',
-        sectionSubtitle: 'مصادر سينما تجريبية تعمل بإضافات CloudStream',
-      )),
     ];
     return PopScope(
       canPop: _index != 2,
@@ -173,11 +165,15 @@ class _TvShellState extends State<TvShell> {
               ),
               child: Row(
                 children: [
-                  Icon(
-                    item.icon,
-                    color:
-                        active ? AppColors.accentPrimary : AppColors.textMuted,
-                  ),
+                  if (i == 2)
+                    AramAssistantAvatar(size: 26, active: active)
+                  else
+                    Icon(
+                      item.icon,
+                      color: active
+                          ? AppColors.accentPrimary
+                          : AppColors.textMuted,
+                    ),
                   if (_railExpanded) ...[
                     const SizedBox(width: 12),
                     Text(

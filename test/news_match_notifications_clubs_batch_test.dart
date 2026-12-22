@@ -191,7 +191,7 @@ void main() {
     test('notification is خبر: headline only, never the source', () {
       final item = news('برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
       final text = formatNewsNotification(item);
-      expect(text.title, '✦ خبر: برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
+      expect(text.title, '✦ برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
       expect(text.title, isNot(contains('المنتخب')));
       expect(text.body, isNot(contains('المنتخب')));
       // العنوان الرئيسي فقط: لا متن ولا عبارة إضافية.

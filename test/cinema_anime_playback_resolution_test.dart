@@ -101,7 +101,7 @@ void main() {
           isA<CinemaResolutionException>().having(
             (error) => error.toString(),
             'diagnostics',
-            contains('لا يوجد موصل مسجل'),
+            contains('مسار احتياطي غير متاح'),
           ),
         ),
       );

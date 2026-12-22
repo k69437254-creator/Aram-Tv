@@ -31,7 +31,7 @@ void main() {
   group('luxury news notification wording', () {
     test('خبر headline only: no body, no extra phrase, real image', () {
       final text = formatNewsNotification(news());
-      expect(text.title, '✦ خبر: برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
+      expect(text.title, '✦ برشلونة يحسم صفقة جديدة قبل إغلاق السوق');
       // العنوان الرئيسي المهم فقط: لا متن موسّع ولا سوالف ثانية.
       expect(text.body, isEmpty);
       expect(text.summary, isEmpty);

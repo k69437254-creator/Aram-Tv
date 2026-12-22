@@ -5,9 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../../core/utils/constants.dart';
 import '../assistant/aram_assistant_screen.dart';
+import '../assistant/assistant_avatar.dart';
 import '../assistant/assistant_nudge.dart';
 import '../cinema/cinema_screen.dart';
-import '../../services/cinema/cinema_models.dart';
 import '../announcements/announcements_screen.dart';
 import '../news/news_reader_screen.dart';
 import '../sports/sports_hub_screen.dart';
@@ -59,7 +59,6 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
     (icon: Icons.smart_toy_rounded, labelKey: 'assistant'),
     (icon: Icons.campaign_rounded, labelKey: 'announcements'),
     (icon: Icons.settings_rounded, labelKey: 'settings'),
-    (icon: Icons.auto_awesome_rounded, labelKey: 'new_section'),
   ];
 
   static const _newsNotificationsChannel =
@@ -226,7 +225,7 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
     if (index < 0 || index >= _items.length) return;
     // Tapping the cinema icon always returns its list to the start,
     // whether switching to it or already on it.
-    if (index == 1 || index == 5) CinemaScreen.scrollToTopRequests.value++;
+    if (index == 1) CinemaScreen.scrollToTopRequests.value++;
     // الضغط على أيقونة رياضة وهي الحالية يُظهر القوائم الثلاث من جديد؛
     // طلب المساعد لقسم بعينه يدخله مخفي القوائم فلا يُظهرها فوقه.
     if (index == 0 && index == _index && !fromAssistant) {
@@ -272,7 +271,7 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
   /// Disabled inside cinema (tab 1): horizontal drags there belong to
   /// the catalog's own rows and must never switch app sections.
   void _onHorizontalDragEnd(Offset delta, double velocityX) {
-    if (_index == 1 || _index == 5) return;
+    if (_index == 1) return;
     // Search inputs keep full control of horizontal drags while the keyboard is active.
     if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
       return;
@@ -303,13 +302,6 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
       ),
       tab(3, () => AnnouncementsScreen(isActive: _index == 3)),
       tab(4, () => const PhoneSettingsScreen()),
-      tab(5, () => CinemaScreen(
-        isTv: false,
-        isActive: _index == 5,
-        providerIds: cinemaExperimentalProviderIds,
-        sectionTitle: 'جديدي',
-        sectionSubtitle: 'مصادر سينما تجريبية تعمل بإضافات CloudStream',
-      )),
     ];
     // System back: a pushed page above the shell pops normally. In cinema
     // with the bottom bar faded out, back first restores the bar (staying
@@ -318,7 +310,7 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
     return PopScope(
       canPop: _index == 0,
       onPopInvokedWithResult: (didPop, result) {
-        if ((_index == 1 || _index == 5) && !CinemaScreen.phoneBottomBarVisible.value) {
+        if ((_index == 1) && !CinemaScreen.phoneBottomBarVisible.value) {
           if (!didPop) CinemaScreen.phoneBottomBarVisible.value = true;
         } else if (!didPop && _index != 0) {
           _selectTab(0);
@@ -383,7 +375,7 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
             : AnimatedBuilder(
                 animation: _bottomBarSignals,
                 builder: (context, child) {
-                  final hidden = ((_index == 1 || _index == 5) &&
+                  final hidden = ((_index == 1) &&
                           !CinemaScreen.phoneBottomBarVisible.value) ||
                       (_index == 0 &&
                           SportsHubScreen.phoneBottomBarHidden.value);
@@ -493,13 +485,18 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
                                             scale: active ? 1.05 : 1.0,
                                             duration: const Duration(
                                                 milliseconds: 180),
-                                            child: Icon(
-                                              item.icon,
-                                              color: active
-                                                  ? const Color(0xFFFFD98A)
-                                                  : const Color(0xFFC9B99A),
-                                              size: 23,
-                                            ),
+                                            child: i == 2
+                                                ? AramAssistantAvatar(
+                                                    size: 23, active: active)
+                                                : Icon(
+                                                    item.icon,
+                                                    color: active
+                                                        ? const Color(
+                                                            0xFFFFD98A)
+                                                        : const Color(
+                                                            0xFFC9B99A),
+                                                    size: 23,
+                                                  ),
                                           ),
                                           const SizedBox(height: 4),
                                           Text(

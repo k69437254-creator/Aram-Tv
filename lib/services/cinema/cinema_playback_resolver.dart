@@ -35,7 +35,7 @@ class CinemaPlaybackResolver {
       sources = await runAttempt('موصل المصدر $providerId', sourceConnector);
       if (sources.isNotEmpty) return sources;
     } else {
-      diagnostics.add('موصل المصدر $providerId: لا يوجد موصل مسجل لهذا المصدر.');
+      diagnostics.add('موصل المصدر $providerId: مسار احتياطي غير متاح لهذا المصدر (الاستخراج عبر إضافته فقط).');
     }
 
     sources = await runAttempt('المستخرج الداخلي المخفي (WebView)', concealedWebView);

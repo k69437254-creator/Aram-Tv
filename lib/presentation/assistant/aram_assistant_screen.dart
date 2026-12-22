@@ -16,6 +16,7 @@ import '../bein_sports_screen.dart';
 import '../cinema/cinema_details_screen.dart';
 import '../news/news_reader_screen.dart';
 import '../phone/player/phone_player_screen.dart';
+import 'assistant_avatar.dart';
 import 'assistant_comparison_card.dart';
 import 'assistant_link_card.dart';
 import 'assistant_typing.dart';
@@ -260,28 +261,7 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                 child: Row(
                   children: <Widget>[
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const RadialGradient(
-                          colors: <Color>[Color(0xFF6B4E16), Color(0xFF171006)],
-                        ),
-                        border: Border.all(color: Golden.gold, width: 1.4),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: Golden.gold.withOpacity(0.35),
-                            blurRadius: 18,
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.smart_toy_rounded,
-                        color: Golden.goldLight,
-                        size: 28,
-                      ),
-                    ),
+                    const AramAssistantAvatar(size: 52),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

@@ -106,7 +106,7 @@ class MainActivity : FlutterActivity() {
                     LuxuryNotifications.showNews(
                         this,
                         call.argument<Int>("id") ?: 7001,
-                        call.argument<String>("title") ?: "✦ خبر: كرة القدم",
+                        call.argument<String>("title") ?: "✦ كرة القدم",
                         call.argument<String>("body") ?: "",
                         call.argument<String>("summary") ?: "",
                         call.argument<String>("imageUrl"),

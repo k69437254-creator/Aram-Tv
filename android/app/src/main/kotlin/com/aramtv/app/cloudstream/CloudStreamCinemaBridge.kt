@@ -7,13 +7,49 @@ import android.os.Looper
 import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** MethodChannel adapter. The CloudStream runtime never blocks Flutter's UI thread. */
 class CloudStreamCinemaBridge(context: Context) {
     private val runtime = CloudStreamCinemaRuntime(context.applicationContext)
-    private val worker = Executors.newSingleThreadExecutor { task ->
+    // طابور أولوية بخيط واحد (المحرك غير آمن للتوازي): التفاصيل
+    // والاستخراج يتقدمان على التصفح/البحث، فلا يقف تشغيل أنمي سلاير
+    // خلف عشرات مهام كتالوج. مهام الكتالوج القديمة تُسقط قبل بدئها.
+    private val sequence = AtomicLong(0)
+    private val worker = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS,
+        PriorityBlockingQueue<Runnable>(),
+    ) { task ->
         Thread(task, "aram-cloudstream-cinema").apply { isDaemon = true }
+    }
+
+    private inner class PrioritizedTask(
+        private val priority: Int,
+        private val enqueuedAtMs: Long,
+        private val dropAfterMs: Long,
+        private val onDropped: () -> Unit,
+        runnable: Runnable,
+    ) : FutureTask<Unit>(runnable, Unit), Comparable<PrioritizedTask> {
+        private val order = sequence.incrementAndGet()
+        override fun compareTo(other: PrioritizedTask): Int {
+            val byPriority = priority.compareTo(other.priority)
+            return if (byPriority != 0) byPriority else order.compareTo(other.order)
+        }
+        override fun run() {
+            if (dropAfterMs > 0 &&
+                System.currentTimeMillis() - enqueuedAtMs > dropAfterMs
+            ) {
+                // مهمة كتالوج انتهت مهلتها في الطابور: لا تُنفذ ميتة.
+                onDropped()
+                cancel(false)
+                return
+            }
+            super.run()
+        }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -43,7 +79,21 @@ class CloudStreamCinemaBridge(context: Context) {
             return
         }
 
-        worker.execute {
+        val priority = if (catalogRequest) 1 else 0
+        worker.execute(PrioritizedTask(
+            priority = priority,
+            enqueuedAtMs = System.currentTimeMillis(),
+            dropAfterMs = if (catalogRequest) 70_000L else 0L,
+            onDropped = {
+                mainHandler.post {
+                    result.error(
+                        "CLOUDSTREAM_QUEUE_TIMEOUT",
+                        "انتهت مهلة مهمة الكتالوج في الطابور قبل بدئها.",
+                        mapOf("providerId" to providerId),
+                    )
+                }
+            },
+        ) {
             try {
                 val payload = when (call.method) {
                     "browse" -> runtime.browse(activity, providerId, category, page)
@@ -76,7 +126,7 @@ class CloudStreamCinemaBridge(context: Context) {
                     )
                 }
             }
-        }
+        })
     }
 
     private fun isAllowedPluginPageUrl(providerId: String, value: String): Boolean {
