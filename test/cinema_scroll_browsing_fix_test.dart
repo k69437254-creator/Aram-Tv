@@ -68,10 +68,11 @@ void main() {
       shell.indexOf('void _onHorizontalDragEnd'),
       shell.indexOf('@override', shell.indexOf('void _onHorizontalDragEnd')),
     );
-    // Cinema (tab 1) returns before any tab switch is considered...
-    expect(handler, contains('if (_index == 1) return;'));
+    // Both the regular cinema tab (1) and isolated Jadidi tab (5)
+    // return before any tab switch is considered.
+    expect(handler, contains('if (_index == 1 || _index == 5) return;'));
     expect(
-      handler.indexOf('if (_index == 1) return;'),
+      handler.indexOf('if (_index == 1 || _index == 5) return;'),
       lessThan(handler.indexOf('_selectTab(target)')),
     );
     // ...while the swipe itself still exists for the other tabs.

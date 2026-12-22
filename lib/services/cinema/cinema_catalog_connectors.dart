@@ -21,15 +21,21 @@ enum CinemaStreamFormat { progressive, hls, dash }
 bool isAllowedCinemaWorkUrl(String rawUrl, String providerId) {
   final uri = Uri.tryParse(rawUrl.trim());
   if (uri == null) return false;
-  if ((uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
+  final scheme = uri.scheme.toLowerCase();
+  if ((scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty) {
     return true;
   }
+  // Non-HTTP identifiers are provider-owned CloudStream page IDs, never
+  // general URLs. Bind each custom scheme to its owning .cs3 provider.
   if (!isExperimentalCinemaProvider(providerId)) return false;
-  final scheme = uri.scheme.toLowerCase();
   if (!RegExp(r'^[a-z][a-z0-9+.-]*$').hasMatch(scheme)) return false;
-  const blocked = <String>{'javascript', 'data', 'file', 'content', 'intent', 'ftp', 'ws', 'wss'};
+  const blocked = <String>{
+    'javascript', 'data', 'file', 'content', 'intent',
+    'ftp', 'ws', 'wss', 'http', 'https',
+  };
   if (blocked.contains(scheme)) return false;
-  return uri.host.isNotEmpty || uri.path.isNotEmpty;
+  if (uri.host.isEmpty && uri.path.isEmpty) return false;
+  return scheme == providerId.trim().toLowerCase();
 }
 
 class CinemaWork {
