@@ -61,6 +61,6 @@ void main() {
     expect(runtime, contains('5688491841ebc2799ec4fdea0a9ac19efa0ff21c'));
     expect(runtime, contains('EXPERIMENTAL_PLUGIN_CATALOG'));
     expect(runtime, contains('SHA-256'));
-    expect(runtime, contains('mo7AmMeD64/cs-ar/$CS_AR_COMMIT/repo/'));
+    expect(runtime, contains(r'mo7AmMeD64/cs-ar/$CS_AR_COMMIT/repo/'));
   });
 }
