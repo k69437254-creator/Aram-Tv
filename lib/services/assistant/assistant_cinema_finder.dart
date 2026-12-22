@@ -316,8 +316,10 @@ class AssistantCinemaFinder {
       'أين أجد',
       'وين الاقي',
       'وين ألاقي',
-      'ابحث عن',
+      'ابحث لي عن',
       'ابحثلي عن',
+      'ابحث عن',
+      'دور لي عن',
       'ابحثلي',
       'دور لي على',
       'دور على',
@@ -430,6 +432,16 @@ class AssistantCinemaFinder {
       title = title.replaceAll(' $word ', ' ');
     }
     title = title.replaceAll(RegExp(r'[؟?!.،,:;«»"()\-]'), ' ');
+    // بقايا أمر في المقدمة فقط («ابحث لي عن انمي هجوم العمالقة»
+    // كان يترك «ابحث عن» داخل الاسم فيفشل التعرف على العمل).
+    title = title.replaceAll(
+      RegExp(r'^\s*(ابحث|دور|دوّر|عن|لي|الي|إلي|على)\s+'),
+      ' ',
+    );
+    title = title.replaceAll(
+      RegExp(r'^\s*(ابحث|دور|دوّر|عن|لي|الي|إلي|على)\s+'),
+      ' ',
+    );
     // رقم الموسم/الحلقة المستخرج لا يبقى في العنوان، أما رقم الجزء
     // («افتار 2»، «جون ويك 4») فهو جزء من اسم العمل ويبقى للمطابقة.
     if (season != null || episode != null) {
@@ -715,6 +727,13 @@ class AssistantCinemaFinder {
     if (exact != null) forms.add('$exact$suffix');
     for (final entry in _aliases.entries) {
       final key = normalizeTitle(entry.key);
+      // المعنى داخل جملة أطول: «انمي هجوم العمالقة الموسم الرابع»
+      // يحتوي الاسم الشائع فيُعرف باسمه الأصلي.
+      if (key.length >= 4 &&
+          (base.contains(key) || key.contains(base))) {
+        forms.add('${entry.value}$suffix');
+        continue;
+      }
       final sim = 1 -
           _levenshtein(base, key) /
               (base.length > key.length ? base.length : key.length);
@@ -901,6 +920,10 @@ class AssistantCinemaFinder {
         final shabakaty = (isShabakatyWork(b.$1) ? 1 : 0)
             .compareTo(isShabakatyWork(a.$1) ? 1 : 0);
         if (shabakaty != 0) return shabakaty;
+        // أنمي سلاير آخر نسخة تُجرَّب بين نسخ العنوان نفسه.
+        final slayer = (isAnimeSlayerWork(a.$1) ? 1 : 0)
+            .compareTo(isAnimeSlayerWork(b.$1) ? 1 : 0);
+        if (slayer != 0) return slayer;
         return score;
       });
     final strict = ranked

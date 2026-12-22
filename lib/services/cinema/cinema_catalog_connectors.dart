@@ -153,6 +153,10 @@ const String shabakatyProviderId = 'cinemana';
 
 bool isShabakatyWork(CinemaWork work) => work.providerId == shabakatyProviderId;
 
+/// أنمي سلاير غالباً لا يعمل كما ينبغي: نتائجه في الأخير دائماً،
+/// بعد شبكتي (أولوية مطلقة في الأنمي) وباقي الموصلات الشغالة.
+bool isAnimeSlayerWork(CinemaWork work) => work.providerId == 'animeslayer';
+
 /// ترويسات عرض الغلاف: بعض المصادر تحجب الربط الساخن بلا Referer.
 Map<String, String>? cinemaPosterHeaders(CinemaWork? work) {
   final home = cinemaProviderById(work?.providerId)?.homeUrl;
@@ -424,12 +428,19 @@ List<CinemaWork> orderCinemaWorks(
   // الشغال المثبت أولاً، ثم غير المعروف، وغير الشغال نهاية القائمة
   // جداً؛ وداخل كل طبقة أولوية شبكتي كما هي (مطلقة أنمي، 70% غيره).
   final tiers = <int, List<CinemaWork>>{0: [], 1: [], 2: []};
+  final slayerLast = <CinemaWork>[];
   for (final work in works) {
+    // أنمي سلاير أخيراً جداً في نتائج الأنمي مهما كانت صحته.
+    if (category == CinemaCategory.anime && isAnimeSlayerWork(work)) {
+      slayerLast.add(work);
+      continue;
+    }
     tiers[CinemaHealthRegistry.tierOf(work)]!.add(work);
   }
   return <CinemaWork>[
     for (final tier in const [0, 1, 2])
       ..._orderByShabakaty(tiers[tier]!, category: category),
+    ...slayerLast,
   ];
 }
 
@@ -1306,6 +1317,41 @@ class CinemaSubtitleTrack {
   final String name;
   final String url;
   final Map<String, String> headers;
+}
+
+/// مصدر تشغيل إعلاني لا محتوى حقيقي: شبكات إعلانات معروفة أو
+/// أسماء/روابط ترويجية (BC.GAME ونحوها). يُحذف من كل مسارات
+/// الاستخراج فلا يصل المشغّل أصلاً، والمحتوى فقط يظهر.
+bool isCinemaAdStream(String name, String url) {
+  final haystack = '${name.toLowerCase()} ${url.toLowerCase()}';
+  const markers = <String>[
+    'bc.game',
+    'doubleclick',
+    'googlesyndication',
+    'googleadservices',
+    'adsterra',
+    'popads',
+    'popcash',
+    'propellerads',
+    'exoclick',
+    'juicyads',
+    'trafficjunky',
+    'adserver',
+    'adsystem',
+    'advertisement',
+    'casino',
+    'betting',
+    'bookmaker',
+    '1xbet',
+    'mostbet',
+    'stake.com',
+    'promo-video',
+    '/ads/',
+    '/ad/',
+    'preroll',
+    'pre-roll',
+  ];
+  return markers.any(haystack.contains);
 }
 
 class CinemaStreamSource {
@@ -4585,6 +4631,16 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           'wikipedia.org',
           'google.com',
           'googleusercontent.com',
+          'bc.game',
+          'doubleclick.net',
+          'googlesyndication.com',
+          'googleadservices.com',
+          'adsterra.com',
+          'popads.net',
+          'popcash.net',
+          'propellerads.com',
+          'exoclick.com',
+          'juicyads.com',
         ].any((domain) => host == domain || host.endsWith('.$domain'));
 
     void enqueue(Uri uri, String referer, String label, int depth) {
@@ -4628,6 +4684,8 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
           .removeFragment();
       if (target.host.isEmpty || target == base || isIgnoredHost(target.host))
         return;
+      // إعلانات WitAnime وغيره: لا تُستخرج أصلاً، المحتوى فقط.
+      if (isCinemaAdStream(label, target.toString())) return;
       final candidateIsMedia = explicitMedia || isMediaUri(target);
       if (candidateIsMedia) {
         if (seen.contains(target.toString())) return;

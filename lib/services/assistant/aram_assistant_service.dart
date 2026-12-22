@@ -1464,11 +1464,63 @@ class AramAssistantService {
     }
   }
 
-  Future<AssistantReply> _cinemaReply(
-      CinemaRequest request, String norm) async {
+  Future<AssistantReply> _cinemaReply(CinemaRequest request, String norm,
+      {bool semanticRetried = false}) async {
     _lastWorkQuery = request.title;
     final extra = _explicitSectionActions(norm);
     final result = await _cinemaFinder.find(request);
+    // فهم المعنى المقصود لأي عمل لا قائمة أسماء محفوظة فقط:
+    // اسم عربي مترجم المعنى («هجوم العمالقة») أو أي فيلم/مسلسل/
+    // أنمي باسمه العربي يُفهم اسمه الأصلي بالإنجليزية ويُبحث به
+    // في المكتبة، ولا يُقدَّم إلا بمطابقة صارمة ورابط متحقق.
+    if (result.work == null &&
+        result.brokenTitle == null &&
+        !semanticRetried &&
+        _pool.hasKeys &&
+        RegExp(r'[\u0600-\u06FF]').hasMatch(request.title)) {
+      try {
+        final resolved = await _pool
+            .generateText(
+              'المستخدم طلب عملاً سينمائياً (فيلم أو مسلسل أو أنمي) '
+              'بهذا الاسم العربي: «${request.title}». افهم المعنى '
+              'المقصود وحدّد العمل الحقيقي واسمه الأصلي بالإنجليزية '
+              'كما يُكتب في مكتبات الأفلام. جاوب بسطر واحد فقط: '
+              'TITLE_EN: الاسم الأصلي بالإنجليزية. '
+              'إن لم تكن واثقاً من العمل بعينه گول حرفياً: غير مؤكد.',
+              temperature: 0.2,
+              maxOutputTokens: 200,
+            )
+            .timeout(const Duration(seconds: 15));
+        final match = RegExp(r'TITLE_EN:\s*(.+)', caseSensitive: false)
+            .firstMatch(resolved);
+        final titleEn = match?.group(1)?.trim();
+        if (titleEn != null &&
+            titleEn.isNotEmpty &&
+            !resolved.contains('غير مؤكد')) {
+          final retry = await _cinemaReply(
+            CinemaRequest(
+              title: titleEn,
+              category: request.category,
+              season: request.season,
+              episode: request.episode,
+            ),
+            norm,
+            semanticRetried: true,
+          );
+          if (retry.workCards.isNotEmpty &&
+              !retry.workCards.first.isAlternative) {
+            return AssistantReply(
+              text: 'فهمت قصدك: «${request.title}» هو «$titleEn»، '
+                  'ودوّرت عليه بالمكتبة ولكيته برابط شغال 👇',
+              actions: retry.actions,
+              workCards: retry.workCards,
+            );
+          }
+        }
+      } catch (_) {
+        // يبقى جواب عدم العثور الصادق أدناه.
+      }
+    }
     final work = result.work;
     if (work != null) {
       _lastCinemaWork = work;

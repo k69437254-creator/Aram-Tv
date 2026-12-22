@@ -154,6 +154,8 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
     ) {
       final url = rawUrl.trim();
       if (url.isEmpty) return;
+      // لا إعلانات في المشغّل: المحتوى الحقيقي فقط مرشح للتشغيل.
+      if (isCinemaAdStream(label, url)) return;
       // The same URL with different Cookie/User-Agent/Authorization headers
       // is a different candidate; only exact request duplicates are dropped.
       if (!seen.add(cinemaCandidateDedupeKey(url, headers))) return;
@@ -320,6 +322,15 @@ class _CinemaPlayerScreenState extends State<CinemaPlayerScreen> {
                 onTimeout: () => throw TimeoutException(
                     'لم يستجب مصدر الفيديو خلال 20 ثانية.'),
               );
+          // إعلان متنكر كمصدر: فيلم/حلقة حقيقية لا تدوم ثواني.
+          // أي وسيط أقصر من 45 ثانية إعلان/ترويج يُرفض ويُجرَّب
+          // المصدر التالي حتى يظهر المحتوى فقط.
+          final mediaDuration = controller.value.duration;
+          if (mediaDuration > Duration.zero &&
+              mediaDuration < const Duration(seconds: 45)) {
+            throw StateError(
+                'مصدر إعلاني قصير (${mediaDuration.inSeconds} ثانية) رُفض.');
+          }
           _activeCandidate = candidate;
           await _activateController(controller);
           return true;

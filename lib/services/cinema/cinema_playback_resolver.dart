@@ -58,7 +58,7 @@ class CinemaPlaybackResolver {
     if (raced != null && raced.isNotEmpty) return raced;
 
     try {
-      final sources = await concealedWebView();
+      final sources = _contentOnly(await concealedWebView());
       if (sources.isNotEmpty) return sources;
       diagnostics.add(
           'المستخرج الداخلي المخفي (WebView): اكتملت المحاولة دون إرجاع روابط.');
@@ -81,7 +81,9 @@ class CinemaPlaybackResolver {
   ) {
     unawaited(() async {
       try {
-        final sources = await attempt();
+        // الإعلانات تُحذف من كل مسار؛ إن لم يبقَ إلا إعلان فالمسار
+        // فاشل ويُجرَّب غيره حتى يظهر المحتوى الحقيقي فقط.
+        final sources = _contentOnly(await attempt());
         if (sources.isNotEmpty) {
           if (!winner.isCompleted) winner.complete(sources);
           return;
@@ -95,6 +97,12 @@ class CinemaPlaybackResolver {
       }
     }());
   }
+
+  static List<CinemaStreamSource> _contentOnly(
+          List<CinemaStreamSource> sources) =>
+      sources
+          .where((s) => !isCinemaAdStream(s.name, s.url))
+          .toList(growable: false);
 
   static String _describe(Object error) {
     final value = error.toString().trim();

@@ -169,6 +169,10 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         ),
     ];
     scored.sort((a, b) {
+      // أنمي سلاير أخيراً في نتائج البحث أيضاً.
+      final slayer = (isAnimeSlayerWork(a.$3) ? 1 : 0)
+          .compareTo(isAnimeSlayerWork(b.$3) ? 1 : 0);
+      if (slayer != 0) return slayer;
       final byScore = b.$2.compareTo(a.$2);
       return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
     });

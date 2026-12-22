@@ -50,13 +50,39 @@ New version: **v1.0.28+36**.
    protect the user's key quota; locally settled answers still never
    call Gemini.
 
+7. **Assistant understands the meant work (added during execution)** —
+   root cause of the live failure: «ابحث لي عن انمي هجوم العمالقة»
+   kept «ابحث عن» inside the extracted title, so the work was never
+   recognised. Command remnants are stripped, a known Arabic name
+   inside a longer phrase is recognised by its original name, and
+   for ANY film/series/anime asked by an Arabic (meaning-translated)
+   name the assistant resolves the real work and its original
+   English title semantically, searches the library with it, and
+   only presents a strict verified match — no restriction to a
+   saved alias list, no different work presented as the requested.
+8. **No ads, content only (added during execution, mostly
+   WitAnime)** — ad streams (BC.GAME, ad networks, casino/betting
+   promos, preroll paths) are rejected during extraction itself,
+   filtered again in every playback-resolution path and in the
+   player's candidate list, and any media shorter than 45 seconds
+   that still reaches the player is rejected as an ad and the next
+   source is tried, so an episode shows its real content only. If
+   every source of a work is an ad, playback fails honestly instead
+   of showing the ad.
+
+9. **Anime order (added during execution)** — Shabakaty 100% first
+   in anime, then the other working anime connectors (health order),
+   and Anime Slayer results last of all in anime lists, anime
+   search, and the assistant's copy choice, because it usually does
+   not work as it should.
+
 ## Verification
 
 - Dart analysis: no errors in `lib` (pre-existing info/warnings only).
-- Full local test suite: **727 passed, 0 failed** (10 new batch-35
-  tests), after updating one old cache expectation to the new
-  no-canned-cache behaviour and keeping short social replies local
-  for quota discipline.
+- Full local test suite: **731 passed, 0 failed** (14 new batch-35
+  tests including items 7–9 added during execution), after updating
+  one old cache expectation to the new no-canned-cache behaviour
+  and keeping short social replies local for quota discipline.
 - CI on the exact new head: see the delivery report for the run link
   and artifact size as actually observed; nothing is claimed beyond
   what the run page showed.

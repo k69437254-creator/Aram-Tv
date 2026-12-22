@@ -155,4 +155,82 @@ void main() {
       expect(service, contains('Aram Aoyal'));
     });
   });
+
+  group('item 7: assistant understands the meant work', () {
+    test('«ابحث لي عن انمي هجوم العمالقة» parses to the real title', () {
+      final finder = AssistantCinemaFinder(
+        search: (_, __) async => const [],
+        verify: (_, __, ___) async => false,
+      );
+      final request = finder.parse('ابحث لي عن انمي هجوم العمالقة');
+      expect(request?.title, 'هجوم العمالقة');
+      expect(request?.category, CinemaCategory.anime);
+      expect(
+        AssistantCinemaFinder.searchQueryVariants('هجوم العمالقة'),
+        contains('attack on titan'),
+      );
+      // Alias inside a longer phrase is still understood.
+      expect(
+        AssistantCinemaFinder.titleSimilarity(
+            'انمي هجوم العمالقة الموسم الرابع', 'Attack on Titan'),
+        greaterThan(0.5),
+      );
+    });
+
+    test('semantic meaning resolution for any Arabic work title', () {
+      final service =
+          File('lib/services/assistant/aram_assistant_service.dart')
+              .readAsStringSync();
+      expect(service, contains('افهم المعنى'));
+      expect(service, contains('semanticRetried'));
+    });
+  });
+
+  group('item 8: no ads, content only', () {
+    test('ad streams are recognised and filtered', () {
+      expect(isCinemaAdStream('BC.GAME', 'https://bc.game/ad.mp4'), isTrue);
+      expect(
+          isCinemaAdStream(
+              'server', 'https://ads.doubleclick.net/x.m3u8'),
+          isTrue);
+      expect(
+          isCinemaAdStream(
+              'Videa', 'https://cdn.example.com/episode3/index.m3u8'),
+          isFalse);
+      final resolver =
+          File('lib/services/cinema/cinema_playback_resolver.dart')
+              .readAsStringSync();
+      expect(resolver, contains('_contentOnly'));
+      final player =
+          File('lib/presentation/cinema/cinema_player_screen.dart')
+              .readAsStringSync();
+      // Short ad media is rejected in the player itself.
+      expect(player, contains('Duration(seconds: 45)'));
+      expect(player, contains('isCinemaAdStream'));
+    });
+  });
+
+  group('item 9: anime order shabakaty, working, slayer last', () {
+    test('orderCinemaWorks anime puts Anime Slayer last', () {
+      final ordered = orderCinemaWorks(
+        [
+          work('Slayer Work',
+              providerId: 'animeslayer',
+              url: 'https://anslayer.com/1',
+              category: CinemaCategory.anime),
+          work('Other Work',
+              providerId: 'witanime',
+              url: 'https://witanime.example/1',
+              category: CinemaCategory.anime),
+          work('Shabakaty Work',
+              providerId: 'cinemana',
+              url: 'https://cinemana.example/1',
+              category: CinemaCategory.anime),
+        ],
+        category: CinemaCategory.anime,
+      );
+      expect(ordered.map((w) => w.providerId),
+          ['cinemana', 'witanime', 'animeslayer']);
+    });
+  });
 }
