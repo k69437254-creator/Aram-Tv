@@ -81,9 +81,9 @@ class CinemaCatalogLoader {
   CinemaCatalogLoader({
     CinemaConnectorsFor? connectorsFor,
     DateTime Function()? now,
-    this.maxConcurrent = 6,
-    this.connectorTimeout = const Duration(seconds: 8),
-    this.cacheTtl = const Duration(minutes: 10),
+    this.maxConcurrent = 12,
+    this.connectorTimeout = const Duration(seconds: 6),
+    this.cacheTtl = const Duration(minutes: 30),
     this.emptyCacheTtl = const Duration(seconds: 45),
   })  : _connectorsFor = connectorsFor ?? CinemaCatalogConnectors.forCategory,
         _now = now ?? DateTime.now;
@@ -101,8 +101,8 @@ class CinemaCatalogLoader {
       () => CinemaCatalogLoader(
         // مهلة/تزامن لكل موصّل لا للكتالوج كله: دمج مصادر CloudStream
         // في سينما لا يخنق المصادر القياسية السريعة.
-        maxConcurrent: 6,
-        connectorTimeout: const Duration(seconds: 8),
+        maxConcurrent: 12,
+        connectorTimeout: const Duration(seconds: 6),
         connectorsFor: (category) => CinemaCatalogConnectors.forCategory(
           category, providerIds: ids.toSet(),
         ),
@@ -149,6 +149,7 @@ class CinemaCatalogLoader {
     bool forceRefresh = false,
     bool background = false,
   }) {
+    unawaited(CinemaHealthRegistry.ensureLoaded());
     final key = _key(category, page);
     final cached = _cache[key];
     if (cached != null && !forceRefresh) {
@@ -211,13 +212,13 @@ class CinemaCatalogLoader {
   /// جلب مسبق خلفي لأقسام بترتيبها، واحداً بعد واحد، بأولوية
   /// أدنى: اختيار المستخدم أي قسم يرقّي مهمته فوراً.
   Future<void> prefetchCategories(List<CinemaCategory> categories) async {
-    for (final category in categories) {
-      try {
-        await load(category, background: true);
-      } catch (_) {
-        // الجلب المسبق أفضل جهد؛ فشله لا يمس القسم المعروض.
-      }
-    }
+    // كل الأقسام بالتوازي بأولوية خلفية: التنقل إليها فوري من
+    // الكاش، والقسم المعروض يرقّي مهمته فوقها دائماً.
+    await Future.wait(<Future<void>>[
+      for (final category in categories)
+        load(category, background: true).then<void>((_) {},
+            onError: (_) {}),
+    ]);
   }
 
   List<CinemaWork> _merged(_CatalogJob job) => cleanCinemaWorks(
@@ -267,11 +268,11 @@ class CinemaCatalogLoader {
     final last = job.lastProgressAt;
     final now = _now();
     if (last == null ||
-        now.difference(last) >= const Duration(milliseconds: 200)) {
+        now.difference(last) >= const Duration(milliseconds: 120)) {
       _emit(job, isComplete: false);
       return;
     }
-    job.progressTimer ??= Timer(const Duration(milliseconds: 200), () {
+    job.progressTimer ??= Timer(const Duration(milliseconds: 120), () {
       job.progressTimer = null;
       if (_jobs[job.key] == job && job.completed < job.connectors.length) {
         _emit(job, isComplete: false);
@@ -298,13 +299,13 @@ class CinemaCatalogLoader {
   Future<void> _runTask(_ConnectorTask task) async {
     final job = task.job;
     List<CinemaWork> works;
+    final connector = job.connectors[task.index];
     try {
-      final connector = job.connectors[task.index];
       works = await connector
           .browse(job.category, page: job.page)
           .timeout(
             isExperimentalCinemaProvider(connector.id)
-                ? const Duration(seconds: 70)
+                ? const Duration(seconds: 14)
                 : connectorTimeout,
             onTimeout: () => const <CinemaWork>[],
           );
@@ -312,12 +313,25 @@ class CinemaCatalogLoader {
       // موصّل ميت/محجوب لا يسقط القسم كله.
       works = const <CinemaWork>[];
     }
+    // صحة الموصل من نتيجة فعلية: قائمة حقيقية نجاح، وفراغ/مهلة
+    // فشل يهبط بمحتواه لنهاية القائمة في الجلبات التالية.
+    CinemaHealthRegistry.recordProvider(connector.id,
+        success: works.isNotEmpty);
     job.results[task.index] = works;
     job.completed++;
     _running--;
-    _emitThrottled(job);
+    try {
+      _emitThrottled(job);
+    } catch (_) {
+      // بطاقة واحدة تالفة لا تسقط المكتبة ولا تعلّق التحميل.
+    }
     if (job.completed >= job.connectors.length) {
-      final merged = _merged(job);
+      List<CinemaWork> merged;
+      try {
+        merged = _merged(job);
+      } catch (_) {
+        merged = _cache[job.key]?.works ?? const <CinemaWork>[];
+      }
       // تحديث فاشل كلياً لا يمسح كاشاً صالحاً أقدم.
       final previous = _cache[job.key];
       if (merged.isNotEmpty || previous == null || previous.works.isEmpty) {

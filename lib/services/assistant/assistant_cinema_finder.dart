@@ -800,8 +800,10 @@ class AssistantCinemaFinder {
 
   Future<bool> _verified(CinemaWork work, int? season, int? episode) async {
     try {
-      return await _verify(work, season, episode)
-          .timeout(const Duration(seconds: 30), onTimeout: () => false);
+      final ok = await _verify(work, season, episode)
+          .timeout(const Duration(seconds: 20), onTimeout: () => false);
+      CinemaHealthRegistry.recordWork(work, success: ok);
+      return ok;
     } catch (_) {
       return false;
     }
@@ -954,6 +956,10 @@ class AssistantCinemaFinder {
     // كل مجموعة التقييم ثم البوستر ثم السنة.
     final ranked = (genreTerms.isEmpty ? works : matching)
       ..sort((a, b) {
+        // الشغال المثبت أولاً وغير الشغال آخراً حتى في الترشيح.
+        final tier = CinemaHealthRegistry.tierOf(a)
+            .compareTo(CinemaHealthRegistry.tierOf(b));
+        if (tier != 0) return tier;
         final shabakaty =
             (isShabakatyWork(b) ? 1 : 0).compareTo(isShabakatyWork(a) ? 1 : 0);
         if (shabakaty != 0) return shabakaty;

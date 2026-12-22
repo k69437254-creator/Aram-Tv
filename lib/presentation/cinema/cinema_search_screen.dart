@@ -76,9 +76,13 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     return CinemaCatalogConnectors.forCategory(category, providerIds: allowed);
   }
 
-  Future<List<CinemaWork>> _fetchPage(String term, int page) async {
-    // إزالة تكرار المزوّد عبر الفئات + دفعات محدودة ومهلة لكل موصّل:
-    // بحث واحد لا يطلق عشرات المهام دفعة واحدة فيخنق الطابور الأصلي.
+  Future<List<CinemaWork>> _fetchPage(
+    String term,
+    int page, {
+    void Function(List<CinemaWork> partial)? onPartial,
+  }) async {
+    // كل الموصلات بالتوازي بحد تزامن واسع ونتائج تدريجية: أول
+    // نتائج تظهر فور وصولها، وأبطأ مصدر لا يحبس البحث كله.
     final seen = <String>{};
     final tasks = <(CinemaCatalogConnector, CinemaCategory)>[];
     for (final category in _scopeCategories) {
@@ -89,21 +93,34 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       }
     }
     final out = <CinemaWork>[];
-    for (var i = 0; i < tasks.length; i += 8) {
-      final batch = tasks.skip(i).take(8);
-      final responses = await Future.wait(batch.map((task) {
-        final (connector, category) = task;
-        return connector.search(term, category, page: page)
-            .timeout(
-              isExperimentalCinemaProvider(connector.id)
-                  ? const Duration(seconds: 55)
-                  : const Duration(seconds: 8),
-              onTimeout: () => const <CinemaWork>[],
-            )
-            .catchError((_) => const <CinemaWork>[]);
-      }));
-      out.addAll(responses.expand((value) => value));
+    var next = 0;
+    Future<void> worker() async {
+      while (next < tasks.length) {
+        final (connector, category) = tasks[next++];
+        List<CinemaWork> works;
+        try {
+          works = await connector.search(term, category, page: page).timeout(
+                isExperimentalCinemaProvider(connector.id)
+                    ? const Duration(seconds: 15)
+                    : const Duration(seconds: 6),
+                onTimeout: () => const <CinemaWork>[],
+              );
+        } catch (_) {
+          works = const <CinemaWork>[];
+        }
+        CinemaHealthRegistry.recordProvider(connector.id,
+            success: works.isNotEmpty);
+        if (works.isNotEmpty) {
+          out.addAll(works);
+          onPartial?.call(List<CinemaWork>.of(out));
+        }
+      }
     }
+
+    final workers = tasks.length < 16 ? tasks.length : 16;
+    await Future.wait(<Future<void>>[
+      for (var i = 0; i < workers; i++) worker(),
+    ]);
     return out;
   }
 
@@ -136,7 +153,15 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       });
     }
     try {
-      final items = cleanCinemaWorks(await _fetchPage(term, _page),
+      final items = cleanCinemaWorks(
+          await _fetchPage(term, _page, onPartial: (partial) {
+            if (!mounted || generation != _requestGeneration) return;
+            setState(() {
+              _results = cleanCinemaWorks(partial, category: _category);
+              _loading = false;
+              _error = null;
+            });
+          }),
           category: _category);
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
@@ -365,7 +390,7 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   }
 
   Widget _buildResults(double horizontal) {
-    if (_loading) {
+    if (_loading && _results.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(color: Golden.gold),
       );

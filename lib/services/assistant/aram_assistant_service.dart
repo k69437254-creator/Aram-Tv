@@ -1693,10 +1693,10 @@ class AramAssistantService {
       return AssistantReply(
         text: _pick('sectionLive', const <String>[
           'البث المباشر داخل قسم رياضة، وبيه سبع خانات: قنوات آرام '
-              '(مقفلة مؤقتاً للصيانة)، القنوات المفتوحة، beIN SPORTS، VIP2، '
+              '(مقفلة مؤقتاً للصيانة)، القنوات المفتوحة، beIN SPORTS، VIP2 (مقفل مؤقتاً للصيانة)، '
               'Flash، قنوات رياضية عربية، VIP3.',
           'قنوات البث المباشر داخل رياضة بسبع خانات: قنوات آرام (مقفلة '
-              'مؤقتاً للصيانة)، المفتوحة، beIN SPORTS، VIP2، Flash، '
+              'مؤقتاً للصيانة)، المفتوحة، beIN SPORTS، VIP2 (مقفل مؤقتاً للصيانة)، Flash، '
               'قنوات رياضية عربية، VIP3.',
         ]),
         actions: const <AssistantAction>[

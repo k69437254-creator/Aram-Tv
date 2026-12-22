@@ -70,18 +70,15 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       });
     }
     try {
-      await CinemaLibraryService.initialize().timeout(
-        const Duration(seconds: 5),
-        onTimeout: () => throw TimeoutException(
-          'انتهت مهلة تهيئة مكتبة السينما. أعد المحاولة.',
-        ),
-      );
+      // تهيئة المكتبة محلية ولا تحبس جلب التفاصيل: تسير بالتوازي.
+      final libraryReady = CinemaLibraryService.initialize()
+          .timeout(const Duration(seconds: 5), onTimeout: () {});
       final connector = CinemaCatalogConnectors.forWork(widget.work);
       CinemaDetails? details;
       if (connector?.id != 'cinemana') {
         try {
           details = await CloudStreamCinemaBridge.loadDetails(work: widget.work)
-              .timeout(const Duration(seconds: 45), onTimeout: () => null);
+              .timeout(const Duration(seconds: 20), onTimeout: () => null);
         } catch (cloudStreamError) {
           debugPrint(
             'CloudStream metadata failed; using bounded source fallback: $cloudStreamError',
@@ -109,13 +106,15 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           );
         }
         details = await connector.details(widget.work).timeout(
-              const Duration(seconds: 16),
+              const Duration(seconds: 12),
               onTimeout: () => throw TimeoutException(
-                'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 16 ثانية. '
+                'لم يُكمل المصدر تحميل تفاصيل العمل والحلقات خلال 12 ثانية. '
                 'أوقفنا الانتظار حتى لا تبقى الواجهة معلّقة.',
               ),
             );
       }
+      await libraryReady;
+      CinemaHealthRegistry.recordWork(widget.work, success: true);
       if (!mounted || generation != _loadGeneration) return;
       final wantedSeason = widget.initialSeason;
       if (wantedSeason != null) {
@@ -131,6 +130,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       });
       await _restoreActiveDownload();
     } catch (error) {
+      CinemaHealthRegistry.recordWork(widget.work, success: false);
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _error = error;
@@ -322,9 +322,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
           episodeNumber: episode?.number,
           episodeData: episode?.cloudStreamData ?? details.cloudStreamData,
         ).timeout(
-          const Duration(seconds: 98),
+          const Duration(seconds: 45),
           onTimeout: () => throw TimeoutException(
-            'انتهت مهلة إضافة CloudStream بعد 98 ثانية.',
+            'انتهت مهلة إضافة CloudStream بعد 45 ثانية.',
           ),
         );
         debugPrint(
@@ -335,9 +335,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       sourceConnector: isExperimentalCinemaProvider(details.work.providerId) || connector == null
           ? null
           : () => connector.resolve(connectorPageUrl).timeout(
-                const Duration(seconds: 35),
+                const Duration(seconds: 20),
                 onTimeout: () => throw TimeoutException(
-                  'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
+                  'انتهت مهلة موصل المصدر الاحتياطي بعد 20 ثانية.',
                 ),
               ),
       concealedWebView: details.work.providerId == 'cinemana' ||
@@ -392,6 +392,8 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
     try {
       final subtitleFuture = _arabicSubtitleFor(episode);
       final sources = await _resolveSources(details, episode, title);
+      CinemaHealthRegistry.recordWork(details.work,
+          success: sources.isNotEmpty);
       if (!mounted) return;
       if (sources.isEmpty) {
         _message(
@@ -456,9 +458,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
                 try {
                   final connectorSources =
                       await fallbackConnector.resolve(connectorPageUrl).timeout(
-                            const Duration(seconds: 35),
+                            const Duration(seconds: 20),
                             onTimeout: () => throw TimeoutException(
-                              'انتهت مهلة موصل المصدر الاحتياطي بعد 35 ثانية.',
+                              'انتهت مهلة موصل المصدر الاحتياطي بعد 20 ثانية.',
                             ),
                           );
                   recovered.addAll(
@@ -798,19 +800,7 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
               ),
               Expanded(
                 child: _loading
-                    ? const Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            CircularProgressIndicator(color: Golden.gold),
-                            SizedBox(height: 14),
-                            Text(
-                              'جارٍ تحميل تفاصيل المحتوى...',
-                              style: TextStyle(color: Golden.muted),
-                            ),
-                          ],
-                        ),
-                      )
+                    ? _LoadingShell(work: widget.work)
                     : _error != null
                         ? _ErrorState(
                             message: _error.toString(), onRetry: _load)
@@ -1448,4 +1438,81 @@ class _ErrorState extends StatelessWidget {
           ),
         ),
       );
+}
+
+
+/// هيكل فوري أثناء جلب التفاصيل: غلاف العمل وعنوانه يظهران فور
+/// الاختيار بدل شاشة فارغة ودائرة تحميل فقط.
+class _LoadingShell extends StatelessWidget {
+  const _LoadingShell({required this.work});
+  final CinemaWork work;
+
+  @override
+  Widget build(BuildContext context) {
+    final poster = work.posterUrl?.trim() ?? '';
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
+      children: <Widget>[
+        Container(
+          height: 270,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Golden.goldDeep.withOpacity(0.65)),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (poster.startsWith('http'))
+                Image.network(
+                  poster,
+                  cacheWidth: imageCacheWidthFor(
+                    context,
+                    MediaQuery.sizeOf(context).width - 32,
+                  ),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const _BackdropFallback(),
+                )
+              else
+                const _BackdropFallback(),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[Colors.transparent, Golden.bg],
+                  ),
+                ),
+              ),
+              PositionedDirectional(
+                start: 18,
+                end: 18,
+                bottom: 16,
+                child: Text(
+                  smartCinemaWorkTitle(work),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Golden.title(22),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 22),
+        const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              CircularProgressIndicator(color: Golden.gold),
+              SizedBox(height: 12),
+              Text(
+                'جارٍ تحميل تفاصيل المحتوى...',
+                style: TextStyle(color: Golden.muted),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

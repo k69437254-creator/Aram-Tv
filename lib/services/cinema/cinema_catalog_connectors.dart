@@ -19,7 +19,7 @@ enum CinemaStreamFormat { progressive, hls, dash }
 /// `meowtv://movie/123`). These identifiers are sent only to the matching .cs3 MainAPI;
 /// they are never opened in a browser or treated as media streams.
 bool isAllowedCinemaWorkUrl(String rawUrl, String providerId) {
-  final uri = Uri.tryParse(rawUrl.trim());
+  final uri = Uri.tryParse(repairCinemaUrl(rawUrl));
   if (uri == null) return false;
   final scheme = uri.scheme.toLowerCase();
   if ((scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty) {
@@ -98,7 +98,7 @@ class CinemaWork {
 
   static CinemaWork? tryFromMap(Map<String, dynamic> value) {
     final title = (value['title'] ?? '').toString().trim();
-    final rawUrl = (value['url'] ?? '').toString().trim();
+    final rawUrl = repairCinemaUrl((value['url'] ?? '').toString());
     final category = CinemaCategoryLabel.parse(value['category']);
     final providerId = (value['providerId'] ?? 'akwam').toString();
     if (title.isEmpty ||
@@ -171,10 +171,143 @@ List<CinemaWork> prioritizeShabakatyWorks(Iterable<CinemaWork> works) {
   return <CinemaWork>[...shabakaty, ...others];
 }
 
+
+/// نظام صحة ذكي للموصلات والمحتوى: كل نجاح/فشل فعلي (تصفح موصّل،
+/// فتح تفاصيل، استخراج تشغيل، تحقق مساعد) يُسجَّل بنتيجة ووقت،
+/// فيتقدم الشغال الصحيح وينزل غير الشغال لنهاية القائمة جداً في
+/// السينما والبحث وترشيح المساعد. لا فحص شبكي إضافي على كل بطاقة
+/// (يبطئ التصفح ويخطئ بحجب مؤقت)؛ الحكم من استعمال فعلي متراكم،
+/// ويتقادم مع الوقت فلا يُحبس مصدر عاد للعمل.
+class CinemaHealthRegistry {
+  CinemaHealthRegistry._();
+
+  static final Map<String, double> _workScore = <String, double>{};
+  static final Map<String, double> _providerScore = <String, double>{};
+  static final Map<String, DateTime> _updatedAt = <String, DateTime>{};
+  static bool _loadStarted = false;
+  static Box<dynamic>? _box;
+
+  static String _workKey(CinemaWork work) =>
+      'w|${work.providerId}|${work.url}';
+  static String _providerKey(String providerId) => 'p|$providerId';
+
+  static Future<void> ensureLoaded() async {
+    if (_loadStarted) return;
+    _loadStarted = true;
+    try {
+      _box = await Hive.openBox<dynamic>('cinema_health_v1');
+      for (final key in _box!.keys) {
+        final value = _box!.get(key);
+        if (value is! Map) continue;
+        final score = (value['s'] as num?)?.toDouble();
+        final at = DateTime.tryParse('${value['t'] ?? ''}');
+        if (score == null || at == null) continue;
+        if (DateTime.now().difference(at) > const Duration(days: 14)) {
+          continue;
+        }
+        final name = key.toString();
+        (name.startsWith('p|') ? _providerScore : _workScore)[name] = score;
+        _updatedAt[name] = at;
+      }
+    } catch (_) {
+      // الصحة تحسين ترتيب؛ غياب التخزين لا يعطّل السينما.
+    }
+  }
+
+  static void _record(Map<String, double> map, String key, double delta) {
+    final now = DateTime.now();
+    final last = _updatedAt[key];
+    var score = map[key] ?? 0;
+    if (last != null) {
+      final days = now.difference(last).inHours / 24;
+      // تقادم: نصف الوزن كل 3 أيام تقريباً.
+      score *= days <= 0 ? 1 : (1 / (1 + days / 3));
+    }
+    score = (score + delta).clamp(-6, 6).toDouble();
+    map[key] = score;
+    _updatedAt[key] = now;
+    unawaited(() async {
+      try {
+        _box ??= await Hive.openBox<dynamic>('cinema_health_v1');
+        await _box!.put(key, <String, dynamic>{
+          's': score,
+          't': now.toIso8601String(),
+        });
+      } catch (_) {}
+    }());
+  }
+
+  static void recordProvider(String providerId, {required bool success}) =>
+      _record(_providerScore, _providerKey(providerId), success ? 1 : -1.5);
+
+  static void recordWork(CinemaWork work, {required bool success}) {
+    _record(_workScore, _workKey(work), success ? 2 : -2.5);
+    _record(_providerScore, _providerKey(work.providerId),
+        success ? 0.5 : -0.5);
+  }
+
+  /// 0 شغال مثبت، 1 غير معروف بعد، 2 غير شغال (آخر القائمة جداً).
+  static int tierOf(CinemaWork work) {
+    final workScore = _workScore[_workKey(work)] ?? 0;
+    if (workScore <= -2) return 2;
+    if (workScore >= 2) return 0;
+    final providerScore = _providerScore[_providerKey(work.providerId)] ?? 0;
+    if (providerScore <= -3) return 2;
+    if (providerScore >= 2) return 0;
+    return 1;
+  }
+
+  static double scoreOf(CinemaWork work) =>
+      (_workScore[_workKey(work)] ?? 0) * 2 +
+      (_providerScore[_providerKey(work.providerId)] ?? 0);
+
+  /// للاختبارات فقط.
+  static void resetForTest() {
+    _workScore.clear();
+    _providerScore.clear();
+    _updatedAt.clear();
+  }
+}
+
+/// اسم العمل الذكي: العنوان الحقيقي من الغلاف/النبذة/الرابط حين
+/// يكون عنوان البطاقة اسم مجموعة عاماً («الأفلام اليابانية 2026»)
+/// لا اسم المحتوى، مع إبقاء العنوان الأصلي إن لم يثبت بديل.
+String smartCinemaWorkTitle(CinemaWork work) {
+  final title = work.displayTitle;
+  if (!isGenericCinemaCollectionTitle(title)) return title;
+  for (final candidate in <String>[
+    workTitleFromDescription(work.description),
+    workTitleFromUrl(work.url),
+    workTitleFromPosterUrl(work.posterUrl),
+  ]) {
+    if (candidate.length >= 2 &&
+        !isGenericCinemaCollectionTitle(candidate)) {
+      return candidate;
+    }
+  }
+  return title;
+}
+
 /// أولوية شبكتي: مطلقة في الأنمي (كل محتواها أولاً)، و70% في الأفلام
 /// والمسلسلات بتشابك 7:3 يحفظ الترتيب الداخلي لكل مجموعة. بلا فئة
 /// معروفة تبقى الأولوية المطلقة (سلوك سابق للمفضلة/المساعد).
 List<CinemaWork> orderCinemaWorks(
+  Iterable<CinemaWork> works, {
+  CinemaCategory? category,
+}) {
+  // الشغال المثبت أولاً، ثم غير المعروف، وغير الشغال نهاية القائمة
+  // جداً؛ وداخل كل طبقة أولوية شبكتي كما هي (مطلقة أنمي، 70% غيره).
+  final tiers = <int, List<CinemaWork>>{0: [], 1: [], 2: []};
+  for (final work in works) {
+    tiers[CinemaHealthRegistry.tierOf(work)]!.add(work);
+  }
+  return <CinemaWork>[
+    for (final tier in const [0, 1, 2])
+      ..._orderByShabakaty(tiers[tier]!, category: category),
+  ];
+}
+
+List<CinemaWork> _orderByShabakaty(
   Iterable<CinemaWork> works, {
   CinemaCategory? category,
 }) {
@@ -281,6 +414,19 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works,
       if (derived.isEmpty) continue;
       work = work.copyWith(title: derived);
     }
+    work = CinemaWork(
+      title: work.title,
+      url: repairCinemaUrl(work.url),
+      category: work.category,
+      providerId: work.providerId,
+      posterUrl: work.posterUrl == null
+          ? null
+          : repairCinemaUrl(work.posterUrl!),
+      year: work.year,
+      rating: work.rating,
+      description: work.description,
+      genres: work.genres,
+    );
     if (!seenUrls.add(work.url)) continue;
     final key = '${work.providerId}|${work.category.name}|'
         '${cinemaTitleGroupKey(work.title)}';
@@ -315,7 +461,9 @@ List<CinemaWork> cleanCinemaWorks(Iterable<CinemaWork> works,
     }
     output.add(
       CinemaWork(
-        title: best.displayTitle,
+        title: smartCinemaWorkTitle(
+          best.copyWith(description: description, posterUrl: poster),
+        ),
         url: best.url,
         category: best.category,
         providerId: best.providerId,
@@ -3213,7 +3361,7 @@ class CinemaConfiguredProviderConnector extends _CinemaConnectorBase
   String _apiIdFromUrl(String raw) {
     final uri = Uri.tryParse(raw);
     if (uri == null || uri.pathSegments.isEmpty) return '';
-    return Uri.decodeComponent(uri.pathSegments.last);
+    return safeDecodeUriComponent(uri.pathSegments.last);
   }
 
   int? _apiMilliseconds(Map<String, dynamic> item, List<String> keys) {

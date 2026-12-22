@@ -787,7 +787,7 @@ String workTitleFromUrl(String url) {
     'full',
   };
   final segments = uri.pathSegments
-      .map((s) => Uri.decodeComponent(s).trim())
+      .map((s) => safeDecodeUriComponent(s).trim())
       .where((s) => s.isNotEmpty)
       .toList();
   // أطول مقطع يحمل كلمات اسم هو مرشح اسم العمل.
@@ -824,4 +824,89 @@ String workTitleFromUrl(String url) {
         .join(' ');
   }
   return joined;
+}
+
+
+/// فك ترميز آمن: رابط مصدر يحمل `%` شاردة (ليست ترميزاً صالحاً)
+/// كان يرمي «Illegal percent encoding in URI» فيسقط جلب المكتبة
+/// كله. هنا تُرمَّم الـ% الشاردة إلى %25 قبل الفك، وأي فشل آخر
+/// يرجع النص كما هو بدل إسقاط القسم.
+String safeDecodeUriComponent(String raw) {
+  final repaired = raw.replaceAllMapped(
+    RegExp(r'%(?![0-9a-fA-F]{2})'),
+    (_) => '%25',
+  );
+  try {
+    return Uri.decodeComponent(repaired);
+  } catch (_) {
+    return raw;
+  }
+}
+
+/// ترميم رابط عمل/غلاف قبل أي تحليل: `%` شاردة ومسافات خام من
+/// المصادر لا تُسقط المكتبة ولا البحث ولا التفاصيل.
+String repairCinemaUrl(String raw) {
+  var value = raw.trim().replaceAll(' ', '%20');
+  value = value.replaceAllMapped(
+    RegExp(r'%(?![0-9a-fA-F]{2})'),
+    (_) => '%25',
+  );
+  return value;
+}
+
+/// عنوان مجموعة/قسم عام لا اسم عمل («الأفلام اليابانية 2026»،
+/// «الدراما الأجنبية»، «أفلام 2026»): اسم العمل الحقيقي يُستخرج
+/// من النبذة أو رابط العمل أو اسم ملف الغلاف بدل عرضه كما هو.
+bool isGenericCinemaCollectionTitle(String raw) {
+  var title = cleanCinemaTitle(raw).trim();
+  title = title.replaceAll(RegExp(r'\b(?:19|20)\d{2}\b'), ' ');
+  title = title.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (title.isEmpty) return true;
+  const generic = <String>{
+    'الأفلام', 'افلام', 'أفلام', 'المسلسلات', 'مسلسلات', 'الدراما',
+    'دراما', 'الأنمي', 'الانمي', 'أنمي', 'انمي', 'الأجنبية', 'الاجنبية',
+    'أجنبية', 'اجنبية', 'اليابانية', 'الكورية', 'التايوانية', 'الصينية',
+    'الهندية', 'التركية', 'العربية', 'المصرية', 'الأمريكية', 'الامريكية',
+    'البريطانية', 'الفرنسية', 'الألمانية', 'الإسبانية', 'الروسية',
+    'المترجمة', 'المدبلجة', 'الجديدة', 'الحديثة', 'القديمة', 'الكاملة',
+    'movies', 'movie', 'series', 'anime', 'drama', 'foreign',
+    'japanese', 'korean', 'chinese', 'indian', 'turkish', 'arabic',
+  };
+  final words = title.toLowerCase().split(' ');
+  return words.every(generic.contains);
+}
+
+/// اسم عمل من نبذته: أنماط «قصة فيلم X»، «فيلم X 2026»،
+/// أو الاسم بين علامتي تنصيص في أول النبذة.
+String workTitleFromDescription(String description) {
+  final text = description.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (text.isEmpty) return '';
+  final patterns = <RegExp>[
+    RegExp(r'(?:قصة|مشاهدة|تحميل)\s+(?:فيلم|مسلسل|أنمي|انمي|دراما)\s+([^،.:؛|]{2,60}?)(?:\s+(?:19|20)\d{2}\b|،|\.|$)'),
+    RegExp(r'^(?:فيلم|مسلسل|أنمي|انمي|دراما)\s+([^،.:؛|]{2,60}?)(?:\s+(?:19|20)\d{2}\b|،|\.|$)'),
+    RegExp(r'[«"]([^«»"]{2,60})[»"]'),
+  ];
+  for (final pattern in patterns) {
+    final match = pattern.firstMatch(text);
+    final candidate = cleanCinemaTitle(match?.group(1) ?? '');
+    if (candidate.length >= 2 &&
+        !isGenericCinemaCollectionTitle(candidate)) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+/// اسم عمل من اسم ملف غلافه (`never-after-dark.jpg` ←
+/// «Never After Dark») حين لا يحمل العنوان ولا النبذة اسماً.
+String workTitleFromPosterUrl(String? posterUrl) {
+  final uri = Uri.tryParse(repairCinemaUrl(posterUrl ?? ''));
+  if (uri == null || uri.pathSegments.isEmpty) return '';
+  final file = safeDecodeUriComponent(uri.pathSegments.last);
+  final slug = file.replaceAll(
+    RegExp(r'\.(?:jpe?g|png|webp|gif|avif)$', caseSensitive: false),
+    '',
+  );
+  if (RegExp(r'^\d+$').hasMatch(slug)) return '';
+  return workTitleFromUrl('https://poster.invalid/$slug');
 }

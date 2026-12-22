@@ -116,7 +116,7 @@ void main() {
         sites += 'Image.network('.allMatches(source).length;
         capped += 'cacheWidth:'.allMatches(source).length;
       }
-      expect(sites, 14);
+      expect(sites, 15); // +هيكل تفاصيل فوري بغلاف مقيد العرض
       expect(capped, greaterThanOrEqualTo(sites));
     });
   });

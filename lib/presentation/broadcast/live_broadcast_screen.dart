@@ -196,8 +196,10 @@ class _LiveBroadcastScreenState extends State<LiveBroadcastScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(radius),
         onTap: () {
-          // «قنوات آرام» مقفلة مؤقتاً للصيانة دون حذف محتواها.
-          if (section.destination == _BroadcastDestination.aramChannels) {
+          // «قنوات آرام» وVIP2 مقفلتان مؤقتاً للصيانة بنفس الرسالة
+          // ودون حذف محتواهما.
+          if (section.destination == _BroadcastDestination.aramChannels ||
+              section.destination == _BroadcastDestination.vip) {
             showDialog<void>(
               context: context,
               builder: (dialogContext) => AlertDialog(
