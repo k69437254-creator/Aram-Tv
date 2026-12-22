@@ -18,6 +18,7 @@ import '../news/news_reader_screen.dart';
 import '../phone/player/phone_player_screen.dart';
 import 'assistant_avatar.dart';
 import 'assistant_comparison_card.dart';
+import 'assistant_nudge.dart';
 import 'assistant_link_card.dart';
 import 'assistant_typing.dart';
 import 'assistant_work_card.dart';
@@ -123,7 +124,11 @@ class _AramAssistantScreenState extends State<AramAssistantScreen>
     unawaited(_typingSound.start());
     _scrollToEnd();
     try {
+      // الكتابة تستمر حتى لو غادر المستخدم المحادثة لقسم آخر:
+      // الشاشة حية في الهيكل، والرد يُضاف هنا طبيعياً، ونتيجته
+      // تُنشر إشعاراً داخلياً يعرضه الهيكل إن كان خارجه.
       final reply = await _service.ask(text);
+      AssistantReplyNotice.publish(reply.text);
       if (!mounted) return;
       setState(() {
         _messages.add(_Message(

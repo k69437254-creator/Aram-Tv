@@ -337,6 +337,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         _hasMore = works.isNotEmpty;
         _error = null;
       });
+      _enrichGenericTitles(generation, category);
       _prefetchOtherCategories(category);
     } catch (error) {
       if (isStale()) return;
@@ -347,6 +348,30 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
         if (_works.isEmpty) _error = error.toString();
       });
     }
+  }
+
+  /// بطاقات بعنوان وهمي («البرامج الآسيوية»): اسمها الحقيقي داخل
+  /// تفاصيلها، فيُجلب بالخلفية لعدد صغير من أول القائمة ويُصحَّح
+  /// العرض في مكانه دون إعادة تحميل أو قفز بالتمرير.
+  void _enrichGenericTitles(int generation, CinemaCategory category) {
+    unawaited(enrichGenericCinemaTitles(
+      _works,
+      onCorrected: (corrected) {
+        if (!mounted ||
+            generation != _requestGeneration ||
+            category != _category) {
+          return;
+        }
+        setState(() {
+          _works = <CinemaWork>[
+            for (final work in _works)
+              corrected.containsKey(work.url)
+                  ? work.copyWith(title: corrected[work.url])
+                  : work,
+          ];
+        });
+      },
+    ));
   }
 
   /// بعد أول قسم يظهر: بقية الأقسام تُجلب مسبقاً بالخلفية
@@ -396,6 +421,7 @@ class _CinemaCatalogScreenState extends State<CinemaCatalogScreen> {
             : additions.isNotEmpty;
         _loadingMore = false;
       });
+      _enrichGenericTitles(generation, category);
     } catch (error) {
       if (isStale()) return;
       setState(() {
@@ -997,7 +1023,7 @@ class _ContinueWatchingCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: <Widget>[
                           Text(
-                            work.displayTitle,
+                            smartCinemaWorkTitle(work),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1589,7 +1615,7 @@ class _CinemaCatalogFavoritesScreenState
                             width: 48,
                             height: 67),
                         title: Text(
-                          work.displayTitle,
+                          smartCinemaWorkTitle(work),
                           style: const TextStyle(
                             color: AppColors.textPrimary,
                             fontWeight: FontWeight.w700,
@@ -1746,7 +1772,7 @@ class _WorkCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              work.displayTitle,
+              smartCinemaWorkTitle(work),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,

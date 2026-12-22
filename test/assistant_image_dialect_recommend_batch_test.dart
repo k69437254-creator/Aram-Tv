@@ -337,19 +337,22 @@ void main() {
       expect(calls, 0);
     });
 
-    test('same general question twice: one Gemini call (cache)', () async {
+    test('same general question twice: fresh reply each time, no canned cache',
+        () async {
       var calls = 0;
       final pool = GeminiKeyPool.forTest(
         const <String>['key-a'],
         transport: (key, prompt) async {
           calls++;
-          return const GeminiReply('خوش، هسه أجاوبك.');
+          return GeminiReply('خوش، هسه أجاوبك ($calls).');
         },
       );
       final s = service(pool: pool);
-      await s.ask('شنو رأيك بالسفر؟');
-      await s.ask('شنو رأيك بالسفر؟');
-      expect(calls, 1);
+      final first = await s.ask('شنو رأيك بالسفر؟');
+      final second = await s.ask('شنو رأيك بالسفر؟');
+      // حرية الردود: لا كاش يعيد النص المحفوظ نفسه.
+      expect(calls, 2);
+      expect(second.text, isNot(first.text));
     });
   });
 }

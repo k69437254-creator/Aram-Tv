@@ -70,7 +70,13 @@ class GeminiKeyPool {
   ];
 
   /// توليد نص مع تبديل فوري بين المفاتيح عند الفشل/الحد/البطء.
-  Future<String> generateText(String prompt) async {
+  /// [temperature] أعلى للمحادثة الحرة حتى لا تبدو الردود محفوظة،
+  /// وأدنى للصياغات المقيدة بحقائق.
+  Future<String> generateText(
+    String prompt, {
+    double temperature = 0.4,
+    int maxOutputTokens = 2048,
+  }) async {
     if (!hasKeys) {
       throw StateError('لا توجد مفاتيح Gemini محقونة في هذا البناء.');
     }
@@ -79,8 +85,12 @@ class GeminiKeyPool {
       final index = _nextAvailableIndex();
       if (index == null) break;
       try {
-        final reply = await _send(_keys[index], prompt)
-            .timeout(const Duration(seconds: 25));
+        final reply = await _send(
+          _keys[index],
+          prompt,
+          temperature: temperature,
+          maxOutputTokens: maxOutputTokens,
+        ).timeout(const Duration(seconds: 25));
         _activeIndex = index;
         _cooldownUntil.remove(index);
         if (reply.text.trim().isNotEmpty) return reply.text;
@@ -337,13 +347,24 @@ class GeminiKeyPool {
     return const Duration(minutes: 2);
   }
 
-  Future<GeminiReply> _send(String key, String prompt) async {
+  Future<GeminiReply> _send(
+    String key,
+    String prompt, {
+    double temperature = 0.4,
+    int maxOutputTokens = 2048,
+  }) async {
     final override = _transportOverride;
     if (override != null) return override(key, prompt);
     Object? lastError;
     for (final model in _models) {
       try {
-        return await _sendToModel(key, model, prompt);
+        return await _sendToModel(
+          key,
+          model,
+          prompt,
+          temperature: temperature,
+          maxOutputTokens: maxOutputTokens,
+        );
       } catch (error) {
         lastError = error;
         final text = error.toString();
@@ -356,7 +377,12 @@ class GeminiKeyPool {
   }
 
   Future<GeminiReply> _sendToModel(
-      String key, String model, String prompt) async {
+    String key,
+    String model,
+    String prompt, {
+    double temperature = 0.4,
+    int maxOutputTokens = 2048,
+  }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final uri = Uri.https(
@@ -375,8 +401,8 @@ class GeminiKeyPool {
           },
         ],
         'generationConfig': <String, dynamic>{
-          'temperature': 0.4,
-          'maxOutputTokens': 2048,
+          'temperature': temperature,
+          'maxOutputTokens': maxOutputTokens,
         },
       }));
       final response = await request.close();

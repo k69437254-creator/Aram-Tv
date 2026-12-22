@@ -23,6 +23,33 @@ class AssistantNudgePolicy {
   }
 }
 
+/// إشعار نتيجة رد المساعد حين يغادر المستخدم المحادثة أثناء
+/// الكتابة: الرد يكمل في مكانه طبيعياً، ونتيجته تصل إشعاراً
+/// داخل التطبيق أعلى الشاشة لمدة 10 ثوانٍ، والضغط عليه يعيد
+/// المستخدم لخانة المساعد حيث الرد كاملاً.
+class AssistantReplyNotice {
+  const AssistantReplyNotice({required this.preview, required this.at});
+
+  final String preview;
+  final DateTime at;
+
+  static const Duration visibleFor = Duration(seconds: 10);
+
+  /// آخر نتيجة وصلت؛ الهيكل يستمع ويعرضها إن كان المستخدم خارج
+  /// خانة المساعد، ويتجاهلها إن كان داخلها يراها مباشرة.
+  static final ValueNotifier<AssistantReplyNotice?> latest =
+      ValueNotifier<AssistantReplyNotice?>(null);
+
+  static void publish(String replyText) {
+    final clean = replyText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.isEmpty) return;
+    latest.value = AssistantReplyNotice(
+      preview: clean.length > 140 ? '${clean.substring(0, 140)}…' : clean,
+      at: DateTime.now(),
+    );
+  }
+}
+
 /// رسالة صغيرة فخمة أعلى الشاشة باسم وصورة المساعد، بتأثير
 /// ظهور سينمائي (انزلاق + تلاشٍ + توهج ذهبي). الضغط يدخل خانة
 /// المساعد، والسحب يميناً أو يساراً يخفيها.
@@ -31,10 +58,14 @@ class AssistantNudgeBanner extends StatefulWidget {
     super.key,
     required this.onTap,
     required this.onDismissed,
+    this.message = AssistantNudgePolicy.message,
+    this.visibleFor = AssistantNudgePolicy.visibleFor,
   });
 
   final VoidCallback onTap;
   final VoidCallback onDismissed;
+  final String message;
+  final Duration visibleFor;
 
   @override
   State<AssistantNudgeBanner> createState() => _AssistantNudgeBannerState();
@@ -44,7 +75,7 @@ class _AssistantNudgeBannerState extends State<AssistantNudgeBanner>
     with SingleTickerProviderStateMixin {
   late final AnimationController _progress = AnimationController(
     vsync: this,
-    duration: AssistantNudgePolicy.visibleFor,
+    duration: widget.visibleFor,
   )..forward();
 
   @override
@@ -139,7 +170,7 @@ class _AssistantNudgeBannerState extends State<AssistantNudgeBanner>
                           ),
                           SizedBox(height: 2),
                           Text(
-                            AssistantNudgePolicy.message,
+                            widget.message,
                             maxLines: 2,
                             style: TextStyle(
                               color: Color(0xFFFFF4D6),

@@ -45,6 +45,8 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
   ]);
   Timer? _nudgeTimer;
   Timer? _nudgeHideTimer;
+  Timer? _replyNoticeHideTimer;
+  String? _replyNoticeText;
   DateTime _browsingSince = DateTime.now();
   bool _nudgeShownThisSession = false;
   bool _nudgeVisible = false;
@@ -85,7 +87,29 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
     _consumePendingNewsOpen();
     // إشعارات المباريات الفورية: فحص واجهة متكيّف + جدولة خلفية.
     MatchNotificationsService.instance.start();
+    AssistantReplyNotice.latest.addListener(_onAssistantReplyNotice);
     _restartNudgeTimer();
+  }
+
+  /// نتيجة رد المساعد وصلت والمستخدم خارج خانته: إشعار داخلي
+  /// أعلى الشاشة 10 ثوانٍ بنفس فكرة رسالة التائه، والضغط عليه
+  /// يعيده للمحادثة حيث الرد كاملاً. داخل الخانة لا إشعار.
+  void _onAssistantReplyNotice() {
+    final notice = AssistantReplyNotice.latest.value;
+    if (!mounted || notice == null || _index == 2) return;
+    _hideNudge();
+    setState(() => _replyNoticeText = notice.preview);
+    _replyNoticeHideTimer?.cancel();
+    _replyNoticeHideTimer = Timer(AssistantReplyNotice.visibleFor, () {
+      if (mounted) setState(() => _replyNoticeText = null);
+    });
+  }
+
+  void _hideReplyNotice() {
+    _replyNoticeHideTimer?.cancel();
+    if (mounted && _replyNoticeText != null) {
+      setState(() => _replyNoticeText = null);
+    }
   }
 
   @override
@@ -98,8 +122,10 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
   @override
   void dispose() {
     aramRouteObserver.unsubscribe(this);
+    AssistantReplyNotice.latest.removeListener(_onAssistantReplyNotice);
     _nudgeTimer?.cancel();
     _nudgeHideTimer?.cancel();
+    _replyNoticeHideTimer?.cancel();
     super.dispose();
   }
 
@@ -234,6 +260,7 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
     if (index == _index) return;
     if (index == 2) {
       _hideNudge();
+      _hideReplyNotice();
     } else if (_index == 2) {
       _restartNudgeTimer();
     }
@@ -335,28 +362,45 @@ class _PhoneShellState extends State<PhoneShell> with RouteAware {
                 child: SafeArea(
                   bottom: false,
                   child: AnimatedSlide(
-                    offset: _nudgeVisible ? Offset.zero : const Offset(0, -1.4),
+                    offset: (_nudgeVisible || _replyNoticeText != null)
+                        ? Offset.zero
+                        : const Offset(0, -1.4),
                     duration: const Duration(milliseconds: 520),
                     curve: Curves.easeOutCubic,
                     child: AnimatedOpacity(
-                      opacity: _nudgeVisible ? 1 : 0,
+                      opacity: (_nudgeVisible || _replyNoticeText != null)
+                          ? 1
+                          : 0,
                       duration: const Duration(milliseconds: 420),
                       curve: Curves.easeOut,
                       child: IgnorePointer(
-                        ignoring: !_nudgeVisible,
+                        ignoring: !_nudgeVisible && _replyNoticeText == null,
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                           child: Align(
                             alignment: Alignment.topCenter,
-                            child: _nudgeVisible
+                            child: _replyNoticeText != null
                                 ? AssistantNudgeBanner(
+                                    key: ValueKey<String>(
+                                        'reply-${_replyNoticeText.hashCode}'),
+                                    message: _replyNoticeText!,
+                                    visibleFor:
+                                        AssistantReplyNotice.visibleFor,
                                     onTap: () {
-                                      _hideNudge();
+                                      _hideReplyNotice();
                                       _selectTab(2);
                                     },
-                                    onDismissed: _hideNudge,
+                                    onDismissed: _hideReplyNotice,
                                   )
-                                : const SizedBox.shrink(),
+                                : _nudgeVisible
+                                    ? AssistantNudgeBanner(
+                                        onTap: () {
+                                          _hideNudge();
+                                          _selectTab(2);
+                                        },
+                                        onDismissed: _hideNudge,
+                                      )
+                                    : const SizedBox.shrink(),
                           ),
                         ),
                       ),

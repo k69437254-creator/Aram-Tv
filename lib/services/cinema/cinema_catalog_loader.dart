@@ -150,6 +150,7 @@ class CinemaCatalogLoader {
     bool background = false,
   }) {
     unawaited(CinemaHealthRegistry.ensureLoaded());
+    unawaited(CinemaLearnedTitles.ensureLoaded());
     final key = _key(category, page);
     final cached = _cache[key];
     if (cached != null && !forceRefresh) {

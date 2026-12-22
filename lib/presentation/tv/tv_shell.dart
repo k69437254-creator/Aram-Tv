@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../assistant/aram_assistant_screen.dart';
 import '../assistant/assistant_avatar.dart';
+import '../assistant/assistant_nudge.dart';
 import '../cinema/cinema_screen.dart';
 import '../announcements/announcements_screen.dart';
 import '../sports/sports_hub_screen.dart';
@@ -21,6 +24,39 @@ class TvShell extends StatefulWidget {
 class _TvShellState extends State<TvShell> {
   int _index = 0;
   bool _railExpanded = false;
+  Timer? _replyNoticeHideTimer;
+  String? _replyNoticeText;
+
+  @override
+  void initState() {
+    super.initState();
+    AssistantReplyNotice.latest.addListener(_onAssistantReplyNotice);
+  }
+
+  @override
+  void dispose() {
+    AssistantReplyNotice.latest.removeListener(_onAssistantReplyNotice);
+    _replyNoticeHideTimer?.cancel();
+    super.dispose();
+  }
+
+  /// نتيجة رد المساعد والمستخدم خارج خانته: إشعار داخلي 10 ثوانٍ.
+  void _onAssistantReplyNotice() {
+    final notice = AssistantReplyNotice.latest.value;
+    if (!mounted || notice == null || _index == 2) return;
+    setState(() => _replyNoticeText = notice.preview);
+    _replyNoticeHideTimer?.cancel();
+    _replyNoticeHideTimer = Timer(AssistantReplyNotice.visibleFor, () {
+      if (mounted) setState(() => _replyNoticeText = null);
+    });
+  }
+
+  void _hideReplyNotice() {
+    _replyNoticeHideTimer?.cancel();
+    if (mounted && _replyNoticeText != null) {
+      setState(() => _replyNoticeText = null);
+    }
+  }
 
   /// Sections are built lazily on first visit and then kept alive, with
   /// [TickerMode] off while hidden, instead of building all seven
@@ -29,6 +65,7 @@ class _TvShellState extends State<TvShell> {
   final Set<int> _visitedTabs = <int>{0};
 
   void _selectTab(int index) {
+    if (index == 2) _hideReplyNotice();
     setState(() {
       _visitedTabs.add(index);
       _index = index;
@@ -134,7 +171,33 @@ class _TvShellState extends State<TvShell> {
                   ),
                 ),
               Expanded(
-                child: IndexedStack(index: _index, children: screens),
+                child: Stack(
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: IndexedStack(index: _index, children: screens),
+                    ),
+                    if (_replyNoticeText != null)
+                      Positioned(
+                        top: 18,
+                        left: 0,
+                        right: 0,
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: AssistantNudgeBanner(
+                            key: ValueKey<String>(
+                                'tv-reply-${_replyNoticeText.hashCode}'),
+                            message: _replyNoticeText!,
+                            visibleFor: AssistantReplyNotice.visibleFor,
+                            onTap: () {
+                              _hideReplyNotice();
+                              _selectTab(2);
+                            },
+                            onDismissed: _hideReplyNotice,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ],
           ),

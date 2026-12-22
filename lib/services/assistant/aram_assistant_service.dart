@@ -264,9 +264,9 @@ class AramAssistantService {
   List<String> _lastRecommendGenreTerms = const <String>[];
   String? _lastRecommendGenreLabel;
 
-  /// كاش ترشيد حصة Gemini: نفس السؤال/التصنيف/موضوع الصورة لا
-  /// يُعاد نداؤه. الردود المحلية المحسومة لا تلمس Gemini أصلاً.
-  final Map<String, String> _generalCache = <String, String>{};
+  /// كاش ترشيد حصة Gemini للتصنيف/الصورة فقط؛ المحادثة العامة
+  /// بلا كاش حتى لا يرجع نفس الرد المحفوظ. الردود المحلية
+  /// المحسومة لا تلمس Gemini أصلاً.
   final Map<String, AssistantIntentResult> _classifyCache =
       <String, AssistantIntentResult>{};
   final Map<String, Uint8List> _imageCache = <String, Uint8List>{};
@@ -753,6 +753,8 @@ class AramAssistantService {
     }
 
     // محادثة طبيعية قصيرة: تحية/حال/شكر/وداع/نكتة/حالة المستخدم.
+    // محلية بصياغات متنوعة بالتناوب ترشيداً لحصة المفاتيح؛
+    // الحرية الحقيقية في المحادثة العامة أدناه بلا كاش رد.
     if (short && !hasAppIntent) {
       final social = _socialReply(norm);
       if (social != null) return social;
@@ -1067,15 +1069,17 @@ class AramAssistantService {
     final section = _sectionReply(norm, short);
     if (section != null) return section;
 
-    // محادثة عامة: Gemini بسياق المحادثة إن وجدت مفاتيح، وإلا بديل محلي متنوع.
+    // محادثة عامة: Gemini بسياق المحادثة إن وجدت مفاتيح، وإلا بديل
+    // محلي متنوع. بلا كاش رد: نفس السؤال لا يرجع بنفس النص المحفوظ،
+    // وحرارة توليد عالية لحرية صياغة حقيقية.
     if (_pool.hasKeys) {
-      final cached = _generalCache[norm];
-      if (cached != null) return AssistantReply(text: cached);
       try {
-        final text = _sanitize(await _pool.generateText(_generalPrompt(q)));
-        if (_generalCache.length >= 24) _generalCache.clear();
-        _generalCache[norm] = text;
-        return AssistantReply(text: text);
+        final text = _sanitize(await _pool.generateText(
+          _generalPrompt(q),
+          temperature: 0.85,
+          maxOutputTokens: 1600,
+        ));
+        if (text.trim().isNotEmpty) return AssistantReply(text: text);
       } catch (_) {
         // السقوط للمحلي أدناه دون إظهار خطأ تقني للمستخدم.
       }
@@ -1233,9 +1237,15 @@ class AramAssistantService {
         'السؤال مركّباً جاوب كل أجزائه. بعدها تحادث طبيعياً وبود '
         'وبأسلوب متجدد: لا تكرر صياغات ردودك السابقة ولا تنسخها، '
         'ورد على معنى كلامه لا على كلماته بس، واسأل متابعة لطيفة أحياناً. '
-        'ركّز غالباً على التطبيق وشنو بيه، بس لا تقيّد نفسك كلياً: '
-        'الأسئلة العامة البسيطة جاوبها باختصار وذكاء وبعدين اربطها بلطف '
-        'باللي تگدر تسويه هنا إذا ناسب.\n'
+        'لك حرية حقيقية في الرد: عبّر عن رأيك وذوقك، امزح بخفة، '
+        'اشرح وعلّل وفسّر خطوة بخطوة متى ما طلب شرحاً، وطوّل أو اختصر '
+        'حسب طول رسالته ومزاجه وسؤاله، ولا تبدأ كل رد بنفس التحية أو '
+        'نفس القالب، ولا تختم كل رد بعرض خدماتك. ركّز غالباً على '
+        'التطبيق وشنو بيه، بس لا تقيّد نفسك كلياً: الأسئلة العامة '
+        'والثقافية واليومية جاوبها بجدية وعمق مناسبين كرفيق ذكي، '
+        'ولا تردّ كل كلام عادي إلى التطبيق قسراً؛ اربطه بلطف فقط إذا '
+        'ناسب فعلاً. وإذا غمض قصده اسأله سؤالاً واحداً ذكياً بدل '
+        'التخمين، وإذا صحّحك اعترف وعدّل فوراً دون دفاع.\n'
         'اللغة إلزامية: اللهجة العراقية فقط، سليمة وواضحة، بلا فصحى '
         'ثقيلة وبلا أي كلمة شامية أو مصرية (ممنوع: بدي، بدك، عايز، '
         'شو، هيك، هلق، منيح، كده، دلوقتي، ازيك، كتير، عشان، ليه، '

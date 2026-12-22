@@ -115,6 +115,9 @@ class _CinemaDetailsScreenState extends State<CinemaDetailsScreen> {
       }
       await libraryReady;
       CinemaHealthRegistry.recordWork(widget.work, success: true);
+      // اسم العمل الحقيقي من داخل تفاصيله يُتعلَّم لبطاقته الوهمية
+      // العنوان، فتظهر به في القوائم والبحث من الآن فصاعداً.
+      CinemaLearnedTitles.record(widget.work, details.title);
       if (!mounted || generation != _loadGeneration) return;
       final wantedSeason = widget.initialSeason;
       if (wantedSeason != null) {

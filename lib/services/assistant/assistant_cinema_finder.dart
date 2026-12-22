@@ -754,6 +754,52 @@ class AssistantCinemaFinder {
         details.precision >= 0.5;
   }
 
+  /// صيغ بحث شاشة السينما: الاسم كما كتبه المستخدم، واسم العمل
+  /// الأصلي إن كتبه بالعربية («هجوم العمالقة» ← attack on titan،
+  /// وحتى أثناء الكتابة «هجوم العما» تلمّح للاسم الكامل)، وصيغة
+  /// نقحرة صوتية («ديكستر» ← dexter). حدّها ثلاث صيغ حتى لا
+  /// يتضخم بحث كل الموصلات.
+  static List<String> searchQueryVariants(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const <String>[];
+    final normalized = normalizeTitle(trimmed);
+    final variants = <String>[trimmed];
+    void add(String? variant) {
+      final value = variant?.trim() ?? '';
+      if (value.isNotEmpty &&
+          variants.length < 3 &&
+          !variants.contains(value)) {
+        variants.add(value);
+      }
+    }
+
+    for (final form in _aliasForms(normalized)) {
+      add(form);
+    }
+    // تلميح أثناء الكتابة: بداية اسم شائع بالعربية تكفي لبحث اسمه
+    // الأصلي قبل أن يكمل المستخدم كتابته.
+    if (normalized.length >= 3) {
+      for (final entry in _aliases.entries) {
+        final key = normalizeTitle(entry.key);
+        if (key.startsWith(normalized) || normalized.startsWith(key)) {
+          add(entry.value);
+        }
+      }
+    }
+    if (RegExp(r'[\u0600-\u06FF]').hasMatch(trimmed)) {
+      final forms = phoneticForms(trimmed).toList()
+        ..sort((a, b) => a.length.compareTo(b.length));
+      // أقصر صيغة صوتية معقولة عادة أقرب للاسم الأصلي.
+      for (final form in forms) {
+        if (form.length >= 3) {
+          add(form);
+          break;
+        }
+      }
+    }
+    return variants;
+  }
+
   List<String> _queryVariants(String title) {
     final normalized = normalizeTitle(title);
     final variants = <String>[title];
@@ -1063,6 +1109,7 @@ class AssistantCinemaFinder {
     final details = await connector.details(work).timeout(
           const Duration(seconds: 14),
         );
+    CinemaLearnedTitles.record(work, details.title);
     String pageUrl = work.url;
     if (episode != null || season != null) {
       CinemaEpisode? found;

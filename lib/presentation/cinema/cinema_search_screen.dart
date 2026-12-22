@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/golden_design.dart';
 import '../../core/utils/image_cache_sizing.dart';
+import '../../services/assistant/assistant_cinema_finder.dart';
 import '../../services/cinema/cinema_catalog_connectors.dart';
 import '../../services/cinema/cinema_models.dart';
 import 'cinema_details_screen.dart';
@@ -42,6 +43,12 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   /// instead of replacing the results of the latest query/category.
   int _requestGeneration = 0;
 
+  /// بحث حي أثناء الكتابة: كل حرف يعيد جدولة بحث قصير التأخير،
+  /// فتظهر النتائج المطابقة للمقصود تدريجياً قبل إكمال الاسم
+  /// والضغط على بحث، والجيل الأحدث يلغي نتائج الأقدم دائماً.
+  Timer? _liveSearchTimer;
+  static const Duration liveSearchDebounce = Duration(milliseconds: 500);
+
   @override
   void initState() {
     super.initState();
@@ -51,9 +58,28 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
 
   @override
   void dispose() {
+    _liveSearchTimer?.cancel();
     _query.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _onQueryChanged(String value) {
+    _liveSearchTimer?.cancel();
+    if (value.trim().length < 2) {
+      _requestGeneration++;
+      setState(() {
+        _results = const <CinemaWork>[];
+        _loading = false;
+        _error = null;
+        _hasMore = false;
+        _searched = false;
+      });
+      return;
+    }
+    _liveSearchTimer = Timer(liveSearchDebounce, () {
+      if (mounted) unawaited(_search());
+    });
   }
 
   void _onScroll() {
@@ -83,12 +109,17 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
   }) async {
     // كل الموصلات بالتوازي بحد تزامن واسع ونتائج تدريجية: أول
     // نتائج تظهر فور وصولها، وأبطأ مصدر لا يحبس البحث كله.
+    // الاسم العربي يُبحث أيضاً باسمه الأصلي الإنجليزي ونقحرته،
+    // فيتعرف النظام على المقصود أياً كانت لغة كتابته.
+    final variants = AssistantCinemaFinder.searchQueryVariants(term);
     final seen = <String>{};
-    final tasks = <(CinemaCatalogConnector, CinemaCategory)>[];
-    for (final category in _scopeCategories) {
-      for (final connector in _connectorsFor(category)) {
-        if (seen.add('${connector.id}|${category.name}')) {
-          tasks.add((connector, category));
+    final tasks = <(CinemaCatalogConnector, CinemaCategory, String)>[];
+    for (final variant in variants) {
+      for (final category in _scopeCategories) {
+        for (final connector in _connectorsFor(category)) {
+          if (seen.add('${connector.id}|${category.name}|$variant')) {
+            tasks.add((connector, category, variant));
+          }
         }
       }
     }
@@ -96,10 +127,10 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
     var next = 0;
     Future<void> worker() async {
       while (next < tasks.length) {
-        final (connector, category) = tasks[next++];
+        final (connector, category, variant) = tasks[next++];
         List<CinemaWork> works;
         try {
-          works = await connector.search(term, category, page: page).timeout(
+          works = await connector.search(variant, category, page: page).timeout(
                 isExperimentalCinemaProvider(connector.id)
                     ? const Duration(seconds: 15)
                     : const Duration(seconds: 6),
@@ -122,6 +153,26 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       for (var i = 0; i < workers; i++) worker(),
     ]);
     return out;
+  }
+
+  /// الأقرب للمقصود أولاً: تشابه العنوان مع ما كتبه المستخدم
+  /// (عربياً أو إنجليزياً أو بخطأ إملائي) يقدّم العمل المقصود،
+  /// وترتيب الصحة/شبكتي يبقى حكماً عند تساوي القرب.
+  List<CinemaWork> _rankForQuery(List<CinemaWork> works, String term) {
+    final scored = <(int, double, CinemaWork)>[
+      for (var i = 0; i < works.length; i++)
+        (
+          i,
+          AssistantCinemaFinder.titleSimilarity(
+              term, smartCinemaWorkTitle(works[i])),
+          works[i],
+        ),
+    ];
+    scored.sort((a, b) {
+      final byScore = b.$2.compareTo(a.$2);
+      return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
+    });
+    return <CinemaWork>[for (final entry in scored) entry.$3];
   }
 
   bool get _scopeHasPaging => _scopeCategories.any(
@@ -153,16 +204,19 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
       });
     }
     try {
-      final items = cleanCinemaWorks(
-          await _fetchPage(term, _page, onPartial: (partial) {
-            if (!mounted || generation != _requestGeneration) return;
-            setState(() {
-              _results = cleanCinemaWorks(partial, category: _category);
-              _loading = false;
-              _error = null;
-            });
-          }),
-          category: _category);
+      final items = _rankForQuery(
+          cleanCinemaWorks(
+              await _fetchPage(term, _page, onPartial: (partial) {
+                if (!mounted || generation != _requestGeneration) return;
+                setState(() {
+                  _results = _rankForQuery(
+                      cleanCinemaWorks(partial, category: _category), term);
+                  _loading = false;
+                  _error = null;
+                });
+              }),
+              category: _category),
+          term);
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
         _results = items;
@@ -171,6 +225,21 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
         _hasMore = items.isNotEmpty && _scopeHasPaging;
         _error = null;
       });
+      // عناوين وهمية في النتائج تُصحَّح باسمها الحقيقي من داخلها.
+      unawaited(enrichGenericCinemaTitles(
+        items,
+        onCorrected: (corrected) {
+          if (!mounted || generation != _requestGeneration) return;
+          setState(() {
+            _results = <CinemaWork>[
+              for (final work in _results)
+                corrected.containsKey(work.url)
+                    ? work.copyWith(title: corrected[work.url])
+                    : work,
+            ];
+          });
+        },
+      ));
     } catch (error) {
       if (!mounted || generation != _requestGeneration) return;
       setState(() {
@@ -271,10 +340,14 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
                     controller: _query,
                     autofocus: true,
                     textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _search(),
+                    onChanged: _onQueryChanged,
+                    onSubmitted: (_) {
+                      _liveSearchTimer?.cancel();
+                      _search();
+                    },
                     style: const TextStyle(color: Golden.text, fontSize: 15),
                     decoration: InputDecoration(
-                      hintText: 'ابحث عن فيلم أو مسلسل أو أنمي أو كرتون',
+                      hintText: 'ابحث بالعربية أو الإنجليزية عن فيلم أو مسلسل أو أنمي',
                       hintStyle: const TextStyle(color: Golden.faint),
                       prefixIcon: const Icon(
                         Icons.search_rounded,
@@ -282,6 +355,8 @@ class _CinemaSearchScreenState extends State<CinemaSearchScreen> {
                       ),
                       suffixIcon: IconButton(
                         onPressed: () {
+                          _liveSearchTimer?.cancel();
+                          _requestGeneration++;
                           _query.clear();
                           setState(() {
                             _results = const <CinemaWork>[];
@@ -521,7 +596,7 @@ class _SearchWorkCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            work.displayTitle,
+            smartCinemaWorkTitle(work),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,

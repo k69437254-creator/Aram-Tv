@@ -269,12 +269,79 @@ class CinemaHealthRegistry {
   }
 }
 
-/// اسم العمل الذكي: العنوان الحقيقي من الغلاف/النبذة/الرابط حين
-/// يكون عنوان البطاقة اسم مجموعة عاماً («الأفلام اليابانية 2026»)
-/// لا اسم المحتوى، مع إبقاء العنوان الأصلي إن لم يثبت بديل.
+/// أسماء حقيقية متعلَّمة من صفحة تفاصيل العمل نفسها: بطاقة عنوانها
+/// وهمي («البرامج الآسيوية 2025») واسمها الحقيقي داخلها
+/// («مجرد مكياج JUST MAKEUP») تُحفظ هنا بمفتاح مصدرها ورابطها،
+/// فتظهر باسمها الحقيقي في كل قائمة وبحث بعدها، وتبقى محفوظة
+/// بين الجلسات. لا يُتعلَّم إلا اسم حقيقي غير عام مختلف عن البطاقة.
+class CinemaLearnedTitles {
+  CinemaLearnedTitles._();
+
+  static final Map<String, String> _titles = <String, String>{};
+  static final Set<String> _attempted = <String>{};
+  static bool _loadStarted = false;
+  static Box<dynamic>? _box;
+
+  static String _key(CinemaWork work) => '${work.providerId}|${work.url}';
+
+  static Future<void> ensureLoaded() async {
+    if (_loadStarted) return;
+    _loadStarted = true;
+    try {
+      // تهيئة صريحة قبل الفتح: فتح صندوق قبل تهيئة Hive يرمي
+      // خطأ غير متزامن يهرب من الحارس.
+      final dir = await getApplicationDocumentsDirectory();
+      Hive.init(dir.path);
+      _box = await Hive.openBox<dynamic>('cinema_learned_titles_v1');
+      for (final key in _box!.keys) {
+        final value = _box!.get(key);
+        if (value is String && value.trim().isNotEmpty) {
+          _titles[key.toString()] = value.trim();
+        }
+      }
+    } catch (_) {
+      // التعلم تحسين عرض؛ غياب التخزين لا يعطّل السينما.
+    }
+  }
+
+  static String? titleFor(CinemaWork work) => _titles[_key(work)];
+
+  /// يسجل الاسم الحقيقي من التفاصيل إن كانت بطاقة العمل وهمية
+  /// العنوان والاسم الوارد حقيقياً. يعيد الاسم المسجل أو null.
+  static String? record(CinemaWork work, String realTitle) {
+    final candidate = cleanCinemaTitle(realTitle).trim();
+    if (candidate.length < 2 ||
+        isGenericCinemaCollectionTitle(candidate) ||
+        !isGenericCinemaCollectionTitle(work.displayTitle)) {
+      return null;
+    }
+    _titles[_key(work)] = candidate;
+    try {
+      _box?.put(_key(work), candidate);
+    } catch (_) {}
+    return candidate;
+  }
+
+  /// هل جُرّب إثراء هذه البطاقة في هذه الجلسة؟ يمنع إعادة جلب
+  /// تفاصيل البطاقة نفسها عند كل تمرير/تحديث.
+  static bool markAttempted(CinemaWork work) => _attempted.add(_key(work));
+
+  /// للاختبارات فقط.
+  static void resetForTest() {
+    _titles.clear();
+    _attempted.clear();
+  }
+}
+
+/// اسم العمل الذكي: العنوان الحقيقي المتعلَّم من تفاصيله، أو من
+/// الغلاف/النبذة/الرابط حين يكون عنوان البطاقة اسم مجموعة عاماً
+/// («الأفلام اليابانية 2026»، «البرامج الآسيوية») لا اسم المحتوى،
+/// مع إبقاء العنوان الأصلي إن لم يثبت بديل.
 String smartCinemaWorkTitle(CinemaWork work) {
   final title = work.displayTitle;
   if (!isGenericCinemaCollectionTitle(title)) return title;
+  final learned = CinemaLearnedTitles.titleFor(work);
+  if (learned != null && learned.isNotEmpty) return learned;
   for (final candidate in <String>[
     workTitleFromDescription(work.description),
     workTitleFromUrl(work.url),
@@ -286,6 +353,65 @@ String smartCinemaWorkTitle(CinemaWork work) {
     }
   }
   return title;
+}
+
+/// إثراء خلفي محدود للبطاقات وهمية العنوان المعروضة: يجلب تفاصيل
+/// عدد صغير منها (الأولى في القائمة) بتزامن منخفض، ويتعلم اسمها
+/// الحقيقي من داخلها، ثم يبلّغ الواجهة بالبطاقات المصححة لتحدّث
+/// عرضها دون إعادة جلب القائمة. بطاقة واحدة لكل عمل في الجلسة،
+/// ومهلة قصيرة، فلا يبطئ التصفح ولا يزاحم التشغيل.
+Future<void> enrichGenericCinemaTitles(
+  List<CinemaWork> works, {
+  required void Function(Map<String, String> correctedByUrl) onCorrected,
+  int limit = 9,
+  Future<CinemaDetails> Function(CinemaWork work)? fetchDetails,
+}) async {
+  await CinemaLearnedTitles.ensureLoaded();
+  final targets = <CinemaWork>[];
+  for (final work in works) {
+    if (targets.length >= limit) break;
+    if (!isGenericCinemaCollectionTitle(work.displayTitle)) continue;
+    if (smartCinemaWorkTitle(work) != work.displayTitle) continue;
+    if (!CinemaLearnedTitles.markAttempted(work)) continue;
+    targets.add(work);
+  }
+  if (targets.isEmpty) return;
+  final corrected = <String, String>{};
+  var next = 0;
+  Future<void> worker() async {
+    while (next < targets.length) {
+      final work = targets[next++];
+      try {
+        final details = fetchDetails != null
+            ? await fetchDetails(work)
+            : await _fetchWorkDetailsForTitle(work);
+        final learned = details == null
+            ? null
+            : CinemaLearnedTitles.record(work, details.title);
+        if (learned != null) corrected[work.url] = learned;
+      } catch (_) {
+        // بطاقة بلا اسم مثبت تبقى كما هي؛ لا خطأ يصل المستخدم.
+      }
+    }
+  }
+
+  await Future.wait(<Future<void>>[
+    for (var i = 0; i < (targets.length < 3 ? targets.length : 3); i++)
+      worker(),
+  ]);
+  if (corrected.isNotEmpty) onCorrected(corrected);
+}
+
+Future<CinemaDetails?> _fetchWorkDetailsForTitle(CinemaWork work) async {
+  if (isExperimentalCinemaProvider(work.providerId)) {
+    return CloudStreamCinemaBridge.loadDetails(work: work)
+        .timeout(const Duration(seconds: 10), onTimeout: () => null);
+  }
+  final connector = CinemaCatalogConnectors.forWork(work);
+  if (connector == null) return null;
+  return connector
+      .details(work)
+      .timeout(const Duration(seconds: 8), onTimeout: () => throw TimeoutException('title'));
 }
 
 /// أولوية شبكتي: مطلقة في الأنمي (كل محتواها أولاً)، و70% في الأفلام
