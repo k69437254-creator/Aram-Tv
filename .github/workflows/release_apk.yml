@@ -150,8 +150,13 @@ jobs:
       - name: Run Flutter tests
         run: flutter test
 
-      - name: Build signed APK
+      - name: Build signed APK with Anis FM tracks
         env:
+          ANIS_FM_TRACK_1: ${{ secrets.ANIS_FM_TRACK_1 }}
+          ANIS_FM_TRACK_2: ${{ secrets.ANIS_FM_TRACK_2 }}
+          ANIS_FM_TRACK_3: ${{ secrets.ANIS_FM_TRACK_3 }}
+          ANIS_FM_TRACK_4: ${{ secrets.ANIS_FM_TRACK_4 }}
+          ANIS_FM_TRACK_5: ${{ secrets.ANIS_FM_TRACK_5 }}
           ARAM_LICENSE_SHORT_SECRET: ${{ secrets.ARAM_LICENSE_SHORT_SECRET }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
@@ -166,6 +171,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
           test -n "$ARAM_LICENSE_SHORT_SECRET"
           python3 - "$ARAM_LICENSE_SHORT_SECRET" <<'PYSECRET'
           import base64, sys
@@ -176,7 +184,70 @@ jobs:
           if len(secret) != 32:
               raise SystemExit("ARAM_LICENSE_SHORT_SECRET must decode to exactly 32 bytes")
           PYSECRET
-          flutter build apk --release --android-skip-build-dependency-validation --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET" --dart-define=GEMINI_API_KEY_1="$GEMINI_API_KEY_1" --dart-define=GEMINI_API_KEY_2="$GEMINI_API_KEY_2" --dart-define=GEMINI_API_KEY_3="$GEMINI_API_KEY_3" --dart-define=GEMINI_API_KEY_4="$GEMINI_API_KEY_4" --dart-define=GEMINI_API_KEY_5="$GEMINI_API_KEY_5" --dart-define=GEMINI_API_KEY_6="$GEMINI_API_KEY_6" --dart-define=GEMINI_API_KEY_7="$GEMINI_API_KEY_7" --dart-define=GEMINI_API_KEY_8="$GEMINI_API_KEY_8" --dart-define=GEMINI_API_KEY_9="$GEMINI_API_KEY_9" --dart-define=GEMINI_API_KEY_10="$GEMINI_API_KEY_10"
+          DEFINES_FILE="$RUNNER_TEMP/anis_fm_build_defines.json"
+          export DEFINES_FILE
+          trap 'rm -f "$DEFINES_FILE"' EXIT
+
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import urlsplit, parse_qs
+
+          values = {}
+          for number in range(1, 6):
+              key = f"ANIS_FM_TRACK_{number}"
+              value = os.environ.get(key, "")
+              uri = urlsplit(value)
+              token = parse_qs(uri.query).get("token", [""])[0].strip()
+              if (
+                  uri.scheme not in ("http", "https")
+                  or uri.hostname != "radio.anisfm.vip"
+                  or uri.path != f"/live/pn/{number}"
+                  or not token
+              ):
+                  raise SystemExit(
+                      f"Invalid or missing build secret: {key}. "
+                      "The secret value was not displayed."
+                  )
+              values[key] = value
+
+          for number in range(1, 11):
+              key = f"GEMINI_API_KEY_{number}"
+              value = os.environ.get(key, "").strip()
+              if value:
+                  values[key] = value
+          target = Path(os.environ["DEFINES_FILE"])
+          target.write_text(json.dumps(values), encoding="utf-8")
+          target.chmod(0o600)
+          print("Validated all five Anis FM build inputs.")
+          PYTHON
+
+          flutter build apk --release --android-skip-build-dependency-validation --dart-define-from-file="$DEFINES_FILE" --dart-define=ARAM_LICENSE_SHORT_SECRET="$ARAM_LICENSE_SHORT_SECRET"
+
+      - name: Verify APK signature and release certificate
+        shell: bash
+        env:
+          EXPECTED_CERT_SHA256: CFEC1D6FFA3A0C734ABDA828DB71EDF2A3EB082B5D3FA3160E014E9311BE6E85
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner -print -quit)"
+          test -x "$APKSIGNER"
+          SIGNATURE_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1)"
+          ACTUAL_CERT_SHA256="$(printf '%s\n' "$SIGNATURE_OUTPUT" | sed -nE 's/.*certificate SHA-256 digest: ([[:xdigit:]]{64}).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          if [[ -z "$ACTUAL_CERT_SHA256" ]]; then
+            echo "Could not extract the APK signing certificate fingerprint."
+            exit 1
+          fi
+          if [[ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "APK signing certificate does not match the established release certificate."
+            exit 1
+          fi
+          echo "Verified APK signature and matched the established release certificate."
 
       - name: Prepare APK and SHA-256 file
         shell: bash
