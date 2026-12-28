@@ -4,6 +4,7 @@ import '../../../core/theme/golden_design.dart';
 import '../../../core/utils/constants.dart';
 import '../match_notifications_settings.dart';
 import 'developer_screen.dart';
+import '../../widgets/device_id_settings_tile.dart';
 import 'phone_pairing_screen.dart';
 
 class PhoneSettingsScreen extends StatelessWidget {
@@ -36,6 +37,8 @@ class PhoneSettingsScreen extends StatelessWidget {
                   _pairingAction(context),
                   _divider(),
                   const DeveloperSettingsTile(),
+                  _divider(),
+                  const DeviceIdSettingsTile(),
                   _divider(),
                   _row(
                     Icons.info_outline_rounded,
@@ -84,10 +87,8 @@ class PhoneSettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _divider() => Divider(
-        height: 1,
-        color: Golden.goldDeep.withOpacity(0.22),
-      );
+  Widget _divider() =>
+      Divider(height: 1, color: Golden.goldDeep.withOpacity(0.22));
 
   Widget _glowIcon(IconData icon, {double size = 46}) {
     return Container(
@@ -127,10 +128,7 @@ class PhoneSettingsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'الربط بالتلفاز',
-                      style: Golden.title(14),
-                    ),
+                    Text('الربط بالتلفاز', style: Golden.title(14)),
                     const SizedBox(height: 3),
                     Text(
                       'اقتران الهاتف بالتلفاز ومزامنة مكتبة القنوات',
@@ -139,10 +137,7 @@ class PhoneSettingsScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(
-                Icons.chevron_left_rounded,
-                color: Golden.gold,
-              ),
+              const Icon(Icons.chevron_left_rounded, color: Golden.gold),
             ],
           ),
         ),

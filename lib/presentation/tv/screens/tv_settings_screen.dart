@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../phone/screens/developer_screen.dart';
+import '../../widgets/device_id_settings_tile.dart';
 
 class TvSettingsScreen extends StatelessWidget {
   const TvSettingsScreen({super.key});
@@ -25,10 +26,7 @@ class TvSettingsScreen extends StatelessWidget {
             const SizedBox(height: 8),
             const Text(
               'معلومات التطبيق والدعم والتواصل',
-              style: TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 15,
-              ),
+              style: TextStyle(color: AppColors.textMuted, fontSize: 15),
             ),
             const SizedBox(height: 28),
             GlassPanel(
@@ -66,6 +64,8 @@ class TvSettingsScreen extends StatelessWidget {
                   ),
                   const Divider(height: 30, color: Colors.white12),
                   const DeveloperSettingsTile(),
+                  const Divider(height: 28, color: Colors.white12),
+                  const DeviceIdSettingsTile(isTv: true),
                 ],
               ),
             ),
