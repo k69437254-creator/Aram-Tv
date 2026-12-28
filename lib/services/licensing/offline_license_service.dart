@@ -15,6 +15,7 @@ enum OfflineLicenseState {
   invalid,
   wrongDevice,
   clockRollback,
+  revoked,
 }
 
 class OfflineLicenseValidation {

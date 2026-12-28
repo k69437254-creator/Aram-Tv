@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/firebase_runtime.dart';
 import '../../services/iptv/iptv_auto_import_service.dart';
 import '../../services/licensing/offline_license_service.dart';
+import '../../services/licensing/license_revocation_service.dart';
 import '../../state/providers.dart';
 
 class LicenseGate extends ConsumerStatefulWidget {
@@ -21,6 +22,8 @@ class LicenseGate extends ConsumerStatefulWidget {
 class _LicenseGateState extends ConsumerState<LicenseGate>
     with WidgetsBindingObserver {
   final OfflineLicenseService _service = OfflineLicenseService();
+  final OfflineLicenseRevocationService _revocationService =
+      OfflineLicenseRevocationService();
   final TextEditingController _codeController = TextEditingController();
 
   String? _deviceId;
@@ -61,7 +64,8 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
     if (showLoading && mounted) setState(() => _loading = true);
     try {
       final id = _deviceId ?? await _service.readDeviceId();
-      final result = await _service.loadStored(id);
+      var result = await _service.loadStored(id);
+      result = await _applyRevocation(result, id);
       if (!mounted) return;
       setState(() {
         _deviceId = id;
@@ -97,7 +101,8 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
       _activating = true;
       _message = null;
     });
-    final result = await _service.activate(token, id);
+    var result = await _service.activate(token, id);
+    result = await _applyRevocation(result, id);
     if (!mounted) return;
     setState(() {
       _activating = false;
@@ -109,6 +114,25 @@ class _LicenseGateState extends ConsumerState<LicenseGate>
       _startAuthorizedServices();
       _scheduleExpiry(result);
     }
+  }
+
+  Future<OfflineLicenseValidation> _applyRevocation(
+    OfflineLicenseValidation validation,
+    String deviceId,
+  ) async {
+    if (!validation.isAllowed) return validation;
+    try {
+      final check = await _revocationService.checkDevice(deviceId);
+      if (check.status == LicenseRevocationStatus.revoked) {
+        return const OfflineLicenseValidation(
+          state: OfflineLicenseState.revoked,
+          message: 'تم إيقاف هذا الترخيص. يرجى التواصل مع إدارة Aram TV.',
+        );
+      }
+    } catch (_) {
+      // Preserve a valid local license if the revocation service is unavailable.
+    }
+    return validation;
   }
 
   void _startAuthorizedServices() {
