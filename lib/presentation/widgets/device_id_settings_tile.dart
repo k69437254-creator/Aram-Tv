@@ -30,6 +30,10 @@ class _DeviceIdSettingsTileState extends State<DeviceIdSettingsTile> {
       }
       if (!mounted) return;
 
+      // The native lookup is complete. Stop the loading indicator before
+      // opening the modal so the settings tile is not left animating behind it.
+      setState(() => _loading = false);
+
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -79,7 +83,7 @@ class _DeviceIdSettingsTileState extends State<DeviceIdSettingsTile> {
         SnackBar(content: Text('تعذّر قراءة معرّف الجهاز: $error')),
       );
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && _loading) setState(() => _loading = false);
     }
   }
 
